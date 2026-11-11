@@ -3224,7 +3224,7 @@ dependencies = [
 
 [[package]]
 name = "td-apiforge"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -3235,7 +3235,7 @@ dependencies = [
 
 [[package]]
 name = "td-attach"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "darling",
  "proc-macro-crate",
@@ -3246,7 +3246,7 @@ dependencies = [
 
 [[package]]
 name = "td-build"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "td-macros"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "td-build",
 ]
@@ -3343,7 +3343,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tm-error"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -3351,7 +3351,7 @@ dependencies = [
 
 [[package]]
 name = "tm-objects"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "darling",
  "heck",
@@ -3363,7 +3363,7 @@ dependencies = [
 
 [[package]]
 name = "tm-pyo3"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -3371,7 +3371,7 @@ dependencies = [
 
 [[package]]
 name = "tm-services"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3380,7 +3380,7 @@ dependencies = [
 
 [[package]]
 name = "tm-test"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -3390,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "tm-workspace"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "quote",
  "rand",
