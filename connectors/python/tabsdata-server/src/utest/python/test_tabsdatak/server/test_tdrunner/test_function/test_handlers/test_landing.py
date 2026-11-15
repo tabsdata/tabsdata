@@ -332,6 +332,53 @@ def test_stored_metadata_reads_back_as_it_was():
     assert list(read.schema["b"].to_schema()) == ["y", "x"]
 
 
+LEGACY_STORED_METADATA = {
+    "schema": (
+        '{"b": {"Struct": {"y": "Int64", "x": "Date"}}, "a": "String", '
+        '"t": {"Datetime": {"time_unit": "us", "time_zone": "UTC"}}, '
+        '"u": {"Duration": {"time_unit": "ms"}}, '
+        '"d": {"Decimal": {"precision": 10, "scale": 2}}, '
+        '"l": {"List": "Int8"}, '
+        '"r": {"Array": {"inner": "Float64", "shape": [2]}}, '
+        '"e": {"Enum": ["x", "y"]}, "n": "Null"}'
+    ),
+    "layout": '"columnar"',
+    "format": '"csv"',
+    "typed": "false",
+    "parsing": '{"decimal_comma": true}',
+    "columns": '{"@file": "a.json", "@size": 7, "@ratio": 0.5, "@ok": true}',
+}
+
+
+def test_metadata_stored_by_earlier_versions_reads_and_stores_the_same():
+    legacy = pl.DataFrame({
+        "kind": list(LEGACY_STORED_METADATA),
+        "content": list(LEGACY_STORED_METADATA.values()),
+    })
+    read = StoredMetadata.read(legacy)
+    assert read == FrameMetadata(
+        pl.Schema({
+            "b": pl.Struct({"y": pl.Int64, "x": pl.Date}),
+            "a": pl.String,
+            "t": pl.Datetime("us", "UTC"),
+            "u": pl.Duration("ms"),
+            "d": pl.Decimal(10, 2),
+            "l": pl.List(pl.Int8),
+            "r": pl.Array(pl.Float64, 2),
+            "e": pl.Enum(["x", "y"]),
+            "n": pl.Null,
+        }),
+        format=SourceFormat.CSV,
+        typed=False,
+        parsing=CsvParseOptions(decimal_comma=True),
+        columns={"@file": "a.json", "@size": 7, "@ratio": 0.5, "@ok": True},
+    )
+    assert {
+        kind: json.loads(content)
+        for kind, content in StoredMetadata.of(read).iter_rows()
+    } == {kind: json.loads(content) for kind, content in LEGACY_STORED_METADATA.items()}
+
+
 def test_a_type_that_cannot_be_stored_is_refused_at_landing(tmp_path):
     frame = pl.LazyFrame({"o": ["a"]}, schema={"o": pl.Categorical})
     with pytest.raises(MetadataMismatchError, match="cannot be stored"):

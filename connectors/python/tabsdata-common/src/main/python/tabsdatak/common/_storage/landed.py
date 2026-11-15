@@ -4,12 +4,20 @@
 
 from __future__ import annotations
 
-import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from functools import cache
+from typing import Annotated, Any
 
 import polars as pl
+from pydantic import (
+    BeforeValidator,
+    ConfigDict,
+    PlainSerializer,
+    StrictBool,
+    TypeAdapter,
+)
+from pydantic_core import PydanticSerializationError
 
 from tabsdatak.common._storage.frames import FrameLocator
 from tabsdatak.spi import (
@@ -17,6 +25,7 @@ from tabsdatak.spi import (
     FrameMetadata,
     Layout,
     LazyFrameInput,
+    MetadataSpec,
     ParseOptions,
     SourceFormat,
 )
@@ -127,65 +136,94 @@ def decode_dtype(encoded: Any) -> pl.DataType:
     raise StoredMetadataError(f"The stored type {encoded!r} is unknown")
 
 
+StoredType = Annotated[
+    pl.DataType,
+    BeforeValidator(decode_dtype),
+    PlainSerializer(encode_dtype),
+]
+
+ADAPTERS: dict[MetadataKind, TypeAdapter] = {
+    MetadataKind.SCHEMA: TypeAdapter(
+        dict[str, StoredType],
+        config=ConfigDict(arbitrary_types_allowed=True),
+    ),
+    MetadataKind.LAYOUT: TypeAdapter(Layout),
+    MetadataKind.FORMAT: TypeAdapter(SourceFormat),
+    MetadataKind.TYPED: TypeAdapter(StrictBool),
+    MetadataKind.COLUMNS: TypeAdapter(MetadataSpec),
+}
+
+
+@cache
+def parsing_adapter(options: type[ParseOptions]) -> TypeAdapter:
+    return TypeAdapter(options)
+
+
 class StoredMetadata:
     @staticmethod
     def of(metadata: FrameMetadata) -> pl.DataFrame:
-        entries: list[tuple[MetadataKind, Any]] = []
+        entries: list[tuple[MetadataKind, bytes]] = []
+
+        def add(kind: MetadataKind, value: Any, adapter: TypeAdapter) -> None:
+            try:
+                entries.append((kind, adapter.dump_json(value)))
+            except PydanticSerializationError as error:
+                raise StoredMetadataError(str(error)) from error
+
         if metadata.schema is not None:
-            entries.append((
+            add(
                 MetadataKind.SCHEMA,
-                {name: encode_dtype(dtype) for name, dtype in metadata.schema.items()},
-            ))
-        entries.append((MetadataKind.LAYOUT, metadata.layout.value))
+                dict(metadata.schema),
+                ADAPTERS[MetadataKind.SCHEMA],
+            )
+        add(MetadataKind.LAYOUT, metadata.layout, ADAPTERS[MetadataKind.LAYOUT])
         if metadata.format is not None:
-            entries.append((MetadataKind.FORMAT, metadata.format.value))
-        entries.append((MetadataKind.TYPED, metadata.typed))
+            add(MetadataKind.FORMAT, metadata.format, ADAPTERS[MetadataKind.FORMAT])
+        add(MetadataKind.TYPED, metadata.typed, ADAPTERS[MetadataKind.TYPED])
         options = parse_options(metadata)
         if options is not None:
-            entries.append((MetadataKind.PARSING, asdict(options)))
+            add(MetadataKind.PARSING, options, parsing_adapter(type(options)))
         if metadata.columns is not None:
-            entries.append((MetadataKind.COLUMNS, metadata.columns))
+            add(MetadataKind.COLUMNS, metadata.columns, ADAPTERS[MetadataKind.COLUMNS])
         return pl.DataFrame(
             {
                 KIND_COLUMN: [kind.value for kind, _ in entries],
-                CONTENT_COLUMN: [json.dumps(content) for _, content in entries],
+                CONTENT_COLUMN: [content.decode() for _, content in entries],
             },
             schema={KIND_COLUMN: pl.String, CONTENT_COLUMN: pl.String},
         )
 
     @staticmethod
     def read(stored: pl.DataFrame) -> FrameMetadata:
-        entries: dict[MetadataKind, Any] = {}
-        for kind, content in stored.select(KIND_COLUMN, CONTENT_COLUMN).iter_rows():
-            try:
-                entries[MetadataKind(kind)] = json.loads(content)
-            except ValueError as error:
-                raise StoredMetadataError(
-                    f"The stored metadata entry '{kind}' is unreadable: {error}",
-                ) from error
-        schema = entries.get(MetadataKind.SCHEMA)
-        source = entries.get(MetadataKind.FORMAT)
-        typed = entries.get(MetadataKind.TYPED, True)
-        parsing = entries.get(MetadataKind.PARSING)
         try:
-            if not isinstance(typed, bool):
-                raise ValueError(f"typed is {typed!r}, not a boolean")
-            source_format = None if source is None else SourceFormat(source)
+            contents = {
+                MetadataKind(kind): content
+                for kind, content in stored.select(
+                    KIND_COLUMN, CONTENT_COLUMN
+                ).iter_rows()
+            }
+
+            def load(kind: MetadataKind, default: Any = None) -> Any:
+                if kind not in contents:
+                    return default
+                return ADAPTERS[kind].validate_json(contents[kind])
+
+            schema = load(MetadataKind.SCHEMA)
+            source_format = load(MetadataKind.FORMAT)
+            parsing = contents.get(MetadataKind.PARSING)
             if parsing is not None and source_format is None:
                 raise ValueError("parse options are stored without a format")
             return FrameMetadata(
-                schema=None
-                if schema is None
-                else pl.Schema({
-                    name: decode_dtype(dtype) for name, dtype in schema.items()
-                }),
-                layout=Layout(entries.get(MetadataKind.LAYOUT, Layout.COLUMNAR.value)),
+                schema=None if schema is None else pl.Schema(schema),
+                layout=load(MetadataKind.LAYOUT, Layout.COLUMNAR),
                 format=source_format,
-                typed=typed,
+                typed=load(MetadataKind.TYPED, True),
                 parsing=None
                 if parsing is None
-                else source_format.parse_options_class(**parsing),
-                columns=entries.get(MetadataKind.COLUMNS),
+                else parsing_adapter(source_format.parse_options_class).validate_json(
+                    parsing
+                ),
+                columns=load(MetadataKind.COLUMNS),
             )
         except (TypeError, ValueError) as error:
             raise StoredMetadataError(
