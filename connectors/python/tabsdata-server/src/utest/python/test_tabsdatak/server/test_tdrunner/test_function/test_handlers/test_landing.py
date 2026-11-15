@@ -36,10 +36,13 @@ from tabsdatak.server._tdrunner.function._handlers.landing import (
 )
 from tabsdatak.spi import (
     CsvParseOptions,
+    DropColumnsRule,
     FrameMetadata,
     Layout,
     LazyFrameInput,
+    PrefixColumnsRule,
     SourceFormat,
+    SystemColumnsInception,
 )
 from test_tabsdatak.server.test_tdrunner.test_function.conftest import info_payload
 
@@ -82,6 +85,7 @@ def test_data_lands_with_its_own_types_and_its_metadata(tmp_path):
         "layout": "columnar",
         "typed": True,
         "columns": {"@query": "select 1"},
+        "inception": "create_all",
     }
 
 
@@ -332,6 +336,88 @@ def test_stored_metadata_reads_back_as_it_was():
     assert list(read.schema["b"].to_schema()) == ["y", "x"]
 
 
+@pytest.mark.parametrize("inception", list(SystemColumnsInception))
+def test_stored_columns_rules_read_back_in_their_order(inception):
+    metadata = FrameMetadata(
+        columns_rules=(
+            DropColumnsRule(r"\$td\..*"),
+            PrefixColumnsRule(r"@td\..*", "_remote_"),
+            DropColumnsRule(r"_remote_@td\.origin\..*"),
+            PrefixColumnsRule(".*", "_"),
+        ),
+        system_columns=inception,
+    )
+    assert StoredMetadata.read(StoredMetadata.of(metadata)) == metadata
+
+
+def test_columns_rules_are_stored_tagged_with_their_kind():
+    metadata = FrameMetadata(
+        columns_rules=(
+            DropColumnsRule(r"\$td\..*"),
+            PrefixColumnsRule(r"@td\..*", "_remote_"),
+        ),
+        system_columns=SystemColumnsInception.CREATE_MISSING,
+    )
+    stored = {
+        kind: json.loads(content)
+        for kind, content in StoredMetadata.of(metadata).iter_rows()
+    }
+    assert stored["rules"] == [
+        {"rule": "drop", "pattern": r"\$td\..*"},
+        {"rule": "prefix", "pattern": r"@td\..*", "prefix": "_remote_"},
+    ]
+    assert stored["inception"] == "create_missing"
+
+
+def test_metadata_without_columns_rules_stores_none():
+    stored = StoredMetadata.of(FrameMetadata())
+    assert "rules" not in stored["kind"].to_list()
+
+
+def test_metadata_stored_before_the_columns_rules_reads_with_their_defaults():
+    stored = StoredMetadata.of(FrameMetadata()).filter(
+        ~pl.col("kind").is_in(["rules", "inception"])
+    )
+    read = StoredMetadata.read(stored)
+    assert read.columns_rules == ()
+    assert read.system_columns is SystemColumnsInception.CREATE_ALL
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"rule": "drop", "pattern": ".*"}',
+        '[{"rule": "keep", "pattern": ".*"}]',
+        '[{"pattern": ".*"}]',
+        '[{"rule": "drop"}]',
+        '[{"rule": "drop", "pattern": 1}]',
+        '[{"rule": "prefix", "pattern": ".*"}]',
+        '[{"rule": "prefix", "pattern": ".*", "prefix": "p_"}]',
+        '[{"rule": "drop", "pattern": "(unclosed"}]',
+    ],
+    ids=[
+        "no list",
+        "unknown rule",
+        "no rule",
+        "no pattern",
+        "pattern no string",
+        "prefix without a prefix",
+        "invalid prefix",
+        "invalid pattern",
+    ],
+)
+def test_unknown_stored_columns_rules_are_refused(content):
+    with pytest.raises(StoredMetadataError):
+        StoredMetadata.read(pl.DataFrame({"kind": ["rules"], "content": [content]}))
+
+
+def test_an_unknown_stored_system_columns_inception_is_refused():
+    with pytest.raises(StoredMetadataError):
+        StoredMetadata.read(
+            pl.DataFrame({"kind": ["inception"], "content": ['"create_some"']})
+        )
+
+
 LEGACY_STORED_METADATA = {
     "schema": (
         '{"b": {"Struct": {"y": "Int64", "x": "Date"}}, "a": "String", '
@@ -373,10 +459,14 @@ def test_metadata_stored_by_earlier_versions_reads_and_stores_the_same():
         parsing=CsvParseOptions(decimal_comma=True),
         columns={"@file": "a.json", "@size": 7, "@ratio": 0.5, "@ok": True},
     )
-    assert {
+    stored = {
         kind: json.loads(content)
         for kind, content in StoredMetadata.of(read).iter_rows()
-    } == {kind: json.loads(content) for kind, content in LEGACY_STORED_METADATA.items()}
+    }
+    assert stored.pop("inception") == "create_all"
+    assert stored == {
+        kind: json.loads(content) for kind, content in LEGACY_STORED_METADATA.items()
+    }
 
 
 def test_a_type_that_cannot_be_stored_is_refused_at_landing(tmp_path):

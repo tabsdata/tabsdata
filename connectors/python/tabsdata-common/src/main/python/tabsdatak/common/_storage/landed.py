@@ -13,6 +13,7 @@ import polars as pl
 from pydantic import (
     BeforeValidator,
     ConfigDict,
+    Field,
     PlainSerializer,
     StrictBool,
     TypeAdapter,
@@ -22,12 +23,15 @@ from pydantic_core import PydanticSerializationError
 from tabsdatak.common._storage.frames import FrameLocator
 from tabsdatak.spi import (
     CsvParseOptions,
+    DropColumnsRule,
     FrameMetadata,
     Layout,
     LazyFrameInput,
     MetadataSpec,
     ParseOptions,
+    PrefixColumnsRule,
     SourceFormat,
+    SystemColumnsInception,
 )
 from tabsdatak.tableframe._engine.constant.column.prefixes import (
     TD_VOLATILE_SYSTEM_COLUMN_PREFIX,
@@ -48,6 +52,8 @@ class MetadataKind(Enum):
     TYPED = "typed"
     PARSING = "parsing"
     COLUMNS = "columns"
+    RULES = "rules"
+    INCEPTION = "inception"
 
 
 SERIALIZED_FORMATS = (SourceFormat.NDJSON,)
@@ -142,6 +148,11 @@ StoredType = Annotated[
     PlainSerializer(encode_dtype),
 ]
 
+StoredRule = Annotated[
+    DropColumnsRule | PrefixColumnsRule,
+    Field(discriminator="rule"),
+]
+
 ADAPTERS: dict[MetadataKind, TypeAdapter] = {
     MetadataKind.SCHEMA: TypeAdapter(
         dict[str, StoredType],
@@ -151,6 +162,8 @@ ADAPTERS: dict[MetadataKind, TypeAdapter] = {
     MetadataKind.FORMAT: TypeAdapter(SourceFormat),
     MetadataKind.TYPED: TypeAdapter(StrictBool),
     MetadataKind.COLUMNS: TypeAdapter(MetadataSpec),
+    MetadataKind.RULES: TypeAdapter(tuple[StoredRule, ...]),
+    MetadataKind.INCEPTION: TypeAdapter(SystemColumnsInception),
 }
 
 
@@ -185,6 +198,17 @@ class StoredMetadata:
             add(MetadataKind.PARSING, options, parsing_adapter(type(options)))
         if metadata.columns is not None:
             add(MetadataKind.COLUMNS, metadata.columns, ADAPTERS[MetadataKind.COLUMNS])
+        if metadata.columns_rules:
+            add(
+                MetadataKind.RULES,
+                metadata.columns_rules,
+                ADAPTERS[MetadataKind.RULES],
+            )
+        add(
+            MetadataKind.INCEPTION,
+            metadata.system_columns,
+            ADAPTERS[MetadataKind.INCEPTION],
+        )
         return pl.DataFrame(
             {
                 KIND_COLUMN: [kind.value for kind, _ in entries],
@@ -224,6 +248,10 @@ class StoredMetadata:
                     parsing
                 ),
                 columns=load(MetadataKind.COLUMNS),
+                columns_rules=load(MetadataKind.RULES, ()),
+                system_columns=load(
+                    MetadataKind.INCEPTION, SystemColumnsInception.CREATE_ALL
+                ),
             )
         except (TypeError, ValueError) as error:
             raise StoredMetadataError(
