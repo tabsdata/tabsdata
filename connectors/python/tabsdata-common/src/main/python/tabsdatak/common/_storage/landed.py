@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 from functools import cache
@@ -22,6 +23,7 @@ from pydantic_core import PydanticSerializationError
 
 from tabsdatak.common._storage.frames import FrameLocator
 from tabsdatak.spi import (
+    ColumnsRule,
     CsvParseOptions,
     DropColumnsRule,
     FrameMetadata,
@@ -60,6 +62,10 @@ SERIALIZED_FORMATS = (SourceFormat.NDJSON,)
 
 
 class StoredMetadataError(ValueError):
+    pass
+
+
+class ColumnsRuleError(ValueError):
     pass
 
 
@@ -302,6 +308,31 @@ def parse_options(metadata: FrameMetadata) -> ParseOptions | None:
     if metadata.parsing is not None or metadata.format is None:
         return metadata.parsing
     return metadata.format.parse_options_class()
+
+
+def apply_columns_rules(
+    frame: pl.LazyFrame, rules: Sequence[ColumnsRule]
+) -> pl.LazyFrame:
+    if not rules:
+        return frame
+    columns = [(name, name) for name in frame.collect_schema().names()]
+    for position, rule in enumerate(rules):
+        # noinspection PyProtectedMember
+        renamed = [
+            (source, served)
+            for source, name in columns
+            if (served := rule._rename(name)) is not None
+        ]
+        seen: dict[str, str] = {}
+        for source, served in renamed:
+            if served in seen:
+                raise ColumnsRuleError(
+                    f"Columns rule {position} {rule!r} names both '{seen[served]}' "
+                    f"and '{source}' '{served}'"
+                )
+            seen[served] = source
+        columns = renamed
+    return frame.select(pl.col(source).alias(served) for source, served in columns)
 
 
 def serve(frame: pl.LazyFrame, metadata: FrameMetadata) -> pl.LazyFrame:
