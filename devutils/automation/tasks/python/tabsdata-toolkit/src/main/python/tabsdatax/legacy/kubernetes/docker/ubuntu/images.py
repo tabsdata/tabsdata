@@ -5,7 +5,7 @@
 import logging
 from pathlib import Path
 
-from tabsdatax.kubernetes.docker.ubuntu.constants import (
+from tabsdatax.legacy.kubernetes.docker.ubuntu.constants import (
     DEFAULT_PLATFORM,
 )
 

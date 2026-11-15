@@ -7,17 +7,21 @@ import logging
 import rich_click as click
 from python_on_whales import docker
 
-from tabsdatax.docker.builder import container_name, ensure_image
-from tabsdatax.docker.constants import (
+from tabsdatax.legacy.docker.builder import container_name, ensure_image
+from tabsdatax.legacy.docker.constants import (
     IMAGE_TD,
     INSTALL_SCRIPT_NAME,
     PROJECT_ENV,
     WORKSPACE_MOUNT,
 )
-from tabsdatax.docker.packages import require_repositories_home, resolve_project
-from tabsdatax.docker.resources.images import image_resources
-from tabsdatax.docker.version import project_version
-from tabsdatax.docker.volume import project_volumes, shared_volume_map, volume_map
+from tabsdatax.legacy.docker.packages import require_repositories_home, resolve_project
+from tabsdatax.legacy.docker.resources.images import image_resources
+from tabsdatax.legacy.docker.version import project_version
+from tabsdatax.legacy.docker.volume import (
+    project_volumes,
+    shared_volume_map,
+    volume_map,
+)
 
 log = logging.getLogger(__name__)
 

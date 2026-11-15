@@ -8,7 +8,7 @@ from pathlib import Path
 
 from python_on_whales import docker
 
-from tabsdatax.docker.constants import (
+from tabsdatax.legacy.docker.constants import (
     IMAGE_TD,
     PROJECT_OUTPUTS,
     SHARED_VOLUME_NAME_FORMAT,

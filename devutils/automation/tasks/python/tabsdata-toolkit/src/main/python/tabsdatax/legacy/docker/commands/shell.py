@@ -9,16 +9,20 @@ import rich_click as click
 from python_on_whales import docker
 from python_on_whales.exceptions import DockerException
 
-from tabsdatax.docker.builder import container_name, ensure_image
-from tabsdatax.docker.constants import (
+from tabsdatax.legacy.docker.builder import container_name, ensure_image
+from tabsdatax.legacy.docker.constants import (
     IMAGE_TABSDATA,
     IMAGE_TD,
     WORKSPACE_MOUNT,
 )
-from tabsdatax.docker.packages import require_repositories_home, resolve_project
-from tabsdatax.docker.secrets import secrets_map_present
-from tabsdatax.docker.version import project_version
-from tabsdatax.docker.volume import project_volumes, shared_volume_map, volume_map
+from tabsdatax.legacy.docker.packages import require_repositories_home, resolve_project
+from tabsdatax.legacy.docker.secrets import secrets_map_present
+from tabsdatax.legacy.docker.version import project_version
+from tabsdatax.legacy.docker.volume import (
+    project_volumes,
+    shared_volume_map,
+    volume_map,
+)
 
 log = logging.getLogger(__name__)
 

@@ -7,7 +7,7 @@ import logging
 import rich_click as click
 from rich.logging import RichHandler
 
-from tabsdatax.kubernetes.docker.ubuntu.constants import (
+from tabsdatax.legacy.kubernetes.docker.ubuntu.constants import (
     DEFAULT_PLATFORM,
     DEFAULT_REPOSITORIES,
     IMAGES,

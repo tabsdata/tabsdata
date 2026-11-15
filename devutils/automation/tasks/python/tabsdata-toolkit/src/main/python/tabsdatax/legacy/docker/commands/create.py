@@ -6,14 +6,14 @@ import logging
 
 import rich_click as click
 
-from tabsdatax.docker.builder import build_image
-from tabsdatax.docker.commands.build import run_build
-from tabsdatax.docker.commands.install import run_install
-from tabsdatax.docker.constants import IMAGE_ALL, IMAGE_TABSDATA, IMAGES
-from tabsdatax.docker.packages import collect_packages
-from tabsdatax.docker.secrets import assert_secrets
-from tabsdatax.docker.version import project_version
-from tabsdatax.docker.volume import build_volumes
+from tabsdatax.legacy.docker.builder import build_image
+from tabsdatax.legacy.docker.commands.build import run_build
+from tabsdatax.legacy.docker.commands.install import run_install
+from tabsdatax.legacy.docker.constants import IMAGE_ALL, IMAGE_TABSDATA, IMAGES
+from tabsdatax.legacy.docker.packages import collect_packages
+from tabsdatax.legacy.docker.secrets import assert_secrets
+from tabsdatax.legacy.docker.version import project_version
+from tabsdatax.legacy.docker.volume import build_volumes
 
 log = logging.getLogger(__name__)
 

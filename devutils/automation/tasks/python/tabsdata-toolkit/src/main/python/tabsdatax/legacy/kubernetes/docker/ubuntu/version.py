@@ -5,7 +5,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tabsdatax.kubernetes.docker.ubuntu.constants import (
+from tabsdatax.legacy.kubernetes.docker.ubuntu.constants import (
     GIT_FOLDER,
     ROOT_FILE,
     VERSION_FILE,

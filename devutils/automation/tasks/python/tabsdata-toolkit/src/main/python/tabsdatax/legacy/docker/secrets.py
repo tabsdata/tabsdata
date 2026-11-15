@@ -6,8 +6,8 @@ import logging
 import os
 import sys
 
-from tabsdatax.docker.constants import SECRETS_FILE_NAME
-from tabsdatax.docker.resources.images import image_resources
+from tabsdatax.legacy.docker.constants import SECRETS_FILE_NAME
+from tabsdatax.legacy.docker.resources.images import image_resources
 
 log = logging.getLogger(__name__)
 

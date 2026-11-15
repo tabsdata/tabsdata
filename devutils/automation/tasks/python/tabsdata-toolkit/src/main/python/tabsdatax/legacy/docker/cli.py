@@ -7,12 +7,12 @@ import logging
 import rich_click as click
 from rich.logging import RichHandler
 
-from tabsdatax.docker.commands.build import build
-from tabsdatax.docker.commands.create import create
-from tabsdatax.docker.commands.destroy import destroy
-from tabsdatax.docker.commands.install import install
-from tabsdatax.docker.commands.shell import shell
-from tabsdatax.docker.constants import LOG_FORMAT, LOG_LEVEL_COLORS, LOG_STYLE
+from tabsdatax.legacy.docker.commands.build import build
+from tabsdatax.legacy.docker.commands.create import create
+from tabsdatax.legacy.docker.commands.destroy import destroy
+from tabsdatax.legacy.docker.commands.install import install
+from tabsdatax.legacy.docker.commands.shell import shell
+from tabsdatax.legacy.docker.constants import LOG_FORMAT, LOG_LEVEL_COLORS, LOG_STYLE
 
 
 class LevelColoredFormatter(logging.Formatter):

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from python_on_whales import docker
 
-from tabsdatax.docker.constants import (
+from tabsdatax.legacy.docker.constants import (
     BUILD_SCRIPT_NAME,
     CONTAINER_NAME_FORMAT,
     CONTEXT_PREFIX,
@@ -25,10 +25,10 @@ from tabsdatax.docker.constants import (
     TAG_FORMAT,
     VOLUME_NAMESPACE,
 )
-from tabsdatax.docker.packages import collect_packages
-from tabsdatax.docker.resources.images import image_resources
-from tabsdatax.docker.secrets import secrets_keys, secrets_map
-from tabsdatax.docker.volume import build_volumes
+from tabsdatax.legacy.docker.packages import collect_packages
+from tabsdatax.legacy.docker.resources.images import image_resources
+from tabsdatax.legacy.docker.secrets import secrets_keys, secrets_map
+from tabsdatax.legacy.docker.volume import build_volumes
 
 log = logging.getLogger(__name__)
 

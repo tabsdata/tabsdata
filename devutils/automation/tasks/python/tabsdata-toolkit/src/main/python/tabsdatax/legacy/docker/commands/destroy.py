@@ -9,7 +9,7 @@ import subprocess
 import rich_click as click
 from python_on_whales import docker
 
-from tabsdatax.docker.constants import (
+from tabsdatax.legacy.docker.constants import (
     CONTEXT_PREFIX,
     DOCKER_EXECUTABLE,
     IMAGE_NAMESPACE,

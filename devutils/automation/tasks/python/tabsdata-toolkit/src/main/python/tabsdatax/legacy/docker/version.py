@@ -5,7 +5,7 @@
 import tomllib
 from pathlib import Path
 
-from tabsdatax.docker.constants import (
+from tabsdatax.legacy.docker.constants import (
     CARGO_FILE,
     GIT_FOLDER,
     PACKAGE_KEY,

@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from tabsdatax.docker.constants import (
+from tabsdatax.legacy.docker.constants import (
     DEFAULT_PROJECTS,
     IMAGE_TD,
     NODE_LOCK_FILE,
