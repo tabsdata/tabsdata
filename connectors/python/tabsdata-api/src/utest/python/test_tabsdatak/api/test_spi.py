@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import types
 import typing
 from pathlib import Path
@@ -37,11 +38,13 @@ from tabsdatak.api import (
 )
 from tabsdatak.error import ApiErrorCode, ApiException
 from tabsdatak.spi import (
+    ColumnsRule,
     Conn,
     CsvParseOptions,
     DestContext,
     DestDef,
     DestPlugin,
+    DropColumnsRule,
     Explorer,
     FilesSpec,
     FrameMetadata,
@@ -49,6 +52,7 @@ from tabsdatak.spi import (
     LazyFrameInput,
     NdjsonParseOptions,
     PluginCtx,
+    PrefixColumnsRule,
     SourceFormat,
     SrcDef,
     SrcPlugin,
@@ -61,6 +65,7 @@ from tabsdatak.spi import (
     StreamStageSrc,
     StreamStageSrcPlugin,
     StreamStateSpec,
+    SystemColumnsInception,
     TableFileInput,
     TableFileSpec,
     TableMode,
@@ -1104,6 +1109,91 @@ def test_each_source_format_has_its_own_parse_options(source_format):
 def test_frame_metadata_is_refused_without_its_format(arguments, error, match):
     with pytest.raises(error, match=match):
         FrameMetadata(**arguments)
+
+
+def test_frame_metadata_serves_with_no_columns_rules_creating_every_system_column():
+    metadata = FrameMetadata()
+    assert metadata.columns_rules == ()
+    assert metadata.system_columns is SystemColumnsInception.CREATE_ALL
+
+
+def test_frame_metadata_keeps_its_columns_rules_in_order_as_a_tuple():
+    rules = [
+        DropColumnsRule(r"\$td\..*"),
+        PrefixColumnsRule(r"@td\..*", "_remote_"),
+        DropColumnsRule(r"_remote_@td\.origin\..*"),
+    ]
+    metadata = FrameMetadata(
+        columns_rules=rules, system_columns=SystemColumnsInception.CREATE_MISSING
+    )
+    assert metadata.columns_rules == tuple(rules)
+    assert metadata == FrameMetadata(
+        columns_rules=tuple(rules), system_columns=SystemColumnsInception.CREATE_MISSING
+    )
+    assert hash(metadata)
+
+
+def test_frame_metadata_refuses_a_columns_rule_that_is_not_one():
+    with pytest.raises(TypeError, match="ColumnsRule, not str"):
+        FrameMetadata(columns_rules=[r"\$td\..*"])
+
+
+def test_a_bare_columns_rule_cannot_be_created():
+    with pytest.raises(TypeError, match="abstract class ColumnsRule"):
+        ColumnsRule(".*")
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        lambda: DropColumnsRule("(unclosed"),
+        lambda: PrefixColumnsRule("(unclosed", "_p_"),
+    ],
+)
+def test_a_columns_rule_with_an_invalid_pattern_is_refused(rule):
+    with pytest.raises(ApiException) as excinfo:
+        rule()
+    assert excinfo.value.api_error is ApiErrorCode.API_31
+    assert "API-32: not a valid regular expression" in str(excinfo.value)
+    assert "'(unclosed'" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("prefix", ["", "p_", "$td._", "@td._", " _"])
+def test_a_prefix_columns_rule_refuses_a_prefix_not_starting_with_an_underscore(
+    prefix,
+):
+    with pytest.raises(ApiException) as excinfo:
+        PrefixColumnsRule(".*", prefix)
+    assert excinfo.value.api_error is ApiErrorCode.API_31
+    assert "API-33: not a valid columns rule prefix" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("prefix", ["_", "_remote_", "__", "_$td.", "_\n"])
+def test_a_prefix_columns_rule_takes_a_prefix_starting_with_an_underscore(prefix):
+    assert PrefixColumnsRule(".*", prefix).prefix == prefix
+
+
+def test_a_columns_rule_is_frozen():
+    rule = DropColumnsRule(".*")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        rule.pattern = "x"
+
+
+@pytest.mark.parametrize(
+    "rule, name, renamed",
+    [
+        (DropColumnsRule(r"\$td\..*"), "$td.id", None),
+        (DropColumnsRule(r"\$td\..*"), "id", "id"),
+        (DropColumnsRule("td"), "$td.id", "$td.id"),
+        (DropColumnsRule("no column has this name"), "$td.id", "$td.id"),
+        (PrefixColumnsRule(r"@td\..*", "_remote_"), "@td.page", "_remote_@td.page"),
+        (PrefixColumnsRule(r"@td\..*", "_remote_"), "page", "page"),
+        (PrefixColumnsRule("page", "_r_"), "pages", "pages"),
+    ],
+)
+def test_a_columns_rule_matches_the_whole_name(rule, name, renamed):
+    # noinspection PyProtectedMember
+    assert rule._rename(name) == renamed
 
 
 def test_bare_frames_wrap_as_lazy_frame_inputs():

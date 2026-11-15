@@ -624,6 +624,26 @@ CRON_MASK_VALIDATION = ValueConstraints(
     )
 )
 
+
+def _regex_refusal(value: str) -> str | None:
+    try:
+        re.compile(value)
+    except re.error as error:
+        return str(error)
+    return None
+
+
+COLUMNS_PATTERN_VALIDATION = ValueConstraints(
+    Rule(
+        ApiErrorCode.API_32,
+        lambda value: _regex_refusal(value) is None,
+        lambda value: {"value": value, "reason": _regex_refusal(value)},
+    )
+)
+COLUMNS_PREFIX_VALIDATION = ValueConstraints(
+    Rule.matches(r"(?s)_.*", ApiErrorCode.API_33)
+)
+
 NON_EMPTY_LIST_FIELD = Field(min_length=1)
 
 

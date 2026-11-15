@@ -28,6 +28,7 @@ between framework and plugin during a trx.
 from __future__ import annotations
 
 import importlib
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
@@ -218,6 +219,79 @@ class SourceFormat(Enum):
         }[self]
 
 
+class SystemColumnsInception(Enum):
+    """Which system columns serving creates for a frame.
+
+    :categories: spi
+
+    * `CREATE_ALL` -- Every system column, even if the frame already has it.
+    * `CREATE_MISSING` -- Only the system columns the frame does not have.
+    """
+
+    CREATE_ALL = "create_all"
+    CREATE_MISSING = "create_missing"
+
+
+# A regular expression a `ColumnsRule` matches against the whole name of
+# each column.
+ColumnsPatternSpec: TypeAlias = Annotated[str, _api.COLUMNS_PATTERN_VALIDATION]
+
+# The prefix a `PrefixColumnsRule` prepends to the names it matches. It
+# starts with `_`.
+ColumnsPrefixSpec: TypeAlias = Annotated[str, _api.COLUMNS_PREFIX_VALIDATION]
+
+
+@_api.dataclass(ApiErrorCode.API_31)
+class ColumnsRule(ABC):
+    """A rule applied to the columns of a frame when it is served: one of
+    `DropColumnsRule` or `PrefixColumnsRule`.
+
+    :categories: spi
+
+    Args:
+        pattern: Regular expression matched against the whole name of
+            each column.
+    """
+
+    pattern: ColumnsPatternSpec
+
+    def _matches(self, name: str) -> bool:
+        return re.fullmatch(self.pattern, name) is not None
+
+    @abstractmethod
+    def _rename(self, name: str) -> str | None:
+        """The name the column takes after the rule, or `None` when the
+        rule drops it."""
+
+
+@_api.dataclass(ApiErrorCode.API_31)
+class DropColumnsRule(ColumnsRule):
+    """Drops every column whose name matches the pattern.
+
+    :categories: spi
+    """
+
+    def _rename(self, name: str) -> str | None:
+        return None if self._matches(name) else name
+
+
+@_api.dataclass(ApiErrorCode.API_31)
+class PrefixColumnsRule(ColumnsRule):
+    """Prepends a prefix to the name of every column whose name matches
+    the pattern.
+
+    :categories: spi
+
+    Args:
+        prefix: Prepended to each matching name. It starts with `_`.
+    """
+
+    prefix: ColumnsPrefixSpec
+
+    def _rename(self, name: str) -> str | None:
+        return f"{self.prefix}{name}" if self._matches(name) else name
+
+
 @dataclass(frozen=True)
 class FrameMetadata:
     """How the frame of a `LazyFrameInput` is served to the function.
@@ -244,11 +318,16 @@ class FrameMetadata:
             the format's defaults.
         columns: Each entry is added as a column holding its value on
             every row, by convention named with a leading `@`.
+        columns_rules: Applied in order to the columns of the frame, each
+            to the columns the previous ones left. A rule matching no
+            column does nothing.
+        system_columns: Which system columns serving creates for the frame.
 
     Raises:
         ValueError: A serialized or untyped frame has no format, or
             parse options are given without one.
-        TypeError: The parse options are not the format's.
+        TypeError: The parse options are not the format's, or a column
+            rule is not a `ColumnsRule`.
     """
 
     schema: pl.Schema | None = None
@@ -257,8 +336,16 @@ class FrameMetadata:
     typed: bool = True
     parsing: ParseOptions | None = None
     columns: MetadataSpec | None = None
+    columns_rules: tuple[ColumnsRule, ...] = ()
+    system_columns: SystemColumnsInception = SystemColumnsInception.CREATE_ALL
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "columns_rules", tuple(self.columns_rules))
+        for rule in self.columns_rules:
+            if not isinstance(rule, ColumnsRule):
+                raise TypeError(
+                    f"A columns rule is a ColumnsRule, not {type(rule).__name__}"
+                )
         if self.format is None:
             if self.layout is Layout.SERIALIZED:
                 raise ValueError("A serialized frame needs the format of its rows")

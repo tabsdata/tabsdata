@@ -453,4 +453,13 @@ class ApiErrorCode(ErrorCode):
         "flush_interval_mins is deprecated and cannot be given together with "
         "the batch thresholds; set batch_max_secs instead of flush_interval_mins",
     )  # @stream_publisher
+    API_31 = ErrorDef(
+        ApiInitException, "Cannot create ColumnsRule"
+    )  # ColumnsRule and its subclasses
+    API_32 = ErrorDef(
+        ApiInitException, "not a valid regular expression ({reason}): {value!r}"
+    )  # ColumnsPatternSpec
+    API_33 = ErrorDef(
+        ApiInitException, "not a valid columns rule prefix (starts with _): {value!r}"
+    )  # ColumnsPrefixSpec
     # Entity
