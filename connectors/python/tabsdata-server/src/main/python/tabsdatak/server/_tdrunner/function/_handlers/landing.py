@@ -12,9 +12,11 @@ from tabsdatak.common._storage.failures import collected
 from tabsdatak.common._storage.landed import (
     LANDING_SUFFIX,
     METADATA_SUFFIX,
+    ColumnsRuleError,
     LandedTable,
     StoredMetadata,
     StoredMetadataError,
+    apply_columns_rules,
     mismatch,
 )
 from tabsdatak.server._tdrunner.function._commons.document.message.request import (
@@ -23,13 +25,23 @@ from tabsdatak.server._tdrunner.function._commons.document.message.request impor
 )
 from tabsdatak.server._tdrunner.function._commons.manifests.input import InputRecord
 from tabsdatak.server._tdrunner.function._handlers.tables import TableFile
-from tabsdatak.spi import FrameMetadata, LazyFrameInput, MetadataSpec
+from tabsdatak.spi import (
+    FrameMetadata,
+    LazyFrameInput,
+    MetadataSpec,
+    SystemColumnsInception,
+)
 from tabsdatak.tableframe import TableFrame
 from tabsdatak.tableframe._engine.column.connector import add_connector_columns
 from tabsdatak.tableframe._engine.column.generator import IdxGenerator
 from tabsdatak.tableframe._engine.constant.emptiness import EMPTY_VERSION
 from tabsdatak.tableframe._engine.model.frame import DataVersion
 from tabsdatak.tableframe._engine.taxonomy.frame import CreationMode
+
+INCEPTION_MODES = {
+    SystemColumnsInception.CREATE_ALL: CreationMode.RAW,
+    SystemColumnsInception.CREATE_MISSING: CreationMode.TAB,
+}
 
 
 @dataclass(frozen=True)
@@ -105,6 +117,11 @@ class Landing:
         detail = mismatch(actual, metadata)
         if detail is not None:
             raise MetadataMismatchError(position, detail)
+        served = actual if metadata.schema is None else metadata.schema
+        try:
+            apply_columns_rules(pl.LazyFrame(schema=served), metadata.columns_rules)
+        except ColumnsRuleError as error:
+            raise MetadataMismatchError(position, str(error)) from error
 
     def land(
         self,
@@ -165,16 +182,21 @@ class LandedInputs:
             TableFile.stored(record.location).locator(),
             TableFile.stored(record.metadata_location).locator(),
         ).scan()
-        return self.stamp(frame, metadata.columns)
+        return self.stamp(
+            frame.pipe(apply_columns_rules, metadata.columns_rules),
+            metadata.columns,
+            metadata.system_columns,
+        )
 
     def stamp(
         self,
         frame: pl.LazyFrame,
         metadata: MetadataSpec | None,
+        inception: SystemColumnsInception = SystemColumnsInception.CREATE_ALL,
     ) -> pl.LazyFrame:
         return TableFrame._build(
             add_connector_columns(frame, metadata),
-            CreationMode.RAW,
+            INCEPTION_MODES[inception],
             idx=self.idx(),
             version=self.version,
         )._to_polars_lf(drop_system_columns=False)

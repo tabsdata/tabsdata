@@ -629,3 +629,107 @@ def test_a_record_without_landed_data_cannot_be_served(tmp_path):
     inputs = LandedInputs(Info.model_validate(info_payload()))
     with pytest.raises(NotLandedError):
         inputs.scan(InputRecord())
+
+
+# --- columns rules and system columns inception --------------------------------
+
+FOREIGN_RULES = (
+    DropColumnsRule(r"\$td\..*"),
+    PrefixColumnsRule(r"@td\..*", "_remote_"),
+)
+
+
+def system_columns(names: list[str]) -> list[str]:
+    return [name for name in names if name.startswith("$td.")]
+
+
+def connector_columns(names: list[str]) -> list[str]:
+    return [name for name in names if name.startswith("@td.")]
+
+
+def serve_remote(root: Path, metadata: FrameMetadata) -> tuple[pl.DataFrame, ...]:
+    info = Info.model_validate(info_payload())
+    remote = (
+        LandedInputs(info)
+        .stamp(pl.LazyFrame({"id": [1, 2]}), {"@part": 7})
+        .with_columns(
+            pl.lit("f").alias("$td.future.x"),
+            pl.lit(9).alias("@td.new.y"),
+        )
+        .collect()
+    )
+    landed = land(root, remote.lazy(), metadata)
+    record = InputRecord(location=landed.data, metadata_location=landed.metadata)
+    served = LandedInputs(info).scan(record).collect()
+    local = LandedInputs(info).stamp(pl.LazyFrame({"id": [1]}), None).collect()
+    return remote, served, local
+
+
+def test_a_remote_table_is_served_with_only_its_own_system_columns(tmp_path):
+    remote, served, local = serve_remote(
+        tmp_path,
+        FrameMetadata(columns={"@page": 3}, columns_rules=FOREIGN_RULES),
+    )
+    assert system_columns(remote.columns)
+    assert system_columns(served.columns) == system_columns(local.columns)
+    assert "$td.future.x" not in served.columns
+    assert served["$td.id"].to_list() != remote["$td.id"].to_list()
+    assert connector_columns(served.columns) == ["@td.@page"]
+    assert served["@td.@page"].to_list() == [3, 3]
+    assert served["_remote_@td.@part"].to_list() == [7, 7]
+    assert served["_remote_@td.new.y"].to_list() == [9, 9]
+    assert served["id"].to_list() == [1, 2]
+
+
+def test_a_remote_table_keeps_the_system_columns_it_has_when_creating_the_missing(
+    tmp_path,
+):
+    remote, served, local = serve_remote(
+        tmp_path,
+        FrameMetadata(
+            columns_rules=(PrefixColumnsRule(r"@td\..*", "_remote_"),),
+            system_columns=SystemColumnsInception.CREATE_MISSING,
+        ),
+    )
+    assert set(system_columns(local.columns)) <= set(served.columns)
+    assert served["$td.id"].to_list() == remote["$td.id"].to_list()
+    assert served["$td.future.x"].to_list() == ["f", "f"]
+    assert connector_columns(served.columns) == []
+    assert served["_remote_@td.@part"].to_list() == [7, 7]
+
+
+def test_a_remote_table_creates_every_system_column_by_default(tmp_path):
+    remote, served, _ = serve_remote(
+        tmp_path,
+        FrameMetadata(columns_rules=(PrefixColumnsRule(r"@td\..*", "_remote_"),)),
+    )
+    assert served["$td.id"].to_list() != remote["$td.id"].to_list()
+
+
+COLLIDING = pl.LazyFrame({"@td.page": [1], "_remote_@td.page": [2]})
+
+
+def test_columns_rules_naming_two_columns_alike_are_refused_at_landing(tmp_path):
+    metadata = FrameMetadata(columns_rules=FOREIGN_RULES[1:])
+    with pytest.raises(MetadataMismatchError, match="_remote_@td.page"):
+        land(tmp_path, COLLIDING, metadata)
+
+
+def test_columns_rules_learnt_while_streaming_are_checked_once_landed(tmp_path):
+    metadata = FrameMetadata(columns_rules=FOREIGN_RULES[1:])
+    with pytest.raises(MetadataMismatchError, match="_remote_@td.page"):
+        land(tmp_path, COLLIDING, lambda: metadata)
+
+
+def test_columns_rules_apply_to_the_columns_the_schema_serves(tmp_path):
+    frame = pl.LazyFrame({"@td.page": ["1"], "id": ["2"]})
+    metadata = FrameMetadata(
+        pl.Schema({"@td.page": pl.Int64, "id": pl.Int64}),
+        format=SourceFormat.CSV,
+        typed=False,
+        columns_rules=FOREIGN_RULES,
+    )
+    landed = land(tmp_path, frame, metadata)
+    record = InputRecord(location=landed.data, metadata_location=landed.metadata)
+    served = LandedInputs(Info.model_validate(info_payload())).scan(record).collect()
+    assert served.select("_remote_@td.page", "id").row(0) == (1, 2)
