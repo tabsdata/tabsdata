@@ -30,7 +30,7 @@ from __future__ import annotations
 import importlib
 import re
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import (
@@ -41,6 +41,7 @@ from typing import (
     ClassVar,
     Generic,
     Iterable,
+    Literal,
     Protocol,
     Type,
     TypeAlias,
@@ -269,7 +270,12 @@ class DropColumnsRule(ColumnsRule):
     """Drops every column whose name matches the pattern.
 
     :categories: spi
+
+    Args:
+        rule: Tells a stored drop rule from the other rules.
     """
+
+    rule: Literal["drop"] = field(default="drop", kw_only=True)
 
     def _rename(self, name: str) -> str | None:
         return None if self._matches(name) else name
@@ -284,9 +290,11 @@ class PrefixColumnsRule(ColumnsRule):
 
     Args:
         prefix: Prepended to each matching name. It starts with `_`.
+        rule: Tells a stored prefix rule from the other rules.
     """
 
     prefix: ColumnsPrefixSpec
+    rule: Literal["prefix"] = field(default="prefix", kw_only=True)
 
     def _rename(self, name: str) -> str | None:
         return f"{self.prefix}{name}" if self._matches(name) else name

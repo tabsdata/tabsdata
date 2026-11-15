@@ -1196,6 +1196,27 @@ def test_a_columns_rule_matches_the_whole_name(rule, name, renamed):
     assert rule._rename(name) == renamed
 
 
+def test_each_columns_rule_is_tagged_with_its_kind():
+    assert DropColumnsRule(".*").rule == "drop"
+    assert PrefixColumnsRule(".*", "_p_").rule == "prefix"
+    assert PrefixColumnsRule(".*", "_p_") == PrefixColumnsRule(
+        pattern=".*", prefix="_p_", rule="prefix"
+    )
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        lambda: DropColumnsRule(".*", rule="prefix"),
+        lambda: PrefixColumnsRule(".*", "_p_", rule="drop"),
+    ],
+)
+def test_a_columns_rule_refuses_another_kinds_tag(rule):
+    with pytest.raises(ApiException) as excinfo:
+        rule()
+    assert excinfo.value.api_error is ApiErrorCode.API_31
+
+
 def test_bare_frames_wrap_as_lazy_frame_inputs():
     first, second = pl.LazyFrame({"a": [1]}), pl.LazyFrame({"a": [2]})
     assert to_lazy_frame_inputs([[first, second], []]) == [
