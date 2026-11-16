@@ -9,8 +9,6 @@
 
 use sea_query::{Alias, DynIden, IntoIden};
 
-use crate::schema::source::Derived;
-
 pub struct StatisticsDef {
     name: String,
     kind: &'static str,
@@ -41,14 +39,8 @@ impl StatisticsDef {
         }
     }
 
-    pub(crate) fn render(&self) -> Derived {
+    pub(crate) fn render(&self) -> String {
         let columns = self.columns.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", ");
-        Derived {
-            create: vec![format!(
-                "CREATE STATISTICS \"{}\" ({}) ON {columns} FROM \"{}\"",
-                self.name, self.kind, self.table
-            )],
-            drop: vec![format!("DROP STATISTICS IF EXISTS \"{}\"", self.name)],
-        }
+        format!("CREATE STATISTICS \"{}\" ({}) ON {columns} FROM \"{}\"", self.name, self.kind, self.table)
     }
 }

@@ -11,7 +11,6 @@ use super::collections::{Collections, LastCollection};
 use super::users::Users;
 use crate::schema::Entity;
 use crate::schema::render::name_or_id;
-use crate::schema::source::Derived;
 use crate::schema::sql::id_column;
 use crate::schema::sql::scd2::{closed_version, label_of, last_version_of, open_interval};
 use crate::schema::sql::{ImmutableColumnsTriggerDef, Scd2TriggerDef, ViewDef, cols_of_except};
@@ -161,14 +160,14 @@ impl Entity for Defs {
         )]
     }
 
-    fn create_db_triggers(&self) -> Vec<Derived> {
-        vec![
+    fn create_db_triggers(&self) -> Vec<String> {
+        [
             ImmutableColumnsTriggerDef {
                 name: format!("{}__immutable", Dependencies::Table.to_string()),
                 source_table: Dependencies::Table.into_iden(),
                 columns: cols_of_except(Dependencies::ValidTo),
             }
-            .derived(),
+            .render(),
             Scd2TriggerDef {
                 name: format!("{}__scd2_close", Dependencies::Table.to_string()),
                 source_table: Dependencies::Table.into_iden(),
@@ -177,7 +176,8 @@ impl Entity for Defs {
                 valid_to_col: Dependencies::ValidTo.into_iden(),
                 pk_col: Dependencies::Id.into_iden(),
             }
-            .derived(),
+            .render(),
         ]
+        .concat()
     }
 }

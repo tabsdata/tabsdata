@@ -76,10 +76,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 18;
     const TO_VERSION: usize = 19;
 
-    fn retired() -> Vec<String> {
-        vec!["DROP INDEX IF EXISTS \"functions___parent_function_id___current_idx\"".to_string()]
-    }
-
     fn up() -> Vec<String> {
         let tags = Table::create()
             .table(Tags::Table)

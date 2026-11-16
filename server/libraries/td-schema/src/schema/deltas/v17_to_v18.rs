@@ -142,20 +142,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 17;
     const TO_VERSION: usize = 18;
 
-    fn retired() -> Vec<String> {
-        vec![
-            "DROP VIEW IF EXISTS projects_active".to_string(),
-            "DROP VIEW IF EXISTS projects_resolved".to_string(),
-            "DROP VIEW IF EXISTS collections_active".to_string(),
-            "DROP VIEW IF EXISTS collections_resolved".to_string(),
-            r#"DROP INDEX IF EXISTS "projects___name___live_uidx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "projects___resolved_name___idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "collections___project_id__resolved_name___idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "collections___project_id__name___live_uidx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "groups___project_id__name___uidx""#.to_string(),
-        ]
-    }
-
     /// Collections and groups first: their backfill reads a project's
     /// deletion from the columns the projects step drops.
     fn up() -> Vec<String> {

@@ -19,10 +19,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 6;
     const TO_VERSION: usize = 7;
 
-    fn retired() -> Vec<String> {
-        vec![]
-    }
-
     fn up() -> Vec<String> {
         vec![update_db_version(Self::TO_VERSION)]
     }

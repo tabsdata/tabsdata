@@ -25,7 +25,6 @@ use super::transactions::Transactions;
 use super::users::Users;
 use crate::schema::Entity;
 use crate::schema::render::{json_object_agg, name_or_id};
-use crate::schema::source::Derived;
 use crate::schema::sql::scd2::{closed_version, label_of, last_version_of, open_interval};
 use crate::schema::sql::{Transitions, TransitionsTriggerDef, ViewDef};
 use crate::schema::sql::{id_column, logical_id_column};
@@ -339,16 +338,15 @@ impl Entity for Defs {
         vec![function_runs_with_names]
     }
 
-    fn create_db_triggers(&self) -> Vec<Derived> {
-        vec![
-            TransitionsTriggerDef {
-                name: format!("{}__transitions", LogicalFunctionRuns::Table.to_string()),
-                source_table: LogicalFunctionRuns::Table.into_iden(),
-                status_col: LogicalFunctionRuns::Status.into_iden(),
-                transitions: Transitions::Any(RUN_TRANSITIONS),
-            }
-            .derived(),
-        ]
+    fn create_db_triggers(&self) -> Vec<String> {
+        [TransitionsTriggerDef {
+            name: format!("{}__transitions", LogicalFunctionRuns::Table.to_string()),
+            source_table: LogicalFunctionRuns::Table.into_iden(),
+            status_col: LogicalFunctionRuns::Status.into_iden(),
+            transitions: Transitions::Any(RUN_TRANSITIONS),
+        }
+        .render()]
+        .concat()
     }
 }
 

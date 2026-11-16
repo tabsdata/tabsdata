@@ -14,7 +14,6 @@
 //! RLS splits too: the cross-project branch leaves the `project_isolation`
 //! predicate for its own role-targeted `across_projects` policy.
 
-use crate::schema::archive::v3::project_scoped_tables;
 use crate::schema::render::update_db_version;
 use crate::schema::version::SchemaDelta;
 
@@ -95,64 +94,26 @@ const ATTEMPTS: &[Attempts] = &[
     },
 ];
 
-const RETIRED_VIEWS: &[&str] = &[
-    "dependencies_current__with_names",
-    "functions_current__with_names",
-    "tables_current__with_names",
-    "triggers_current__with_names",
-];
-
-const RETIRED_INDEXES: &[&str] = &[
-    "bundles___collection_id___idx",
-    "collections___group_id___idx",
-    "dependencies___table_function_id___idx",
-    "dependencies_current___function_id___idx",
-    "dependencies_current___table_function_id___idx",
-    "executions___collection_id___idx",
-    "executions___function_version_id___idx",
-    "executions___triggered_by_id___idx",
-    "executions___triggered_on___idx",
-    "function_patches___parent_function_version_id__defined_on__id___idx",
-    "function_runs___collection_id___idx",
-    "function_runs___ended_on___idx",
-    "function_runs___execution_id__status___idx",
-    "function_runs___function_version_id___idx",
-    "function_runs___status___idx",
-    "function_runs___transaction_id__status___idx",
-    "functions___collection_id___idx",
-    "functions_current___collection_id___idx",
-    "functions_current___status___idx",
-    "lfr_pointers_current___physical_function_run_id___idx",
-    "logical_function_run_inputs___requirement_logical_table_data_version_id___idx",
-    "logical_function_run_pointers___function_run_id___idx",
-    "logical_function_run_pointers___logical_function_run_id__set_on__id___idx",
-    "logical_function_runs___group_id__collection_id___idx",
-    "logical_function_runs___status___idx",
-    "logical_table_data_version_pointers___logical_table_data_version_id__set_on__id___idx",
-    "logical_table_data_version_pointers___table_data_version_id___idx",
-    "logical_table_data_versions___execution_id___idx",
-    "logical_table_data_versions___group_id___idx",
-    "logical_table_data_versions___producer_logical_function_run_id___idx",
-    "logical_table_data_versions___transaction_id___idx",
-    "permissions___entity_id___idx",
-    "physical_table_data_versions___collection_id___idx",
-    "physical_table_data_versions___execution_id___idx",
-    "physical_table_data_versions___physical_function_run_id___idx",
-    "physical_table_data_versions___table_id___has_data___idx",
-    "physical_table_data_versions___table_id__triggered_on__id___idx",
-    "tables___status___idx",
-    "tables_current___collection_id___idx",
-    "tables_current___function_id___idx",
-    "tables_current___status___idx",
-    "transactions___collection_id___idx",
-    "transactions___group_id__collection_id___idx",
-    "triggers___collection_id___idx",
-    "triggers___trigger_by_function_id___idx",
-    "triggers_current___collection_id___idx",
-    "triggers_current___function_id___idx",
-    "triggers_current___trigger_by_function_id___idx",
-    "users___enabled___idx",
-    "users___system___idx",
+/// Frozen at v3: the project-scoped tables this rung keeps, unchanged at v4.
+pub(super) const POLICED_TABLES: &[&str] = &[
+    "groups",
+    "connections",
+    "collections",
+    "bundles",
+    "functions",
+    "function_patches",
+    "tables",
+    "dependencies",
+    "triggers",
+    "executions",
+    "transactions",
+    "physical_function_runs",
+    "physical_table_data_versions",
+    "table_partitions",
+    "workers",
+    "logical_function_runs",
+    "logical_table_data_versions",
+    "logical_function_run_inputs",
 ];
 
 const TENANT_PREDICATE: &str = "project_id = current_setting('app.project_id', true)";
@@ -163,30 +124,6 @@ pub struct Migration;
 impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 3;
     const TO_VERSION: usize = 4;
-
-    fn retired() -> Vec<String> {
-        let mut out = Vec::new();
-        for view in RETIRED_VIEWS {
-            out.push(format!("DROP VIEW IF EXISTS {view}"));
-        }
-        for t in SCD2_TABLES {
-            let table = t.table;
-            out.push(format!("DROP TRIGGER IF EXISTS {table}__maintain_current ON {table}"));
-            out.push(format!("DROP FUNCTION IF EXISTS {table}__maintain_current_fn()"));
-        }
-        for a in ATTEMPTS {
-            let log = a.log;
-            out.push(format!("DROP TRIGGER IF EXISTS {log}__maintain_current ON {log}"));
-            out.push(format!("DROP TRIGGER IF EXISTS {log}__immutable_no_update ON {log}"));
-            out.push(format!("DROP TRIGGER IF EXISTS {log}__immutable_no_delete ON {log}"));
-            out.push(format!("DROP FUNCTION IF EXISTS {log}__maintain_current_fn()"));
-            out.push(format!("DROP FUNCTION IF EXISTS {log}__immutable_fn()"));
-        }
-        for index in RETIRED_INDEXES {
-            out.push(format!(r#"DROP INDEX IF EXISTS "{index}""#));
-        }
-        out
-    }
 
     fn up() -> Vec<String> {
         let mut out = Vec::new();
@@ -277,13 +214,7 @@ impl SchemaDelta for Migration {
             out.push(format!(r#"DROP TABLE "{log}""#));
         }
 
-        // v3 policed the `_current` snapshots and pointer logs too; they are
-        // gone by here, policies included.
-        let dropped = |table: &str| CURRENT_TABLES.contains(&table) || ATTEMPTS.iter().any(|a| a.log == table);
-        for table in project_scoped_tables().iter().map(|t| t.to_string()) {
-            if dropped(&table) {
-                continue;
-            }
+        for table in POLICED_TABLES {
             out.push(format!("DROP POLICY project_isolation ON {table}"));
             out.push(format!("CREATE POLICY project_isolation ON {table} USING ({TENANT_PREDICATE}) WITH CHECK ({TENANT_PREDICATE})"));
             out.push(format!("CREATE POLICY across_projects ON {table} TO {ACROSS_PROJECTS_ROLE} USING (true) WITH CHECK (true)"));

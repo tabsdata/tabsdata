@@ -40,7 +40,7 @@ mod workers;
 use crate::schema::Entity;
 use crate::schema::deltas;
 use crate::schema::render::{render_query, render_schema};
-use crate::schema::source::{Delta, Derived, SchemaSource, index_derived, install_script};
+use crate::schema::source::{SchemaSource, install_script};
 use crate::schema::sql::rls::policy_statements;
 use crate::schema::sql::{StatisticsDef, created_table, is_id_column};
 use sea_query::{Alias, DynIden, IntoIden};
@@ -154,10 +154,6 @@ pub fn indexes() -> Vec<IndexInfo> {
             name: i.get_index_spec().get_name().expect("every index is named").to_string(),
             unique: i.is_unique_key(),
         })
-        .chain(ENTITIES.iter().flat_map(|e| e.create_partial_indices()).map(|i| IndexInfo {
-            name: i.name().to_string(),
-            unique: false,
-        }))
         .collect()
 }
 
@@ -194,8 +190,7 @@ fn project_dependencies() -> Vec<StatisticsDef> {
 }
 
 /// [`SchemaSource`] for the live schema, over `ENTITIES` plus [`deltas`].
-/// Re-exported as `CurrentSource`. An archive copy of this module keeps the
-/// struct, dropping only the `delta` override (archives install fresh).
+/// Re-exported as `CurrentSource`.
 pub struct Source;
 
 impl SchemaSource for Source {
@@ -207,31 +202,19 @@ impl SchemaSource for Source {
         ENTITIES.iter().flat_map(|e| e.create_tables()).map(render_schema).collect()
     }
 
-    fn triggers(&self) -> Vec<Derived> {
+    fn triggers(&self) -> Vec<String> {
         ENTITIES.iter().flat_map(|e| e.create_db_triggers()).collect()
     }
 
-    fn views(&self) -> Vec<Derived> {
-        ENTITIES
-            .iter()
-            .flat_map(|e| e.create_views())
-            .map(|v| Derived {
-                create: vec![v.render()],
-                drop: vec![v.render_drop()],
-            })
-            .collect()
+    fn views(&self) -> Vec<String> {
+        ENTITIES.iter().flat_map(|e| e.create_views()).map(|v| v.render()).collect()
     }
 
-    fn indexes(&self) -> Vec<Derived> {
-        ENTITIES
-            .iter()
-            .flat_map(|e| e.create_indices())
-            .map(index_derived)
-            .chain(ENTITIES.iter().flat_map(|e| e.create_partial_indices()).map(|i| i.render()))
-            .collect()
+    fn indexes(&self) -> Vec<String> {
+        ENTITIES.iter().flat_map(|e| e.create_indices()).map(render_schema).collect()
     }
 
-    fn statistics(&self) -> Vec<Derived> {
+    fn statistics(&self) -> Vec<String> {
         ENTITIES.iter().flat_map(|e| e.create_statistics()).chain(project_dependencies()).map(|s| s.render()).collect()
     }
 
@@ -243,7 +226,7 @@ impl SchemaSource for Source {
         project_scoped_tables().iter().flat_map(|t| policy_statements(&t.to_string())).collect()
     }
 
-    fn delta(&self, target: usize) -> Delta {
+    fn delta(&self, target: usize) -> Vec<String> {
         deltas::get(target)
     }
 }

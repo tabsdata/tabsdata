@@ -184,10 +184,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 20;
     const TO_VERSION: usize = 21;
 
-    fn retired() -> Vec<String> {
-        vec![]
-    }
-
     fn up() -> Vec<String> {
         let mut out = vec![render_schema(catalogs()), render_schema(entities()), render_schema(probes())];
         out.extend(TABLES.iter().flat_map(|table| policies(table)));

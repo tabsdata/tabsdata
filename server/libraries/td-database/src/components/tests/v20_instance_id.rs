@@ -10,9 +10,9 @@ use crate::pool::TdPool;
 use crate::pool::state::instance_id;
 use crate::test_utils::domain::PostgresDomain;
 use crate::test_utils::postgres::pool;
-use td_schema::schema::archive;
 
 use super::scalars;
+use td_schema::schema::archive;
 
 async fn uuid_instance_id(db: &TdPool) -> String {
     let id = instance_id(db).await.expect("reading instance_id");
@@ -45,7 +45,7 @@ async fn v19_to_v20_mints_an_instance_id_postgres(
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(19))
+        .install_frozen(&archive::at(19))
         .await
         .expect("installing archive v19");
     assert!(instance_id(&db.serving).await.is_err());

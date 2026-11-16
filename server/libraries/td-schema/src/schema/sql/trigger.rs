@@ -2,13 +2,10 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! Trigger definitions and their renderers. Each def renders to a
-//! [`Derived`] (`CREATE` statements plus the matching `DROP TRIGGER`s),
-//! which is what `Entity::create_db_triggers` returns.
+//! Trigger definitions and their renderers. Each def renders to its
+//! `CREATE` statements, which is what `Entity::create_db_triggers` returns.
 
 use sea_query::DynIden;
-
-use crate::schema::source::Derived;
 
 fn join_idens(idens: &[DynIden], sep: &str) -> String {
     idens.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(sep)
@@ -36,13 +33,6 @@ pub struct Scd2TriggerDef {
 }
 
 impl Scd2TriggerDef {
-    pub(crate) fn derived(&self) -> Derived {
-        Derived {
-            create: self.render(),
-            drop: vec![drop_trigger(&self.name, &self.source_table), drop_trigger_function(&self.name)],
-        }
-    }
-
     pub fn render(&self) -> Vec<String> {
         let name = &self.name;
         let table = self.source_table.to_string();
@@ -91,18 +81,6 @@ impl Scd2TriggerDef {
 pub(crate) struct Scd2PendingTriggerDef(pub Scd2TriggerDef);
 
 impl Scd2PendingTriggerDef {
-    pub(crate) fn derived(&self) -> Derived {
-        let def = &self.0;
-        Derived {
-            create: self.render(),
-            drop: vec![
-                drop_trigger(&def.name, &def.source_table),
-                drop_trigger(&self.settle_name(), &def.source_table),
-                drop_trigger_function(&def.name),
-            ],
-        }
-    }
-
     fn settle_name(&self) -> String {
         format!("{}__scd2_settle", self.0.source_table)
     }
@@ -144,13 +122,6 @@ pub(crate) struct SupersedeEndedTriggerDef {
 }
 
 impl SupersedeEndedTriggerDef {
-    pub(crate) fn derived(&self) -> Derived {
-        Derived {
-            create: self.render(),
-            drop: vec![drop_trigger(&self.name, &self.source_table), drop_trigger_function(&self.name)],
-        }
-    }
-
     pub(crate) fn render(&self) -> Vec<String> {
         let name = &self.name;
         let table = self.source_table.to_string();
@@ -198,13 +169,6 @@ pub(crate) struct TransitionsTriggerDef {
 }
 
 impl TransitionsTriggerDef {
-    pub(crate) fn derived(&self) -> Derived {
-        Derived {
-            create: self.render(),
-            drop: vec![drop_trigger(&self.name, &self.source_table), drop_trigger_function(&self.name)],
-        }
-    }
-
     pub(crate) fn render(&self) -> Vec<String> {
         let name = &self.name;
         let table = self.source_table.to_string();
@@ -254,17 +218,6 @@ pub(crate) struct ImmutableColumnsTriggerDef {
 }
 
 impl ImmutableColumnsTriggerDef {
-    pub(crate) fn derived(&self) -> Derived {
-        Derived {
-            create: self.render(),
-            drop: vec![
-                drop_trigger(&format!("{}_no_update", self.name), &self.source_table),
-                drop_trigger(&format!("{}_no_delete", self.name), &self.source_table),
-                drop_trigger_function(&self.name),
-            ],
-        }
-    }
-
     pub(crate) fn render(&self) -> Vec<String> {
         let name = &self.name;
         let table = self.source_table.to_string();
@@ -290,17 +243,6 @@ impl ImmutableColumnsTriggerDef {
             ),
         ]
     }
-}
-
-/// A trigger name is scoped to its table, so the drop names both.
-pub(crate) fn drop_trigger(name: &str, table: &DynIden) -> String {
-    format!("DROP TRIGGER IF EXISTS {name} ON {table}")
-}
-
-/// Every def renders its body as `CREATE OR REPLACE FUNCTION {name}_fn()`, so
-/// the drop pairs with it. Dropped after the triggers that execute it.
-pub(crate) fn drop_trigger_function(name: &str) -> String {
-    format!("DROP FUNCTION IF EXISTS {name}_fn()")
 }
 
 #[cfg(test)]
@@ -423,24 +365,5 @@ mod tests {
         assert_eq!(out.len(), 3, "function + 2 triggers");
         assert!(out[1].contains("CREATE TRIGGER foos__immutable_no_update BEFORE UPDATE OF id, foo_id, name ON foos"), "{}", out[1]);
         assert!(out[2].contains("CREATE TRIGGER foos__immutable_no_delete BEFORE DELETE ON foos"), "{}", out[2]);
-    }
-
-    #[test]
-    fn drops_name_the_table() {
-        assert_eq!(
-            transitions().derived().drop,
-            vec![
-                "DROP TRIGGER IF EXISTS foos__transitions ON foos",
-                "DROP FUNCTION IF EXISTS foos__transitions_fn()",
-            ]
-        );
-        assert_eq!(
-            immutable_columns().derived().drop,
-            vec![
-                "DROP TRIGGER IF EXISTS foos__immutable_no_update ON foos",
-                "DROP TRIGGER IF EXISTS foos__immutable_no_delete ON foos",
-                "DROP FUNCTION IF EXISTS foos__immutable_fn()",
-            ]
-        );
     }
 }

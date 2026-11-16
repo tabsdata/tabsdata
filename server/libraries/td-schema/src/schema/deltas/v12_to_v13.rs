@@ -24,7 +24,7 @@
 
 use sea_query::{ColumnDef, Expr, ExprTrait, ForeignKey, ForeignKeyAction, Iden, IntoIden, Query, Table};
 
-use crate::schema::archive::sql::rollup_v13::{Changed, Children, Instants, Parent, Physical, RollupArm, RollupDef, Runs};
+use crate::schema::deltas::rollup_v13::{Children, Parent, Physical, RollupArm, RollupDef};
 use crate::schema::render::{render_query, render_schema, update_db_version};
 use crate::schema::sql::id_column;
 use crate::schema::version::SchemaDelta;
@@ -91,8 +91,6 @@ enum Transactions {
 #[derive(Iden, Clone, Copy)]
 enum LogicalFunctionRuns {
     Table,
-    Id,
-    ExecutionId,
     TransactionId,
     Status,
     Recoveries,
@@ -148,11 +146,6 @@ fn transaction_rollup() -> RollupDef {
             parent: LogicalFunctionRuns::TransactionId.into_iden(),
             status: LogicalFunctionRuns::Status.into_iden(),
         },
-        runs: Runs {
-            table: LogicalFunctionRuns::Table.into_iden(),
-            id: LogicalFunctionRuns::Id.into_iden(),
-            parent: LogicalFunctionRuns::TransactionId.into_iden(),
-        },
         physical: Physical {
             table: PhysicalFunctionRuns::Table.into_iden(),
             id: PhysicalFunctionRuns::Id.into_iden(),
@@ -160,7 +153,6 @@ fn transaction_rollup() -> RollupDef {
             started_on: PhysicalFunctionRuns::StartedOn.into_iden(),
             ended_on: PhysicalFunctionRuns::EndedOn.into_iden(),
         },
-        instants: Instants::Attempts,
         ladder: TRANSACTION_LADDER,
         fallback: "X",
         finished: TERMINALS,
@@ -181,11 +173,6 @@ fn execution_rollup() -> RollupDef {
             parent: Transactions::ExecutionId.into_iden(),
             status: Transactions::Status.into_iden(),
         },
-        runs: Runs {
-            table: LogicalFunctionRuns::Table.into_iden(),
-            id: LogicalFunctionRuns::Id.into_iden(),
-            parent: LogicalFunctionRuns::ExecutionId.into_iden(),
-        },
         physical: Physical {
             table: PhysicalFunctionRuns::Table.into_iden(),
             id: PhysicalFunctionRuns::Id.into_iden(),
@@ -193,7 +180,6 @@ fn execution_rollup() -> RollupDef {
             started_on: PhysicalFunctionRuns::StartedOn.into_iden(),
             ended_on: PhysicalFunctionRuns::EndedOn.into_iden(),
         },
-        instants: Instants::Attempts,
         ladder: EXECUTION_LADDER,
         fallback: "F",
         finished: TERMINALS,
@@ -205,8 +191,8 @@ fn execution_rollup() -> RollupDef {
 pub fn status_rollup_of_attempts_in(table: &str) -> Vec<String> {
     let ids = || [Expr::cust(format!("SELECT id FROM {table}"))];
     vec![
-        render_query(transaction_rollup().recompute_for(Changed::PhysicalRuns, ids())),
-        render_query(execution_rollup().recompute_for(Changed::PhysicalRuns, ids())),
+        render_query(transaction_rollup().recompute_for(ids())),
+        render_query(execution_rollup().recompute_for(ids())),
     ]
 }
 
@@ -285,19 +271,6 @@ WHERE status = 'SPS'
 impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 12;
     const TO_VERSION: usize = 13;
-
-    fn retired() -> Vec<String> {
-        vec![
-            "DROP TRIGGER IF EXISTS logical_function_runs__sticky_terminals ON logical_function_runs".to_string(),
-            "DROP FUNCTION IF EXISTS logical_function_runs__sticky_terminals_fn()".to_string(),
-            r#"DROP INDEX IF EXISTS "collections___project_id__name___idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "functions___collection_id__name___current_idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "groups___project_id__name___idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "metrics_facts___table_version_id___written___idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "sessions___status___idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "tables___collection_id__name___current_idx""#.to_string(),
-        ]
-    }
 
     fn up() -> Vec<String> {
         let worker_retries = Table::alter()

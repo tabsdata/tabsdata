@@ -15,6 +15,7 @@
 
 mod apiserver;
 mod component;
+mod derived;
 mod extensions;
 mod lifecycle;
 mod plan;

@@ -4,9 +4,9 @@ Copyright 2026 Tabsdata Inc.
 
 # td-schema — Tabsdata SQL Schema
 
-Cross-database schema definitions built with [sea-query](https://docs.rs/sea-query).
-A single set of Rust builders produces correct SQL for **SQLite**, **Postgres**,
-and **MySQL**.
+The apiserver's PostgreSQL schema, built with [sea-query](https://docs.rs/sea-query):
+the live schema, the deltas that upgrade a database to it, and the frozen
+installs of earlier versions the upgrade tests start from.
 
 ## Directory layout
 
@@ -15,26 +15,19 @@ src/schema/
 ├── mod.rs              # module wiring + re-exports
 ├── source.rs           # SchemaSource trait + install/derived script builders
 ├── version.rs          # SchemaDelta trait
-├── backend.rs          # Backend enum (Sqlite, Postgres, MySql) + helpers
 ├── current/            # Live schema — the source of truth
-│   ├── mod.rs          # VERSION + Source (impl SchemaSource); gated by snapshots/
-│   ├── snapshots/      # Committed rendered DDL per backend — the gate on current/
-│   ├── system.rs       # tabsdata_system table + seed data
-│   ├── users.rs        # users table, views, seed
-│   ├── functions.rs    # functions, function_patches, current views, indices
-│   ├── logical.rs      # logical_function_runs, LTDVs, pointer event logs
-│   └── …               # one file per subsystem
-├── archive/            # Frozen snapshots of previous versions (empty in 2.0)
-│   └── mod.rs          # source(version) + build(version, backend)
-├── deltas/             # Incremental migration scripts (empty in 2.0)
-│   └── mod.rs          # get(target_version, backend)
-└── tests.rs            # Trait validation, DDL snapshot, migration guards
+│   ├── mod.rs          # VERSION + Source (impl SchemaSource)
+│   ├── snapshots/      # Committed rendered DDL — the gate on current/
+│   └── …               # one file per table
+├── archive/            # Tests only: the install of every earlier version
+│   ├── mod.rs          # at(version)
+│   └── vN.sql          # version N's install, as it shipped
+├── deltas/             # One rung per version bump, shipped
+│   ├── mod.rs          # get(target_version)
+│   ├── vN_to_vM.rs     # the rung's statements
+│   └── snapshots/      # Committed rendered DDL — the gate on each rung
+└── tests.rs            # Snapshot gates, migration guards, schema invariants
 ```
-
-`archive/` and `deltas/` are wired (constants, dispatch fns, guard tests) but
-hold no archived versions yet — the 2.x line starts at `current::VERSION = 1` so
-there is nothing to archive against until the first in-major bump. See
-**Changing the schema within a major** below for the workflow that fills them.
 
 ## Id columns
 
@@ -128,146 +121,105 @@ A schema exposes its content as **structured parts** through `SchemaSource`;
 deltas implement `SchemaDelta`:
 
 ```rust
-/// A derived object (view, trigger or index) as its create/drop statement pair,
-/// both rendered from the same definition so they cannot disagree.
-pub struct Derived {
-    pub create: Vec<String>,
-    pub drop: Vec<String>,
-}
-
-/// Structured schema content; the pool composes the install and the
-/// derived-object lifecycle from these parts.
 pub trait SchemaSource: Send + Sync + 'static {
     fn current_version(&self) -> usize;
-    fn tables(&self, backend: Backend) -> Vec<String>;          // required
-    fn triggers(&self, backend: Backend) -> Vec<Derived> { .. } // default: none
-    fn views(&self, backend: Backend) -> Vec<Derived> { .. }    // default: none
-    fn indexes(&self, backend: Backend) -> Vec<Derived> { .. }  // default: none
-    fn seeds(&self, backend: Backend) -> Vec<String> { .. }     // default: none
-    fn rls(&self, backend: Backend) -> Vec<String> { .. }       // default: none
-    fn delta(&self, target: usize, backend: Backend) -> Delta { .. } // default: no-op
+    fn tables(&self) -> Vec<String>;                       // required
+    fn triggers(&self) -> Vec<String> { .. }               // default: none
+    fn views(&self) -> Vec<String> { .. }                  // default: none
+    fn indexes(&self) -> Vec<String> { .. }                // default: none
+    fn statistics(&self) -> Vec<String> { .. }             // default: none
+    fn seeds(&self) -> Vec<String> { .. }                  // default: none
+    fn rls(&self) -> Vec<String> { .. }                    // default: none
+    fn delta(&self, target: usize) -> Vec<String> { .. }   // default: no-op
 }
 
-/// One rung of the ladder: the content migration, and the drops for the derived
-/// objects that rung retires.
-pub struct Delta {
-    pub up: Vec<String>,
-    pub retired: Vec<String>,
-}
-
-/// An incremental migration from one database version to the next.
 pub trait SchemaDelta {
     const FROM_VERSION: usize;
     const TO_VERSION: usize;
-    fn retired() -> Vec<String>;
-    fn up(backend: Backend) -> Vec<String>;
+    fn up() -> Vec<String>;
 }
 ```
 
-Because the pool only ever composes from the parts, a source cannot have a view
-or trigger the pool does not know about — the same lists feed the fresh install
-and the drop/re-create lifecycle around deltas.
+- `current/mod.rs` implements `SchemaSource` with its own `Source`
+  (re-exported as `CurrentSource`), whose `delta` dispatches to `deltas/`. It is
+  gated by the committed DDL snapshot under `current/snapshots/`
+  (`test_schema_ddl_snapshot`): a schema edit surfaces as a reviewable SQL diff.
+- Each `deltas::vN_to_vM::Migration` implements `SchemaDelta`, gated by its
+  committed snapshot under `deltas/snapshots/vN_to_vM/`
+  (`test_delta_ddl_snapshots`). A rung has shipped once released, so it never
+  imports from `current/`: it declares its own `Iden`s and carries anything it
+  needs from the version it starts at as constants.
+- `archive/vN.sql` is version N's install as it shipped. The archive module is
+  built for tests only (`test-utils`), so nothing of an earlier version reaches
+  a release binary.
 
-- `current/mod.rs` implements the trait with its own `Source` (re-exported as
-  `CurrentSource`), whose `delta` dispatches to `deltas/`. It is gated by the
-  committed DDL snapshots under `current/snapshots/` (see
-  `test_schema_ddl_snapshot`) — a schema edit surfaces as a reviewable SQL diff.
-- Each `archive/vN/` keeps the same part functions frozen, wired through its own
-  `Source` struct and gated the same way: the archive copy keeps its
-  `snapshots/` dir, checked by `test_archive_ddl_snapshots`.
-- Each `deltas::vN_to_vM::Migration` implements `SchemaDelta`, gated by committed
-  snapshots under `deltas/snapshots/vN_to_vM/`, checked by
-  `test_delta_ddl_snapshots`.
-
-The snapshot guard itself (`crate::snapshot::assert_snapshot`, behind the
-`test-utils` feature) is generic over any `Fn(Backend) -> Vec<String>`, so other
-crates can gate their own schemas with it — `te-schema` does.
+The snapshot guard (`crate::snapshot`, behind `test-utils`) is generic over any
+`Fn() -> Vec<String>`, so other crates gate their own schemas with it, and
+`snapshot::Frozen` is the frozen install their archives hand to the upgrade
+tests — `te-schema` does both.
 
 ## How it works
 
 | Path | Purpose |
 |------|---------|
-| `install_script(source, backend)` | Composes the **full install** from a source's parts: tables, triggers, views, indexes, seeds, RLS. Triggers precede seeds (so SCD2 `valid_to` maintenance covers seeded rows); RLS runs last (so `FORCE RLS` never rejects the seed inserts). |
-| `derived_scripts(source, backend)` | The derived-object lifecycle as a (drop, create) pair from one render of the parts: views dropped in reverse creation order (no `CASCADE`), then triggers, then indexes; re-created triggers-then-views. The drops name only what this source declares — see `Delta::retired`. |
+| `install_script(source)` | The **full install** from a source's parts: tables, triggers, views, indexes, statistics, seeds, RLS. Triggers precede seeds (so SCD2 `valid_to` maintenance covers seeded rows); RLS runs last (so `FORCE RLS` never rejects the seed inserts). |
+| `derived_script(source)` | The derived objects a source creates after a delta ladder: indexes, statistics, triggers, then views. |
+| `deltas::get(target)` | The statements upgrading from `target - 1` to `target`. Panics if no delta exists. |
+| `archive::at(version)` | Tests only: the install of an earlier version, as a database installed at it holds it. |
 
-| `archive::source(version)` | The `SchemaSource` for a **previous** version. Panics if no archive exists for it. |
-| `deltas::get(target, backend)` | The `Delta` upgrading from `target - 1` to `target` — its `up` statements and the derived objects it `retired`. Panics if no delta exists. `retired` is gated by `test_retired_matches_archive_diff`, which computes the true set from the archives. |
-
-**Fresh installs** run `install_script(&CurrentSource, backend)` (also exposed
-as `current::build`, which the DDL snapshots gate).
+**Fresh installs** run `install_script(&CurrentSource)` (also exposed as
+`current::build`, which the DDL snapshot gates).
 
 **Existing databases** within the same major run the delta ladder:
-`UpgradeTx::upgrade_db_version` iterates `(db_version + 1)..=CURRENT_VERSION` and
-calls `deltas::get(target, backend)` for each step. Each delta bumps `db_version`
-itself as its last statement, so a delta reads as a complete step on its own.
+`UpgradeTransaction::upgrade_db_version` drops every derived object standing in
+the schema, runs `deltas::get(target)` for each version from `db_version + 1`
+to `CURRENT_VERSION`, then creates the target's derived objects. Each delta
+bumps `db_version` itself as its last statement, so a delta reads as a complete
+step on its own.
 
-The whole upgrade — every delta, the derived-object drop before them (each
-rung's `retired()`, then the target's own) and the rebuild after, the version
-and edition rows, and the app-role grants — runs as **one transaction**. A ladder that fails part-way up rolls all
-of it back and the next run replays from the version it started at; it never
-leaves a database at an intermediate version, nor without its views and triggers.
-Deltas must therefore emit only transaction-safe SQL: no `CREATE INDEX
-CONCURRENTLY`, no `VACUUM`.
-
-The install script includes the derived objects — see
-*Views and triggers are rebuilt for you* below.
+The whole upgrade — the drop, every delta, the rebuild, the version and edition
+rows, and the RLS-role grants — runs as **one transaction**. A ladder that
+fails part-way rolls all of it back, and the next run replays from the version
+it started at; it never leaves a database at an intermediate version, nor
+without its views and triggers. Deltas must therefore emit only
+transaction-safe SQL: no `CREATE INDEX CONCURRENTLY`, no `VACUUM`.
 
 ## Changing the schema within a major
 
-Follow these steps **every time** you modify tables, views, indices, or seed
-data in `current/`. The `test_schema_ddl_snapshot` test will fail if you skip
-the snapshot refresh (step 6); the migration-guard tests fail if you skip the
-archive/delta wiring.
+Follow these steps **every time** you modify tables, views, indexes, statistics
+or seed data in `current/`.
 
 ### 1. Archive the current version
 
-Copy the entire `current/` directory to `archive/v{current::VERSION}/`:
+Before editing `current/`, copy its committed snapshot, which is exactly what
+a database installed at the current version holds:
 
 ```bash
-cp -r src/schema/current src/schema/archive/v1
+cp src/schema/current/snapshots/postgres.sql src/schema/archive/v24.sql
 ```
 
-Then clean up the archive copy — the copied `Source` **is** the archive's
-`SchemaSource`; it only sheds its live parts:
-- Freeze the version: `pub const VERSION: usize = 1;` (already a literal; the
-  copied `Source::current_version` reads it, so it needs no edit).
-- Remove the delegating `pub fn build()`; only `current/mod.rs` needs it (the
-  archive's snapshot gate renders through `archive::build` instead).
-- Remove the `delta` override from the copied `Source`, plus the now-unused
-  `deltas` and `install_script` imports — an archive is only ever installed as
-  a starting point, so the trait's default (empty) `delta` is correct.
-- Keep the copied `snapshots/` dir as-is: it is the frozen gate on the archive,
-  checked by `test_archive_ddl_snapshots`. Archive **before** editing `current/`
-  so the snapshots match the version being frozen.
-
-Wire it up in `archive/mod.rs` by appending to `ARCHIVES`. Its length is tied to
+and append it to `ARCHIVES` in `archive/mod.rs`. Its length is tied to
 `current::VERSION`, so the bump does not compile until the archive exists:
 
 ```rust
-pub(crate) mod v1;
-
-const ARCHIVED: usize = current::VERSION - 1;
-
-pub(crate) const ARCHIVES: [&'static dyn SchemaSource; ARCHIVED] = [&v1::Source];
-
-pub fn source(version: usize) -> &'static dyn SchemaSource {
-    ARCHIVES[version - 1]
-}
+    include_str!("v24.sql"),
 ```
+
+An archive is never edited afterwards.
 
 ### 2. Create the delta
 
-Create `deltas/v1_to_v2.rs`. A delta is **frozen** once released, so it declares
-its own `Iden`s rather than importing them from `current/` — an import would let
-a later edit to `current/` silently rewrite already-shipped migration SQL:
+Create `deltas/v24_to_v25.rs`. It declares its own `Iden`s rather than
+importing them from `current/`, and carries as constants anything it needs
+from v24 — a later edit to `current/` must never rewrite shipped migration SQL:
 
 ```rust
 use sea_query::{ColumnDef, Iden, Table};
 
-use crate::schema::SchemaDelta;
-use crate::schema::backend::Backend;
+use crate::schema::render::{render_schema, update_db_version};
+use crate::schema::version::SchemaDelta;
 
-/// Frozen at v2: never re-point this at `current/`.
+/// Frozen at v25: never re-point this at `current/`.
 #[derive(Iden)]
 enum Users {
     Table,
@@ -277,174 +229,80 @@ enum Users {
 pub struct Migration;
 
 impl SchemaDelta for Migration {
-    const FROM_VERSION: usize = 1;
-    const TO_VERSION: usize = 2;
+    const FROM_VERSION: usize = 24;
+    const TO_VERSION: usize = 25;
 
-    // Derived objects standing at v1 that v2 no longer declares. `current/`'s
-    // own drop list cannot name them, so the ladder would leave them behind:
-    // a retired trigger keeps firing, a retired view blocks the DROP TABLE
-    // under it. Objects on a table `up` drops need no entry (PostgreSQL takes
-    // them with it) but their trigger functions do. Empty is fine; required so
-    // a bump has to answer it. `test_retired_matches_archive_diff` computes
-    // the true set from the archives and names anything missing.
-    fn retired() -> Vec<String> {
-        vec![]
-    }
-
-    fn up(b: Backend) -> Vec<String> {
+    fn up() -> Vec<String> {
         vec![
-            b.build_schema(
-                Table::alter()
-                    .table(Users::Table)
-                    .add_column(ColumnDef::new(Users::Nickname).text().null())
-                    .to_owned(),
-            ),
-            // Nothing about the views over `users` — the pool re-creates those
-            // from `current/` after the ladder. See below.
-
-            // MANDATORY: always bump db_version as the last statement, so the
-            // delta is a complete step on its own.
-            b.update_db_version(Self::TO_VERSION),
+            render_schema(Table::alter().table(Users::Table).add_column(ColumnDef::new(Users::Nickname).text().null()).to_owned()),
+            // Always bump db_version as the last statement.
+            update_db_version(Self::TO_VERSION),
         ]
     }
 }
 ```
 
-Wire it up in `deltas/mod.rs` — as with `archive/mod.rs`, import the trait and
-drop the `#[allow(clippy::match_single_binding)]`:
+Wire it up in `deltas/mod.rs` with `pub(crate) mod v24_to_v25;` and a match arm
+in `get`: `25 => v24_to_v25::Migration::up(),`.
 
-```rust
-use crate::schema::SchemaDelta;
-use crate::schema::backend::Backend;
+#### Views, triggers, indexes and statistics are rebuilt for you
 
-pub(crate) mod v1_to_v2;
+A delta describes the **table** and data change only. Before the ladder runs,
+the pool reads every view, trigger, trigger function, index and extended
+statistic standing in the schema from PostgreSQL's catalog and drops it; an
+index a constraint stands on (a primary key, a unique constraint) belongs to
+its table and stays. After the ladder, it creates the target's. So a delta
+never re-states, nor drops, a derived object: whatever an earlier version
+declared and the target no longer does simply is not rebuilt.
 
-pub fn get(target_version: usize) -> Delta {
-    fn rung<D: SchemaDelta>() -> Delta {
-        Delta { up: D::up(), retired: D::retired() }
-    }
-    match target_version {
-        2 => rung::<v1_to_v2::Migration>(),
-        _ => panic!("No delta migration for version {target_version}"),
-    }
-}
-```
+The pre-ladder drop is also what lets a destructive delta (`DROP COLUMN`,
+`ALTER COLUMN ... TYPE`) succeed: PostgreSQL records per-column dependencies on
+the `SELECT *` a view expanded at `CREATE VIEW`, and freezes that column list,
+so without the rebuild a delta that adds a column would leave the
+`*__with_names` views serving the **old** columns. Trigger logic lives in each
+trigger's function, which `pg_get_triggerdef` does not show, so
+`migrated_schema_matches_fresh_install` fingerprints `pg_get_functiondef` too.
 
-#### Views and triggers are rebuilt for you
+### 3. Make your schema changes in `current/`
 
-A delta describes the **table** change only. Before the ladder runs, the pool
-drops everything each rung `retired()` (newest rung first, since a retired view
-can depend on one the target keeps) and then every view and trigger `current/`
-declares (the `derived_scripts` pair); after it, they are re-created from
-`current/`'s parts — so a delta never re-states the derived objects over a table
-it alters, and runs with none of them standing. The pre-ladder drop is what lets a destructive delta
-(`DROP COLUMN`, `ALTER COLUMN ... TYPE`) succeed on PostgreSQL, which records
-per-column dependencies on the `SELECT *` it expanded at `CREATE VIEW`.
+Edit whichever files need to change.
 
-That step is not a nicety. PostgreSQL expands `SELECT *` at `CREATE VIEW` time
-and freezes the resulting column list, while SQLite re-resolves it per query.
-Nearly every view here (`*__with_names`, `*_active`, `*_resolved`,
-`*__with_status`) is built from `Expr::col((Table, Asterisk))`, so without the
-rebuild a delta that adds a column would leave those views serving the **old**
-column list on PostgreSQL — and the sqlite tests would stay green. Views are
-derived and stateless, so the rebuild is a pure re-render: it drops in reverse
-creation order and re-creates in creation order, touches no rows, and runs on
-every `db create`/`db upgrade` against an existing database (an up-to-date one
-with drifted views self-heals; a fresh build renders them itself).
+### 4. Bump the version
 
-Trigger bodies are the same story in a place that is harder to see: on
-PostgreSQL their logic lives in the trigger's supporting function, not in the
-trigger itself — `pg_get_triggerdef` stops at `EXECUTE FUNCTION x_fn()`. A
-stale function (e.g. an SCD2 close-out still naming a renamed column) fails
-silently at best, so `migrated_schema_matches_fresh_install` fingerprints
-`pg_get_functiondef` too.
+In `current/mod.rs`: `pub const VERSION: usize = 25;`.
 
-### 3. Add validation tests
-
-Add a `#[cfg(test)] mod tests` block to each new module. The shared helpers in
-`crate::schema::tests` do the heavy lifting:
-
-In `archive/v1/mod.rs`:
-```rust
-#[cfg(test)]
-mod tests {
-    use super::Source;
-    use crate::schema::tests::validate_schema_source;
-
-    #[test]
-    fn test_validate_archive_v1() {
-        validate_schema_source(&Source);
-    }
-}
-```
-
-In `deltas/v1_to_v2.rs`:
-```rust
-#[cfg(test)]
-mod tests {
-    use super::Migration;
-    use crate::schema::tests::validate_delta;
-
-    #[test]
-    fn test_validate_delta_v1_to_v2() {
-        validate_delta::<Migration>();
-    }
-}
-```
-
-### 4. Make your schema changes in `current/`
-
-Edit whichever files need to change (tables, views, indices, seed data).
-
-### 5. Bump the version
-
-In `current/mod.rs`, update the version constant:
-
-```rust
-pub const VERSION: usize = 2; // <- bumped
-```
-
-### 6. Refresh the DDL snapshots
-
-`current/` and the new delta are gated by committed DDL snapshots, so
-regenerate them once the SQL is final:
+### 5. Refresh the DDL snapshots
 
 ```bash
 TD_SNAPSHOT_UPDATE=1 cargo test -p td-schema --lib ddl_snapshot
 ```
 
 The changes show up as reviewable SQL diffs under `current/snapshots/` and
-`deltas/snapshots/v1_to_v2/`.
+`deltas/snapshots/v24_to_v25/`. Only the newest delta's snapshot is refreshed:
+an older delta has shipped, so a change to its SQL — usually through a shared
+helper it imports — fails instead, and is reverted.
 
-### 7. Verify
+### 6. Verify
 
 ```bash
 cargo test -p td-schema
 cargo test -p td-database
 ```
 
-Both halves of the equivalence gate run: td-database's `td-test` feature
-(enabled by its self dev-dependency and by CI) carries the `sqlite` backend on
-top of the postgres-only defaults.
-
-Both should pass. The key tests are:
+The key tests are:
 
 | Test | Crate | What it checks |
 |------|-------|---------------|
-| `test_schema_ddl_snapshot` | td-schema | `current/` SQL matches the committed `current/snapshots/` DDL (the gate on the editable baseline). |
-| `test_archive_ddl_snapshots` | td-schema | Frozen archive SQL matches each archive's committed `snapshots/`. |
-| `test_delta_ddl_snapshots` | td-schema | Frozen delta SQL matches the committed `deltas/snapshots/vN_to_vM/`. |
-| `test_validate_current_schema` | td-schema | Current schema produces non-empty output on every backend. |
-| `test_validate_archive_vN` | td-schema | Each archive produces non-empty output on every backend. |
-| `test_validate_delta_vN_to_vM` | td-schema | Each delta is single-step, non-empty, and bumps `db_version`. |
-| `test_migration_guard_archives_exist` | td-schema | An archive exists for every version in `1..current::VERSION`. |
+| `test_schema_ddl_snapshot` | td-schema | `current/` SQL matches the committed `current/snapshots/`. |
+| `test_delta_ddl_snapshots` | td-schema | Each delta's SQL matches its committed `deltas/snapshots/vN_to_vM/`; `TD_SNAPSHOT_UPDATE` refreshes only the newest. |
+| `test_archives_hold_an_install` | td-schema | Every version below the current one has its archive. |
 | `test_migration_guard_deltas_exist` | td-schema | A delta exists for every version in `2..=current::VERSION`. |
-| `test_migration_guard_deltas_bump_db_version` | td-schema | Every wired delta ends with the `db_version` bump — the ladder-resume contract, enforced even if a delta's module test forgets `validate_delta`. |
-| `migrated_schema_matches_fresh_install_{sqlite,postgres}` | td-database | **The migration invariant**: `archive(N) + deltas ≡ current`, applied to a real database and compared object by object — columns, defaults, view bodies, trigger *and function* bodies, indexes and RLS policies. Run both: each backend is blind to a hazard the other exposes. |
+| `test_migration_guard_deltas_bump_db_version` | td-schema | Every delta ends with the `db_version` bump. |
+| `migrated_schema_matches_fresh_install_postgres` | td-database | **The migration invariant**: `archive(N) + deltas ≡ current` for every N, applied to a real database and compared object by object — columns, defaults, constraints, view bodies, trigger *and function* bodies, indexes and RLS policies. |
 
-The td-schema tests only prove an archive and a delta *exist* and render
-non-empty SQL — the equivalence itself is proven only by
-`migrated_schema_matches_fresh_install`, so treat that one as the gate.
+The td-schema tests only prove the pieces exist and render the committed SQL —
+the equivalence itself is proven only by `migrated_schema_matches_fresh_install`,
+so treat that one as the gate.
 
 ## Why intra-major deltas were reset for 2.0
 

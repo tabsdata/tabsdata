@@ -5,8 +5,7 @@
 //! [`Entity`] — one schema unit (a table with its indices, views, triggers, seeds)
 //! that `current/` assembles in FK-safe order.
 
-use super::source::Derived;
-use super::sql::{PartialIndexDef, StatisticsDef, ViewDef};
+use super::sql::{StatisticsDef, ViewDef};
 use sea_query::{IndexCreateStatement, InsertStatement, TableCreateStatement};
 
 /// One coherent piece of the schema: a table (or an event-log + `_current`
@@ -24,12 +23,6 @@ pub trait Entity {
     fn create_indices(&self) -> Vec<IndexCreateStatement> {
         vec![]
     }
-    /// `CREATE INDEX … WHERE` statements: an index the planner may only use
-    /// where its predicate holds. Rendered rather than built, so they arrive
-    /// separately from [`create_indices`](Self::create_indices).
-    fn create_partial_indices(&self) -> Vec<PartialIndexDef> {
-        vec![]
-    }
     /// `CREATE STATISTICS` objects on this entity's tables: the planner cannot
     /// see that a fact row's dimension columns are correlated, and without the
     /// real group count it sorts and spills where it should hash.
@@ -42,7 +35,7 @@ pub trait Entity {
         vec![]
     }
     /// Triggers maintaining this entity, rendered.
-    fn create_db_triggers(&self) -> Vec<Derived> {
+    fn create_db_triggers(&self) -> Vec<String> {
         vec![]
     }
     /// `INSERT` seed statements, emitted in `ENTITIES` order.

@@ -11,9 +11,9 @@
 use crate::components::ApiserverComponent;
 use crate::test_utils::domain::PostgresDomain;
 use crate::test_utils::postgres::pool;
-use td_schema::schema::archive;
 
 use super::{execute, scalars};
+use td_schema::schema::archive;
 
 const BASE: &[&str] = &[
     "INSERT INTO projects (id, name, description, base_path, created_on, created_by_id, \
@@ -92,7 +92,7 @@ async fn v14_to_v15_settles_what_v13_left_unsettled_postgres(
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(14))
+        .install_frozen(&archive::at(14))
         .await
         .expect("installing archive v14");
     let seed = [
@@ -207,7 +207,7 @@ async fn v14_to_v15_drops_rows_outliving_their_function_postgres(
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(14))
+        .install_frozen(&archive::at(14))
         .await
         .expect("installing archive v14");
     for stmt in BASE.iter().take(3).chain(CLOSED_FUNCTION).chain(ORPHANS) {

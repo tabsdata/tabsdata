@@ -51,10 +51,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 16;
     const TO_VERSION: usize = 17;
 
-    fn retired() -> Vec<String> {
-        vec![]
-    }
-
     fn up() -> Vec<String> {
         let mut out = vec![
             "ALTER TABLE executions DROP COLUMN recursion_options".to_string(),

@@ -29,23 +29,6 @@ impl SchemaDelta for Migration {
 
     /// The indexes over the renamed columns keep their v5 names past the
     /// rename, so the ladder cannot drop them by their v6 names.
-    fn retired() -> Vec<String> {
-        [
-            "dependencies___dependency_id__defined_on__id___idx",
-            "function_patches___function_id__defined_on___idx",
-            "function_patches___parent_fv_id__defined_on__id___idx",
-            "functions___function_id__defined_on__id___idx",
-            "pfr___logical_function_run_id__triggered_on__id___idx",
-            "pfr___status__project_id__triggered_on___idx",
-            "ptdv___logical_table_data_version_id__triggered_on__id___idx",
-            "tables___table_id__defined_on__id___idx",
-            "triggers___trigger_id__defined_on__id___idx",
-        ]
-        .iter()
-        .map(|name| format!(r#"DROP INDEX IF EXISTS "{name}""#))
-        .collect()
-    }
-
     fn up() -> Vec<String> {
         let mut out: Vec<String> = RENAMED
             .iter()

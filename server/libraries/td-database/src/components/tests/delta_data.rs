@@ -18,10 +18,10 @@ use crate::test_utils::domain::PostgresDomain;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use td_common::id::{Id, id_time};
-use td_schema::schema::archive;
 use td_schema::{ACROSS_PROJECTS_ROLE, PROJECT_ID_GUC};
 
 use super::{at_rest, execute, logical, scalars};
+use td_schema::schema::archive;
 
 const DEFAULT_GROUP_ID: &str = "00000000000000000000000208";
 const SOURCE_GROUP_ID: &str = "0000000000000000000000020c";
@@ -146,7 +146,7 @@ async fn v2_to_v3_backfills_run_base_path_postgres(
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(2))
+        .install_frozen(&archive::at(2))
         .await
         .expect("installing archive v2");
     seed_run_chain(&db.serving).await;
@@ -225,7 +225,7 @@ async fn seed_function_versions(db: &TdPool) {
 async fn v3_to_v4_backfills_valid_to_postgres(domain_apiserver_postgres_internals: PostgresDomain) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(3))
+        .install_frozen(&archive::at(3))
         .await
         .expect("installing archive v3");
     seed_function_versions(&db.serving).await;
@@ -337,7 +337,7 @@ async fn v3_to_v4_closes_the_leftovers_of_a_deleted_function_postgres(
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(3))
+        .install_frozen(&archive::at(3))
         .await
         .expect("installing archive v3");
     seed_function_versions(&db.serving).await;
@@ -552,7 +552,7 @@ async fn v3_materializations_of_one_attempt_collapse_into_the_settled_one_postgr
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(3))
+        .install_frozen(&archive::at(3))
         .await
         .expect("installing archive v3");
     seed_attempts(&db.serving).await;
@@ -603,7 +603,7 @@ async fn v3_materializations_of_one_attempt_collapse_into_the_settled_one_postgr
 async fn v3_to_v4_backfills_attempts_postgres(domain_apiserver_postgres_internals: PostgresDomain) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(3))
+        .install_frozen(&archive::at(3))
         .await
         .expect("installing archive v3");
     seed_attempts(&db.serving).await;
@@ -795,7 +795,7 @@ async fn v8_to_v9_remints_system_group_ids_postgres(
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(8))
+        .install_frozen(&archive::at(8))
         .await
         .expect("installing archive v8");
     let mut projects: Vec<String> = (0..3).map(|_| Id::default().to_string()).collect();
@@ -940,7 +940,7 @@ async fn v8_to_v9_refuses_projects_whose_ids_collide_postgres(
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(8))
+        .install_frozen(&archive::at(8))
         .await
         .expect("installing archive v8");
     seed_shared_group_ids(
@@ -1166,7 +1166,7 @@ async fn ladder_backfills_data_under_a_non_superuser_owner_postgres(
     };
     let admin = SchemaOwner::connect(&config).await.expect("owner pool");
     admin
-        .upgrade_source(archive::source(3))
+        .install_frozen(&archive::at(3))
         .await
         .expect("installing archive v3 as the owner");
 

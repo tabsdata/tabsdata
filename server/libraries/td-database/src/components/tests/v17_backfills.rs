@@ -11,9 +11,9 @@ use crate::components::ApiserverComponent;
 use crate::test_utils::domain::PostgresDomain;
 use crate::test_utils::postgres::pool;
 use td_common::id::Id;
-use td_schema::schema::archive;
 
 use super::{execute, scalars};
+use td_schema::schema::archive;
 
 const SEED: &[&str] = &[
     "INSERT INTO projects (id, name, description, base_path, created_on, created_by_id, \
@@ -67,7 +67,7 @@ async fn v17_to_v18_backfills_the_entity_timelines_postgres(
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(17))
+        .install_frozen(&archive::at(17))
         .await
         .expect("installing archive v17");
     for stmt in SEED {

@@ -5,8 +5,6 @@
 use crate::schema::render::render_query;
 use sea_query::{DynIden, IntoIden, SelectStatement};
 
-pub(crate) const DROP_VIEW: &str = "DROP VIEW IF EXISTS ";
-
 /// A view definition: name (typed via [`Iden`](sea_query::Iden)) + SELECT
 /// statement. Names are passed in as `Iden` structs so the view's identifier
 /// lives in one place — the struct definition — and can be referenced from
@@ -33,11 +31,6 @@ impl ViewDef {
     /// applied uniformly. (PostgreSQL 15+.)
     pub(crate) fn render(&self) -> String {
         format!("CREATE VIEW {} WITH (security_invoker = true) AS {}", self.name, render_query(self.select.clone()))
-    }
-
-    /// No `CASCADE`: an unexpected dependent must fail loudly, not vanish.
-    pub(crate) fn render_drop(&self) -> String {
-        format!("{DROP_VIEW}{}", self.name)
     }
 }
 
@@ -67,10 +60,5 @@ mod tests {
         let v =
             ViewDef::new(Alias::new("alias_view").into_iden(), Query::select().expr(Expr::col(Asterisk)).from(Alias::new("t")).to_owned());
         assert!(v.render().starts_with("CREATE VIEW alias_view WITH (security_invoker = true) AS"));
-    }
-
-    #[test]
-    fn drop_is_not_cascading() {
-        assert_eq!(sample().render_drop(), "DROP VIEW IF EXISTS my_view");
     }
 }

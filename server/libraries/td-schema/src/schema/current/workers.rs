@@ -16,7 +16,6 @@ use super::physical_function_runs::PhysicalFunctionRuns;
 use super::projects::{LastProject, Projects};
 use super::transactions::Transactions;
 use crate::schema::Entity;
-use crate::schema::source::Derived;
 use crate::schema::sql::scd2::{closed_version, label_of, last_version_of};
 use crate::schema::sql::{Transitions, TransitionsTriggerDef, ViewDef};
 use crate::schema::sql::{id_column, logical_id_column};
@@ -233,16 +232,15 @@ impl Entity for Defs {
         ]
     }
 
-    fn create_db_triggers(&self) -> Vec<Derived> {
-        vec![
-            TransitionsTriggerDef {
-                name: format!("{}__transitions", Workers::Table.to_string()),
-                source_table: Workers::Table.into_iden(),
-                status_col: Workers::Status.into_iden(),
-                transitions: Transitions::ByKind(Workers::WorkerType.into_iden(), WORKER_TRANSITIONS),
-            }
-            .derived(),
-        ]
+    fn create_db_triggers(&self) -> Vec<String> {
+        [TransitionsTriggerDef {
+            name: format!("{}__transitions", Workers::Table.to_string()),
+            source_table: Workers::Table.into_iden(),
+            status_col: Workers::Status.into_iden(),
+            transitions: Transitions::ByKind(Workers::WorkerType.into_iden(), WORKER_TRANSITIONS),
+        }
+        .render()]
+        .concat()
     }
 
     fn create_views(&self) -> Vec<ViewDef> {

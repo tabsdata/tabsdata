@@ -157,7 +157,7 @@ async fn v16_to_v17_ends_live_attempts_of_canceled_runs_postgres(
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(16))
+        .install_frozen(&archive::at(16))
         .await
         .expect("installing archive v16");
     for stmt in SEED {
@@ -274,7 +274,7 @@ async fn v16_to_v17_ends_live_attempts_of_canceled_runs_postgres(
     for table in TABLES {
         upgraded.push(scalars(&db.serving, ends(table)).await);
     }
-    let up = deltas::get(17).up;
+    let up = deltas::get(17);
     let repair = &up[1..up.len() - 1];
     let mut transaction = db.serving.as_ref().begin().await.unwrap();
     for stmt in repair {

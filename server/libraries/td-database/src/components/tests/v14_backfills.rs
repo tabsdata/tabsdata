@@ -13,10 +13,10 @@ use crate::components::ApiserverComponent;
 use crate::generated_sql::generated;
 use crate::test_utils::postgres::pool;
 use td_common::id::{Id, id_time};
-use td_schema::schema::archive;
 use td_schema::schema::deltas::mint_id_function;
 
 use super::{execute, scalars};
+use td_schema::schema::archive;
 
 fn fact(ts: &str) -> String {
     format!(
@@ -45,7 +45,7 @@ async fn v13_to_v14_keys_facts_at_their_instant_postgres(
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(13))
+        .install_frozen(&archive::at(13))
         .await
         .expect("installing archive v13");
     execute(&db.serving, fact("2026-01-01 08:00:00.123+00")).await;

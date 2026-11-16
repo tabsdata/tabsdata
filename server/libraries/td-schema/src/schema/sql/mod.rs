@@ -7,7 +7,6 @@
 //! and expression helpers live in `render`.
 
 pub(crate) mod mint;
-pub(crate) mod partial_index;
 pub mod rls;
 pub(crate) mod rollup;
 pub(crate) mod scd2;
@@ -15,7 +14,6 @@ pub(crate) mod statistics;
 pub mod trigger;
 pub(crate) mod view;
 
-pub use partial_index::PartialIndexDef;
 pub use rollup::{Children, Instants, Parent, Physical, RollupArm, RollupDef, Spans};
 pub use statistics::StatisticsDef;
 pub(crate) use trigger::{

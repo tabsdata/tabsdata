@@ -18,7 +18,6 @@ use super::transactions::Transactions;
 use super::users::Users;
 use crate::schema::Entity;
 use crate::schema::render::name_or_id;
-use crate::schema::source::Derived;
 use crate::schema::sql::scd2::{closed_version, label_of, last_version_of, open_interval};
 use crate::schema::sql::{Scd2TriggerDef, SupersedeEndedTriggerDef, Transitions, TransitionsTriggerDef, ViewDef};
 use crate::schema::sql::{id_column, logical_id_column};
@@ -230,8 +229,8 @@ impl Entity for Defs {
         ]
     }
 
-    fn create_db_triggers(&self) -> Vec<Derived> {
-        vec![
+    fn create_db_triggers(&self) -> Vec<String> {
+        [
             Scd2TriggerDef {
                 name: format!("{}__scd2_close", PhysicalFunctionRuns::Table.to_string()),
                 source_table: PhysicalFunctionRuns::Table.into_iden(),
@@ -240,7 +239,7 @@ impl Entity for Defs {
                 valid_to_col: PhysicalFunctionRuns::ValidTo.into_iden(),
                 pk_col: PhysicalFunctionRuns::Id.into_iden(),
             }
-            .derived(),
+            .render(),
             SupersedeEndedTriggerDef {
                 name: format!("{}__open_after_end", PhysicalFunctionRuns::Table.to_string()),
                 source_table: PhysicalFunctionRuns::Table.into_iden(),
@@ -249,15 +248,16 @@ impl Entity for Defs {
                 status_col: PhysicalFunctionRuns::Status.into_iden(),
                 open_statuses: ATTEMPTS_IN_FLIGHT,
             }
-            .derived(),
+            .render(),
             TransitionsTriggerDef {
                 name: format!("{}__transitions", PhysicalFunctionRuns::Table.to_string()),
                 source_table: PhysicalFunctionRuns::Table.into_iden(),
                 status_col: PhysicalFunctionRuns::Status.into_iden(),
                 transitions: Transitions::Any(ATTEMPT_TRANSITIONS),
             }
-            .derived(),
+            .render(),
         ]
+        .concat()
     }
 
     fn create_views(&self) -> Vec<ViewDef> {

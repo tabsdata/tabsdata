@@ -9,9 +9,9 @@ use crate::components::ApiserverComponent;
 use crate::test_utils::domain::PostgresDomain;
 use crate::test_utils::postgres::pool;
 use td_common::id::Id;
-use td_schema::schema::archive;
 
 use super::{execute, scalars};
+use td_schema::schema::archive;
 
 const SEED: &[&str] = &[
     "INSERT INTO projects (id, project_id, name, description, base_path, valid_from, \
@@ -76,7 +76,7 @@ async fn v18_to_v19_moves_parents_to_tags_postgres(
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(18))
+        .install_frozen(&archive::at(18))
         .await
         .expect("installing archive v18");
     for stmt in SEED {

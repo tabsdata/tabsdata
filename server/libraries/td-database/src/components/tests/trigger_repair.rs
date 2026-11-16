@@ -7,9 +7,9 @@
 
 use crate::components::ApiserverComponent;
 use crate::test_utils::domain::PostgresDomain;
-use td_schema::schema::archive;
 
 use super::{execute, scalars};
+use td_schema::schema::archive;
 
 const SEED: &[&str] = &[
     "INSERT INTO projects (id, name, description, base_path, created_on, created_by_id, \
@@ -43,7 +43,7 @@ async fn v12_to_v13_stops_the_unstarted_triggers_of_disabled_versions_postgres(
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
     db.owner
-        .upgrade_source(archive::source(12))
+        .install_frozen(&archive::at(12))
         .await
         .expect("installing archive v12");
     for stmt in SEED {

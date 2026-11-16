@@ -24,10 +24,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 13;
     const TO_VERSION: usize = 14;
 
-    fn retired() -> Vec<String> {
-        vec![]
-    }
-
     fn up() -> Vec<String> {
         vec![
             MINT_ID.to_string(),

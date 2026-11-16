@@ -6,6 +6,7 @@
 //! [`SchemaOwner`] entry points that open, drive and commit it.
 
 use crate::components::SchemaComponent;
+use crate::components::derived::standing_drops;
 use crate::components::plan::{UpgradeAction, upgrade_action};
 use crate::components::schema_owner::SchemaOwner;
 use crate::components::sql::grant_rls_role_privileges_sql;
@@ -18,7 +19,9 @@ use sqlx::postgres::PgConnection;
 use sqlx::{Postgres, Transaction};
 use std::time::Instant;
 use td_schema::SchemaSource;
-use td_schema::schema::{derived_scripts, fold_view_drops, install_script};
+use td_schema::schema::{derived_script, install_script};
+#[cfg(any(test, feature = "test-utils"))]
+use td_schema::snapshot::Frozen;
 use td_schema::{DB_EDITION_NAME, DB_VERSION_NAME, TabsdataSystem, tabsdata_system_ddl};
 use te_system::edition::{Compatible, Edition, TabsdataEdition};
 use tracing::{debug, info, warn};
@@ -81,12 +84,23 @@ impl SchemaOwner {
     }
 
     /// [`Self::upgrade`] for a bare [`SchemaSource`] with no component around
-    /// it — the archive-ladder and fixture-schema tests.
+    /// it — the fixture-schema tests.
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn upgrade_source(&self, source: &dyn SchemaSource) -> Result<(), DbError> {
         self.ensure_own_rls_roles().await?;
         let mut tx = self.begin_upgrade().await?;
         tx.upgrade_db_version(source).await?;
+        tx.grant_rls_role_privileges().await?;
+        tx.commit().await
+    }
+
+    /// Install a version as it shipped, as a database left at it holds it:
+    /// where the archive-ladder tests start.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn install_frozen(&self, frozen: &Frozen) -> Result<(), DbError> {
+        self.ensure_own_rls_roles().await?;
+        let mut tx = self.begin_upgrade().await?;
+        tx.install_frozen(frozen).await?;
         tx.grant_rls_role_privileges().await?;
         tx.commit().await
     }
@@ -116,11 +130,21 @@ impl UpgradeTransaction<'_> {
             .map_err(DbError::FailedToCreateOrUpgradeDatabaseSchema)
     }
 
+    /// [`SchemaOwner::install_frozen`] on this transaction.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn install_frozen(&mut self, frozen: &Frozen) -> Result<(), DbError> {
+        self.lock_schema_upgrades().await?;
+        self.ensure_system_table().await?;
+        self.execute_batch(&frozen.install).await?;
+        self.set_db_version(frozen.version).await
+    }
+
     /// Walk the delta ladder from the stored `db_version` up to `source`'s
     /// current version, or build fresh when absent. Refuses a database newer
-    /// than the binary. Derived objects are dropped before the ladder (standing
-    /// views block destructive deltas on PostgreSQL) and rebuilt after it, in
-    /// this same transaction.
+    /// than the binary. Whatever derived objects stand in the schema are dropped
+    /// before the ladder (standing views block destructive deltas on
+    /// PostgreSQL) and the target's are built after it, in this same
+    /// transaction.
     pub async fn upgrade_db_version(&mut self, source: &dyn SchemaSource) -> Result<(), DbError> {
         // The upgrade, not the schema's SQL, owns the `tabsdata_system` ledger
         // and its `db_version` row.
@@ -138,26 +162,17 @@ impl UpgradeTransaction<'_> {
             }
             UpgradeAction::Ladder { from, to, targets } => {
                 info!(schema, from, to, deltas = targets.len(), "Upgrading schema");
-                let rungs: Vec<_> = targets.iter().map(|target| source.delta(*target)).collect();
-                let (own, create) = derived_scripts(source);
-                // Retirements first, newest rung first, then the target's own;
-                // the views among them go in one statement, so a view standing
-                // on another drops whichever of the two is retired.
-                let mut drop: Vec<String> = rungs
-                    .iter()
-                    .rev()
-                    .flat_map(|rung| rung.retired.clone())
-                    .collect();
-                drop.extend(own);
-                let drop = fold_view_drops(drop);
+                let drop = standing_drops(self.conn()).await?;
                 if !drop.is_empty() {
                     self.execute_batch(&drop).await?;
                     debug!(count = drop.len(), "Derived objects dropped");
                 }
-                for (target, rung) in targets.iter().zip(&rungs) {
-                    self.execute_batch(&rung.up).await?;
-                    info!(target, statements = rung.up.len(), "Schema delta applied");
+                for target in targets {
+                    let rung = source.delta(*target);
+                    self.execute_batch(&rung).await?;
+                    info!(target, statements = rung.len(), "Schema delta applied");
                 }
+                let create = derived_script(source);
                 self.set_db_version(current).await?;
                 if !create.is_empty() {
                     self.execute_batch(&create).await?;

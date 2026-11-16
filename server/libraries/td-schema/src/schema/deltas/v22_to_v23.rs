@@ -8,9 +8,36 @@
 
 use sea_query::{Alias, ForeignKey, ForeignKeyAction, Table};
 
-use crate::schema::archive::v22::project_scoped_tables;
 use crate::schema::render::{render_schema, update_db_version};
 use crate::schema::version::SchemaDelta;
+
+/// Frozen at v22: the project-scoped tables.
+const POLICED_TABLES: &[&str] = &[
+    "groups",
+    "project_topologies",
+    "tags",
+    "connections",
+    "collections",
+    "connection_catalogs",
+    "connection_entities",
+    "connection_probes",
+    "bundles",
+    "functions",
+    "function_patches",
+    "tables",
+    "dependencies",
+    "triggers",
+    "executions",
+    "transactions",
+    "physical_function_runs",
+    "physical_table_data_versions",
+    "table_partitions",
+    "workers",
+    "logical_function_runs",
+    "logical_table_data_versions",
+    "logical_function_run_inputs",
+    "metrics_facts",
+];
 
 const TENANT_PREDICATE: &str = "project_id = (SELECT current_setting('app.project_id', true))";
 
@@ -356,21 +383,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 22;
     const TO_VERSION: usize = 23;
 
-    fn retired() -> Vec<String> {
-        [
-            "executions___project_id__id___idx",
-            "functions___project_id__id___idx",
-            "logical_function_runs___project_id__id___idx",
-            "logical_table_data_versions___project_id__id___idx",
-            "pfr___project_id__id___idx",
-            "ptdv___project_id__id___idx",
-            "transactions___project_id__id___idx",
-        ]
-        .iter()
-        .map(|name| format!(r#"DROP INDEX IF EXISTS "{name}""#))
-        .collect()
-    }
-
     fn up() -> Vec<String> {
         let mut out: Vec<String> = PARENT_KEYS
             .iter()
@@ -395,7 +407,7 @@ impl SchemaDelta for Migration {
                     .to_owned(),
             ));
         }
-        for table in project_scoped_tables() {
+        for table in POLICED_TABLES {
             out.push(format!("ALTER POLICY project_isolation ON {table} USING ({TENANT_PREDICATE}) WITH CHECK ({TENANT_PREDICATE})"));
         }
         out.push(update_db_version(Self::TO_VERSION));

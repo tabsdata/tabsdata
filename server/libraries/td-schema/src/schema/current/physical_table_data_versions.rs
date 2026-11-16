@@ -16,7 +16,6 @@ use super::physical_function_runs::PhysicalFunctionRuns;
 use super::users::Users;
 use crate::schema::Entity;
 use crate::schema::render::name_or_id;
-use crate::schema::source::Derived;
 use crate::schema::sql::scd2::{closed_version, label_of, last_version_of, open_interval};
 use crate::schema::sql::{Scd2PendingTriggerDef, Scd2TriggerDef, ViewDef};
 use crate::schema::sql::{id_column, logical_id_column};
@@ -203,8 +202,8 @@ impl Entity for Defs {
         ]
     }
 
-    fn create_db_triggers(&self) -> Vec<Derived> {
-        vec![
+    fn create_db_triggers(&self) -> Vec<String> {
+        [
             // An attempt's materializations stay pending until it reports
             // Done: a replay never hides the data it would replace.
             Scd2PendingTriggerDef(Scd2TriggerDef {
@@ -215,8 +214,9 @@ impl Entity for Defs {
                 valid_to_col: PhysicalTableDataVersions::ValidTo.into_iden(),
                 pk_col: PhysicalTableDataVersions::Id.into_iden(),
             })
-            .derived(),
+            .render(),
         ]
+        .concat()
     }
 
     fn create_views(&self) -> Vec<ViewDef> {

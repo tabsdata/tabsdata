@@ -8,12 +8,12 @@
 //! that execute SQL against a real database live in `td-database` where
 //! `TdPool` is available.
 
-use super::{CurrentSource, SchemaDelta, SchemaSource, archive, current, deltas, derived_scripts, install_script};
+use super::{CurrentSource, SchemaDelta, SchemaSource, archive, current, deltas, install_script};
 use crate::ID_COLLATION;
 use crate::schema::render::{render_schema, update_db_version};
 use crate::schema::sql::{created_table, is_id_column};
 use sea_query::{ColumnType, TableName, TableRef};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// Cached `current::build()` output. The consistency tests only read this —
@@ -67,10 +67,6 @@ impl SchemaDelta for SyntheticDelta {
     const FROM_VERSION: usize = 1;
     const TO_VERSION: usize = 2;
 
-    fn retired() -> Vec<String> {
-        vec![]
-    }
-
     fn up() -> Vec<String> {
         vec![
             "ALTER TABLE users ADD COLUMN nickname text".to_string(),
@@ -89,10 +85,6 @@ struct MissingBumpDelta;
 impl SchemaDelta for MissingBumpDelta {
     const FROM_VERSION: usize = 1;
     const TO_VERSION: usize = 2;
-
-    fn retired() -> Vec<String> {
-        vec![]
-    }
 
     fn up() -> Vec<String> {
         vec!["ALTER TABLE users ADD COLUMN nickname text".to_string()]
@@ -122,38 +114,28 @@ fn test_schema_ddl_snapshot() {
     crate::snapshot::assert_snapshot(&snapshot_dir("current/snapshots"), current::build);
 }
 
-/// Guards every frozen archive's committed snapshots.
+/// Every version below the current one has its frozen install.
 #[allow(clippy::reversed_empty_ranges)]
 #[test]
-fn test_archive_ddl_snapshots() {
+fn test_archives_hold_an_install() {
     for v in 1..current::VERSION {
-        crate::snapshot::assert_snapshot(&snapshot_dir(&format!("archive/v{v}/snapshots")), || archive::build(v));
+        let install = archive::at(v).install;
+        assert!(install.first().is_some_and(|s| s.starts_with("CREATE TABLE")), "archive v{v} does not open with a table");
     }
 }
 
-/// Guards every frozen delta's committed snapshots.
+/// Guards every delta's committed snapshot. Only the newest delta's is
+/// refreshed by `TD_SNAPSHOT_UPDATE`: the older ones have shipped.
 #[allow(clippy::reversed_empty_ranges)]
 #[test]
 fn test_delta_ddl_snapshots() {
     for v in 2..=current::VERSION {
-        crate::snapshot::assert_snapshot(&snapshot_dir(&format!("deltas/snapshots/v{}_to_v{v}", v - 1)), || deltas::get(v).up);
-    }
-}
-
-/// On a version bump, archives must exist for every version in
-/// `1..CURRENT_VERSION` and produce non-empty output. Guards against bumping
-/// `CURRENT_VERSION` without creating `archive/vN/`.
-#[allow(clippy::reversed_empty_ranges)]
-#[test]
-fn test_migration_guard_archives_exist() {
-    for v in 1..current::VERSION {
-        let result = std::panic::catch_unwind(|| archive::build(v));
-        assert!(
-            result.is_ok(),
-            "Missing archive for version {v}. When bumping CURRENT_VERSION to {}, copy current/ to archive/v{v}/.",
-            current::VERSION
-        );
-        assert!(!result.unwrap().is_empty(), "Archive v{v} produced empty output");
+        let dir = snapshot_dir(&format!("deltas/snapshots/v{}_to_v{v}", v - 1));
+        if v == current::VERSION {
+            crate::snapshot::assert_snapshot(&dir, || deltas::get(v));
+        } else {
+            crate::snapshot::assert_shipped_snapshot(&dir, || deltas::get(v));
+        }
     }
 }
 
@@ -164,7 +146,7 @@ fn test_migration_guard_archives_exist() {
 #[test]
 fn test_migration_guard_deltas_exist() {
     for v in 2..=current::VERSION {
-        let result = std::panic::catch_unwind(|| deltas::get(v).up);
+        let result = std::panic::catch_unwind(|| deltas::get(v));
         assert!(
             result.is_ok(),
             "Missing delta for version {v}. When bumping CURRENT_VERSION to {}, create deltas/v{}_to_v{v}.rs.",
@@ -182,43 +164,8 @@ fn test_migration_guard_deltas_exist() {
 #[test]
 fn test_migration_guard_deltas_bump_db_version() {
     for v in 2..=current::VERSION {
-        let stmts = deltas::get(v).up;
+        let stmts = deltas::get(v);
         assert_eq!(stmts.last(), Some(&update_db_version(v)), "Delta v{}->v{v} must end with `update_db_version({v})`", v - 1,);
-    }
-}
-
-fn derived_drops(source: &dyn SchemaSource) -> BTreeSet<String> {
-    derived_scripts(source).0.into_iter().collect()
-}
-
-/// Every delta's declared [`SchemaDelta::retired`] set is exactly what the
-/// archives prove disappeared across that rung: the derived objects standing at
-/// `FROM_VERSION` that the target no longer declares. Without this the
-/// declaration rests on the author's judgement; with it, a forgotten trigger or
-/// index is named on the spot.
-#[allow(clippy::reversed_empty_ranges)]
-#[test]
-fn test_retired_matches_archive_diff() {
-    for v in 2..=current::VERSION {
-        let from = archive::source(v - 1);
-        let to: &dyn SchemaSource = if v == current::VERSION {
-            &CurrentSource
-        } else {
-            archive::source(v)
-        };
-        let expected: BTreeSet<String> = derived_drops(from).difference(&derived_drops(to)).cloned().collect();
-        let declared: BTreeSet<String> = deltas::get(v).retired.into_iter().collect();
-        let missing: Vec<&String> = expected.difference(&declared).collect();
-        let extra: Vec<&String> = declared.difference(&expected).collect();
-        assert!(
-            missing.is_empty() && extra.is_empty(),
-            "delta v{}->v{v} `retired()` disagrees with the archives.\n\
-             missing (standing at v{} and left behind by the ladder): {missing:#?}\n\
-             extra (not standing at v{}): {extra:#?}",
-            v - 1,
-            v - 1,
-            v - 1,
-        );
     }
 }
 
@@ -612,7 +559,7 @@ fn test_project_scoped_references_carry_the_project() {
 #[test]
 fn test_project_scoped_id_columns_carry_a_project_dependency() {
     let scoped: HashSet<String> = current::project_scoped_tables().iter().map(|t| t.to_string()).collect();
-    let created: Vec<String> = CurrentSource.statistics().into_iter().flat_map(|s| s.create).collect();
+    let created: Vec<String> = CurrentSource.statistics();
     let mut names = HashSet::new();
     for sql in &created {
         let name = sql.split('"').nth(1).expect("a quoted statistics name");

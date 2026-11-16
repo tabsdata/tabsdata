@@ -33,10 +33,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 10;
     const TO_VERSION: usize = 11;
 
-    fn retired() -> Vec<String> {
-        vec![]
-    }
-
     fn up() -> Vec<String> {
         // Nullable, then backfilled, then constrained: a NOT NULL DEFAULT
         // would linger as a default a fresh install does not have.

@@ -8,7 +8,6 @@ use sea_query::{
 };
 
 use crate::schema::Entity;
-use crate::schema::source::Derived;
 use crate::schema::sql::id_column;
 use crate::schema::sql::scd2::open_interval;
 use crate::schema::sql::{ImmutableColumnsTriggerDef, Scd2TriggerDef, cols_of_except};
@@ -99,14 +98,14 @@ impl Entity for Defs {
         ]
     }
 
-    fn create_db_triggers(&self) -> Vec<Derived> {
-        vec![
+    fn create_db_triggers(&self) -> Vec<String> {
+        [
             ImmutableColumnsTriggerDef {
                 name: format!("{}__immutable", Tags::Table.to_string()),
                 source_table: Tags::Table.into_iden(),
                 columns: cols_of_except(Tags::ValidTo),
             }
-            .derived(),
+            .render(),
             Scd2TriggerDef {
                 name: format!("{}__scd2_close", Tags::Table.to_string()),
                 source_table: Tags::Table.into_iden(),
@@ -115,7 +114,8 @@ impl Entity for Defs {
                 valid_to_col: Tags::ValidTo.into_iden(),
                 pk_col: Tags::Id.into_iden(),
             }
-            .derived(),
+            .render(),
         ]
+        .concat()
     }
 }

@@ -80,17 +80,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 15;
     const TO_VERSION: usize = 16;
 
-    fn retired() -> Vec<String> {
-        vec![
-            r#"DROP INDEX IF EXISTS "dependencies___project_id___current_idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "dependencies___table_id___idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "functions___project_id__status___current_idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "tables___project_id__status___current_idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "triggers___project_id__status___current_idx""#.to_string(),
-            r#"DROP INDEX IF EXISTS "triggers___trigger_by_table_id___idx""#.to_string(),
-        ]
-    }
-
     fn up() -> Vec<String> {
         let topologies = Table::create()
             .table(ProjectTopologies::Table)

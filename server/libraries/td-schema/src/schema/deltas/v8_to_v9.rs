@@ -104,19 +104,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 8;
     const TO_VERSION: usize = 9;
 
-    fn retired() -> Vec<String> {
-        [
-            "collections___project_id__group_id___idx",
-            "groups___id___idx",
-            "logical_function_runs___project_id__group_id___idx",
-            "logical_table_data_versions___project_id__group_id___idx",
-            "transactions___project_id__group_id___idx",
-        ]
-        .iter()
-        .map(|name| format!(r#"DROP INDEX IF EXISTS "{name}""#))
-        .collect()
-    }
-
     fn up() -> Vec<String> {
         let mut out: Vec<String> = GROUP_REFERRERS
             .iter()

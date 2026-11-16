@@ -22,7 +22,6 @@ use sea_query::{
 };
 use td_schema::schema::archive;
 use td_schema::schema::render::{render_query, render_schema};
-use td_schema::schema::{Delta, Derived};
 use td_schema::{CURRENT_VERSION, CurrentSource, SchemaSource};
 
 fn current_schema() -> Expr {
@@ -197,7 +196,7 @@ async fn assert_ladder_matches_fresh_install(new_db: impl AsyncFn() -> TestDb) {
         let migrated = new_db().await;
         migrated
             .owner
-            .upgrade_source(archive::source(from))
+            .install_frozen(&archive::at(from))
             .await
             .unwrap_or_else(|e| panic!("installing archive v{from}: {e:?}"));
         assert_eq!(db_version(&migrated.owner.pool).await.unwrap(), Some(from));
@@ -273,31 +272,25 @@ impl SchemaSource for DestructiveFixture {
         vec![render_schema(table)]
     }
 
-    fn delta(&self, target: usize) -> Delta {
+    fn delta(&self, target: usize) -> Vec<String> {
         assert_eq!(target, 2);
-        Delta {
-            up: vec![render_schema(
-                Table::alter()
-                    .table(Alias::new("fixture"))
-                    .drop_column(Alias::new("b"))
-                    .to_owned(),
-            )],
-            retired: vec![],
-        }
+        vec![render_schema(
+            Table::alter()
+                .table(Alias::new("fixture"))
+                .drop_column(Alias::new("b"))
+                .to_owned(),
+        )]
     }
 
-    fn views(&self) -> Vec<Derived> {
+    fn views(&self) -> Vec<String> {
         let select = Query::select()
             .expr(Expr::col(Asterisk))
             .from(Alias::new("fixture"))
             .to_owned();
-        vec![Derived {
-            create: vec![format!(
-                "CREATE VIEW fixture_view AS {}",
-                render_query(select)
-            )],
-            drop: vec!["DROP VIEW IF EXISTS fixture_view".to_string()],
-        }]
+        vec![format!(
+            "CREATE VIEW fixture_view AS {}",
+            render_query(select)
+        )]
     }
 }
 
@@ -410,22 +403,19 @@ impl SchemaSource for FailingFixture {
         DestructiveFixture(3).tables()
     }
 
-    fn views(&self) -> Vec<Derived> {
+    fn views(&self) -> Vec<String> {
         DestructiveFixture(3).views()
     }
 
-    fn delta(&self, target: usize) -> Delta {
+    fn delta(&self, target: usize) -> Vec<String> {
         match target {
             2 => DestructiveFixture(2).delta(2),
-            3 => Delta {
-                up: vec![render_schema(
-                    Table::alter()
-                        .table(Alias::new("fixture"))
-                        .drop_column(Alias::new("absent"))
-                        .to_owned(),
-                )],
-                retired: vec![],
-            },
+            3 => vec![render_schema(
+                Table::alter()
+                    .table(Alias::new("fixture"))
+                    .drop_column(Alias::new("absent"))
+                    .to_owned(),
+            )],
             other => panic!("unexpected target {other}"),
         }
     }
@@ -469,9 +459,9 @@ async fn destructive_delta_clears_standing_views_postgres(
 }
 
 /// A v1 -> v2 bump that retires a view, a trigger (with its function) and an
-/// index from a table that survives. None of them appear in v2's own drop list,
-/// so only [`SchemaSource::retired`] can clear them — and the delta's
-/// `DROP COLUMN` cannot even run while the view stands.
+/// index from a table that survives. v2 declares none of them, so only the
+/// catalog can name them — and the delta's `DROP COLUMN` cannot even run
+/// while the view stands.
 struct RetiringFixture(usize);
 
 impl RetiringFixture {
@@ -489,7 +479,7 @@ impl SchemaSource for RetiringFixture {
         DestructiveFixture(self.0).tables()
     }
 
-    fn views(&self) -> Vec<Derived> {
+    fn views(&self) -> Vec<String> {
         if self.0 != 1 {
             return vec![];
         }
@@ -497,61 +487,41 @@ impl SchemaSource for RetiringFixture {
             .expr(Expr::col(Asterisk))
             .from(Alias::new("fixture"))
             .to_owned();
-        vec![Derived {
-            create: vec![format!(
-                "CREATE VIEW {} AS {}",
-                Self::VIEW,
-                render_query(select)
-            )],
-            drop: vec![format!("DROP VIEW IF EXISTS {}", Self::VIEW)],
-        }]
+        vec![format!(
+            "CREATE VIEW {} AS {}",
+            Self::VIEW,
+            render_query(select)
+        )]
     }
 
-    fn triggers(&self) -> Vec<Derived> {
+    fn triggers(&self) -> Vec<String> {
         if self.0 != 1 {
             return vec![];
         }
-        vec![Derived {
-            create: vec![
-                format!(
-                    "CREATE OR REPLACE FUNCTION {}_fn() RETURNS TRIGGER AS $$ \
+        vec![
+            format!(
+                "CREATE OR REPLACE FUNCTION {}_fn() RETURNS TRIGGER AS $$ \
                      BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql",
-                    Self::TRIGGER
-                ),
-                format!(
-                    "CREATE TRIGGER {} BEFORE INSERT ON fixture \
+                Self::TRIGGER
+            ),
+            format!(
+                "CREATE TRIGGER {} BEFORE INSERT ON fixture \
                      FOR EACH ROW EXECUTE FUNCTION {}_fn()",
-                    Self::TRIGGER,
-                    Self::TRIGGER
-                ),
-            ],
-            drop: vec![
-                format!("DROP TRIGGER IF EXISTS {} ON fixture", Self::TRIGGER),
-                format!("DROP FUNCTION IF EXISTS {}_fn()", Self::TRIGGER),
-            ],
-        }]
+                Self::TRIGGER,
+                Self::TRIGGER
+            ),
+        ]
     }
 
-    fn indexes(&self) -> Vec<Derived> {
+    fn indexes(&self) -> Vec<String> {
         if self.0 != 1 {
             return vec![];
         }
-        vec![Derived {
-            create: vec![format!("CREATE INDEX {} ON fixture (a)", Self::INDEX)],
-            drop: vec![format!("DROP INDEX IF EXISTS {}", Self::INDEX)],
-        }]
+        vec![format!("CREATE INDEX {} ON fixture (a)", Self::INDEX)]
     }
 
-    fn delta(&self, target: usize) -> Delta {
-        Delta {
-            up: DestructiveFixture(self.0).delta(target).up,
-            retired: vec![
-                format!("DROP VIEW IF EXISTS {}", Self::VIEW),
-                format!("DROP TRIGGER IF EXISTS {} ON fixture", Self::TRIGGER),
-                format!("DROP FUNCTION IF EXISTS {}_fn()", Self::TRIGGER),
-                format!("DROP INDEX IF EXISTS {}", Self::INDEX),
-            ],
-        }
+    fn delta(&self, target: usize) -> Vec<String> {
+        DestructiveFixture(self.0).delta(target)
     }
 }
 

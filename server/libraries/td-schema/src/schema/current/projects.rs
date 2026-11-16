@@ -31,7 +31,6 @@ use sea_query::{
 use super::users::Users;
 use crate::schema::Entity;
 use crate::schema::render::name_or_id;
-use crate::schema::source::Derived;
 use crate::schema::sql::scd2::open_interval;
 use crate::schema::sql::{ImmutableColumnsTriggerDef, Scd2TriggerDef, ViewDef, cols_of, cols_of_except, id_column};
 
@@ -115,14 +114,14 @@ impl Entity for Defs {
         vec![projects_with_names()]
     }
 
-    fn create_db_triggers(&self) -> Vec<Derived> {
-        vec![
+    fn create_db_triggers(&self) -> Vec<String> {
+        [
             ImmutableColumnsTriggerDef {
                 name: format!("{}__immutable", Projects::Table.to_string()),
                 source_table: Projects::Table.into_iden(),
                 columns: cols_of_except(Projects::ValidTo),
             }
-            .derived(),
+            .render(),
             Scd2TriggerDef {
                 name: format!("{}__scd2_close", Projects::Table.to_string()),
                 source_table: Projects::Table.into_iden(),
@@ -131,8 +130,9 @@ impl Entity for Defs {
                 valid_to_col: Projects::ValidTo.into_iden(),
                 pk_col: Projects::Id.into_iden(),
             }
-            .derived(),
+            .render(),
         ]
+        .concat()
     }
 }
 

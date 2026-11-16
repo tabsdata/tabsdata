@@ -14,11 +14,11 @@
 use std::iter::once;
 
 use sea_query::{
-    Alias, Asterisk, ColumnDef, CommonTableExpression, Condition, Expr, ExprTrait, Func, Iden, Index, IntoIden, JoinType,
-    PostgresQueryBuilder, Query, SelectStatement, SimpleExpr, Table, TableCreateStatement, UnionType, WithClause,
+    Alias, Asterisk, ColumnDef, CommonTableExpression, Condition, Expr, ExprTrait, Func, Iden, IntoIden, JoinType, PostgresQueryBuilder,
+    Query, SelectStatement, SimpleExpr, Table, TableCreateStatement, UnionType, WithClause,
 };
 
-use crate::schema::archive::sql::{Logical, Parent, Physical, RollupArm, RollupDef};
+use crate::schema::deltas::rollup::{Logical, Parent, Physical, RollupArm, RollupDef};
 use crate::schema::render::{render_query, render_schema, update_db_version};
 use crate::schema::sql::{id_column, logical_id_column};
 use crate::schema::version::SchemaDelta;
@@ -163,14 +163,12 @@ fn policies(table: &str) -> Vec<String> {
 enum PhysicalFunctionRuns {
     Table,
     Id,
-    ProjectId,
     LogicalFunctionRunId,
     ExecutionId,
     TransactionId,
     StartedOn,
     EndedOn,
     Status,
-    ValidFrom,
     ValidTo,
 }
 
@@ -637,23 +635,6 @@ pub(super) fn keyed_backfill_statement() -> String {
     format!("INSERT INTO \"metrics_facts\" ({columns}) {select}")
 }
 
-/// The listing views the roll-up columns replace. Standing at v9 and absent
-/// at v10, so the ladder takes their drops from this rung.
-const RETIRED_VIEWS: [&str; 5] = [
-    "executions__with_status",
-    "transactions__with_status",
-    "execution_status_summary",
-    "transaction_status_summary",
-    "global_status_summary",
-];
-
-/// Superseded by `transactions___execution_id__triggered_on__id___idx`, which
-/// carries the list's ordering as well as the filter.
-/// `transactions___execution_id___idx` is superseded by
-/// `transactions___execution_id__triggered_on__id___idx`; the attempts index
-/// served the metrics views this rung's predecessor retired.
-const RETIRED_INDEXES: [&str; 2] = ["transactions___execution_id___idx", "pfr___project_id__ended_on___current_idx"];
-
 /// Frozen at the shape they had at v10.
 #[derive(Iden, Clone, Copy)]
 enum Executions {
@@ -731,13 +712,11 @@ fn execution_rollup() -> RollupDef {
         },
         logical: Logical {
             table: LogicalFunctionRuns::Table.into_iden(),
-            id: LogicalFunctionRuns::Id.into_iden(),
             parent: LogicalFunctionRuns::ExecutionId.into_iden(),
             status: LogicalFunctionRuns::Status.into_iden(),
         },
         physical: Physical {
             table: PhysicalFunctionRuns::Table.into_iden(),
-            id: PhysicalFunctionRuns::Id.into_iden(),
             parent: PhysicalFunctionRuns::ExecutionId.into_iden(),
             started_on: PhysicalFunctionRuns::StartedOn.into_iden(),
             ended_on: PhysicalFunctionRuns::EndedOn.into_iden(),
@@ -759,13 +738,11 @@ fn transaction_rollup() -> RollupDef {
         },
         logical: Logical {
             table: LogicalFunctionRuns::Table.into_iden(),
-            id: LogicalFunctionRuns::Id.into_iden(),
             parent: LogicalFunctionRuns::TransactionId.into_iden(),
             status: LogicalFunctionRuns::Status.into_iden(),
         },
         physical: Physical {
             table: PhysicalFunctionRuns::Table.into_iden(),
-            id: PhysicalFunctionRuns::Id.into_iden(),
             parent: PhysicalFunctionRuns::TransactionId.into_iden(),
             started_on: PhysicalFunctionRuns::StartedOn.into_iden(),
             ended_on: PhysicalFunctionRuns::EndedOn.into_iden(),
@@ -781,12 +758,6 @@ pub struct Migration;
 impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 9;
     const TO_VERSION: usize = 10;
-
-    fn retired() -> Vec<String> {
-        let views = RETIRED_VIEWS.iter().map(|view| format!("DROP VIEW IF EXISTS {view}"));
-        let indexes = RETIRED_INDEXES.iter().map(|index| render_schema(Index::drop().name(*index).if_exists().to_owned()));
-        views.chain(indexes).collect()
-    }
 
     fn up() -> Vec<String> {
         let mut out = vec![render_schema(facts())];

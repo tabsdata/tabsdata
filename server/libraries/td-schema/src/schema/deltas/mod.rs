@@ -2,8 +2,6 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-#![allow(dead_code)]
-
 //! Incremental schema deltas for upgrading between versions.
 //!
 //! Each delta module (e.g., `v1_to_v2`) implements the [`SchemaDelta`] trait
@@ -15,7 +13,6 @@
 //! impl SchemaDelta for Migration {
 //!     const FROM_VERSION: usize = N;
 //!     const TO_VERSION: usize = N + 1;
-//!     fn retired() -> Vec<String> { /* ... */ }
 //!     fn up() -> Vec<String> { /* ... */ }
 //! }
 //! ```
@@ -30,9 +27,10 @@
 //!    `impl SchemaDelta`.
 //! 2. Add `pub(crate) mod vN_to_v{N+1};` to this file.
 //! 3. Add a match arm to `get()`:
-//!    `{N+1} => rung::<vN_to_v{N+1}::Migration>(),`.
+//!    `{N+1} => vN_to_v{N+1}::Migration::up(),`.
 //! 4. Freeze its DDL snapshots under `snapshots/v{N}_to_v{N+1}/` by running
-//!    `test_delta_ddl_snapshots` with `TD_SNAPSHOT_UPDATE=1`.
+//!    `test_delta_ddl_snapshots` with `TD_SNAPSHOT_UPDATE=1`. Only the newest
+//!    delta's snapshot is refreshed: the older ones have shipped.
 //!
 //! The last statement in every delta **must** update `db_version` using the
 //! helper: `update_db_version(Self::TO_VERSION)`.
@@ -42,11 +40,12 @@
 //!
 //! See the project README for a full guide and example.
 
-use crate::schema::source::Delta;
 #[cfg(feature = "td-test")]
 use crate::schema::sql::mint::MINT_ID;
 use crate::schema::version::SchemaDelta;
 
+pub(crate) mod rollup;
+pub(crate) mod rollup_v13;
 pub(crate) mod v10_to_v11;
 pub(crate) mod v11_to_v12;
 pub(crate) mod v12_to_v13;
@@ -96,37 +95,31 @@ pub fn status_rollup_backfill() -> Vec<String> {
 /// # Panics
 ///
 /// Panics if no delta exists for the given target version.
-pub fn get(target_version: usize) -> Delta {
-    fn rung<D: SchemaDelta>() -> Delta {
-        Delta {
-            up: D::up(),
-            retired: D::retired(),
-        }
-    }
+pub fn get(target_version: usize) -> Vec<String> {
     match target_version {
-        2 => rung::<v1_to_v2::Migration>(),
-        3 => rung::<v2_to_v3::Migration>(),
-        4 => rung::<v3_to_v4::Migration>(),
-        5 => rung::<v4_to_v5::Migration>(),
-        6 => rung::<v5_to_v6::Migration>(),
-        7 => rung::<v6_to_v7::Migration>(),
-        8 => rung::<v7_to_v8::Migration>(),
-        9 => rung::<v8_to_v9::Migration>(),
-        10 => rung::<v9_to_v10::Migration>(),
-        11 => rung::<v10_to_v11::Migration>(),
-        12 => rung::<v11_to_v12::Migration>(),
-        13 => rung::<v12_to_v13::Migration>(),
-        14 => rung::<v13_to_v14::Migration>(),
-        15 => rung::<v14_to_v15::Migration>(),
-        16 => rung::<v15_to_v16::Migration>(),
-        17 => rung::<v16_to_v17::Migration>(),
-        18 => rung::<v17_to_v18::Migration>(),
-        19 => rung::<v18_to_v19::Migration>(),
-        20 => rung::<v19_to_v20::Migration>(),
-        21 => rung::<v20_to_v21::Migration>(),
-        22 => rung::<v21_to_v22::Migration>(),
-        23 => rung::<v22_to_v23::Migration>(),
-        24 => rung::<v23_to_v24::Migration>(),
+        2 => v1_to_v2::Migration::up(),
+        3 => v2_to_v3::Migration::up(),
+        4 => v3_to_v4::Migration::up(),
+        5 => v4_to_v5::Migration::up(),
+        6 => v5_to_v6::Migration::up(),
+        7 => v6_to_v7::Migration::up(),
+        8 => v7_to_v8::Migration::up(),
+        9 => v8_to_v9::Migration::up(),
+        10 => v9_to_v10::Migration::up(),
+        11 => v10_to_v11::Migration::up(),
+        12 => v11_to_v12::Migration::up(),
+        13 => v12_to_v13::Migration::up(),
+        14 => v13_to_v14::Migration::up(),
+        15 => v14_to_v15::Migration::up(),
+        16 => v15_to_v16::Migration::up(),
+        17 => v16_to_v17::Migration::up(),
+        18 => v17_to_v18::Migration::up(),
+        19 => v18_to_v19::Migration::up(),
+        20 => v19_to_v20::Migration::up(),
+        21 => v20_to_v21::Migration::up(),
+        22 => v21_to_v22::Migration::up(),
+        23 => v22_to_v23::Migration::up(),
+        24 => v23_to_v24::Migration::up(),
         _ => panic!("No delta migration for version {target_version}"),
     }
 }

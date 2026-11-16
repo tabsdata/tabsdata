@@ -10,9 +10,9 @@
 use crate::components::ApiserverComponent;
 use crate::test_utils::TestDb;
 use crate::test_utils::domain::PostgresDomain;
-use td_schema::schema::archive;
 
 use super::{execute, scalars};
+use td_schema::schema::archive;
 
 const BASE: &[&str] = &[
     "INSERT INTO projects (id, name, description, base_path, created_on, created_by_id, \
@@ -101,7 +101,7 @@ fn materialization(id: u32, attempt: u32, has_data: &str, at: &str) -> String {
 async fn v12(internals: &PostgresDomain) -> TestDb {
     let db = crate::test_utils::postgres::pool(internals).await;
     db.owner
-        .upgrade_source(archive::source(12))
+        .install_frozen(&archive::at(12))
         .await
         .expect("installing archive v12");
     for stmt in BASE {

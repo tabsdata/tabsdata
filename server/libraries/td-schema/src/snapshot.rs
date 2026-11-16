@@ -9,6 +9,9 @@ const HEADER: &str = "-- AUTO-GENERATED schema DDL snapshot. Do not edit by hand
 
 const REFRESH: &str = "If intentional, rerun this test with TD_SNAPSHOT_UPDATE=1 to refresh the snapshots.";
 
+const SHIPPED: &str = "This delta has shipped, so TD_SNAPSHOT_UPDATE does not refresh it: databases already ran this SQL. \
+                       Revert whatever changed it, usually a shared helper the delta imports.";
+
 /// Assert the built DDL matches the committed `postgres.sql` under `dir`,
 /// panicking with a statement-level diff on drift. With the
 /// `TD_SNAPSHOT_UPDATE` env var set, rewrites the snapshot instead.
@@ -21,24 +24,57 @@ pub fn assert_snapshot(dir: &Path, build: impl Fn() -> Vec<String>) {
         println!("wrote {}", path.display());
         return;
     }
-    let expected = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("missing DDL snapshot at {}: {e}\n{REFRESH}", path.display()))
+    compare(&path, &actual, REFRESH);
+}
+
+/// [`assert_snapshot`] for a delta that has shipped: `TD_SNAPSHOT_UPDATE`
+/// never rewrites it, so a change to SQL databases already ran fails.
+pub fn assert_shipped_snapshot(dir: &Path, build: impl Fn() -> Vec<String>) {
+    compare(&dir.join("postgres.sql"), &render(&build()), SHIPPED);
+}
+
+fn compare(path: &Path, actual: &str, remedy: &str) {
+    let expected = std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("missing DDL snapshot at {}: {e}\n{remedy}", path.display()))
         .replace("\r\n", "\n");
     if actual != expected {
         panic!(
             "\n\nSchema DDL changed (snapshot out of date).\n\
-             --- {path}\n+++ built\n{diff}\n{REFRESH}\n",
+             --- {path}\n+++ built\n{diff}\n{remedy}\n",
             path = path.display(),
-            diff = line_diff(&expected, &actual),
+            diff = line_diff(&expected, actual),
         );
     }
 }
 
+/// Statements are separated by a blank line, which [`statements`] splits on,
+/// so one holding a blank line is refused.
 fn render(stmts: &[String]) -> String {
+    if let Some(stmt) = stmts.iter().find(|s| s.contains("\n\n") || s.trim_end() != s.as_str()) {
+        panic!("a snapshotted statement must hold no blank line and end in no whitespace:\n{stmt}");
+    }
     let mut out = String::from(HEADER);
     out.push_str(&stmts.join("\n\n"));
     out.push('\n');
     out
+}
+
+/// A schema version's install as it shipped: what a database installed at
+/// `version` holds.
+pub struct Frozen {
+    pub version: usize,
+    pub install: Vec<String>,
+}
+
+/// The statements of a snapshot, as they were rendered into it.
+pub fn statements(snapshot: &str) -> Vec<String> {
+    snapshot
+        .replace("\r\n", "\n")
+        .split("\n\n")
+        .map(str::trim_end)
+        .filter(|block| !block.is_empty() && !block.lines().all(|line| line.starts_with("--")))
+        .map(str::to_string)
+        .collect()
 }
 
 fn line_diff(expected: &str, actual: &str) -> String {

@@ -5,7 +5,6 @@
 use sea_query::{ColumnDef, ConditionalStatement, Iden, Index, IndexCreateStatement, IntoIden, Table, TableCreateStatement};
 
 use crate::schema::Entity;
-use crate::schema::source::Derived;
 use crate::schema::sql::Scd2TriggerDef;
 use crate::schema::sql::id_column;
 use crate::schema::sql::scd2::open_interval;
@@ -62,17 +61,16 @@ impl Entity for Defs {
         ]
     }
 
-    fn create_db_triggers(&self) -> Vec<Derived> {
-        vec![
-            Scd2TriggerDef {
-                name: format!("{}__scd2_close", ProjectTopologies::Table.to_string()),
-                source_table: ProjectTopologies::Table.into_iden(),
-                partition_col: ProjectTopologies::ProjectId.into_iden(),
-                valid_from_col: ProjectTopologies::ValidFrom.into_iden(),
-                valid_to_col: ProjectTopologies::ValidTo.into_iden(),
-                pk_col: ProjectTopologies::Id.into_iden(),
-            }
-            .derived(),
-        ]
+    fn create_db_triggers(&self) -> Vec<String> {
+        [Scd2TriggerDef {
+            name: format!("{}__scd2_close", ProjectTopologies::Table.to_string()),
+            source_table: ProjectTopologies::Table.into_iden(),
+            partition_col: ProjectTopologies::ProjectId.into_iden(),
+            valid_from_col: ProjectTopologies::ValidFrom.into_iden(),
+            valid_to_col: ProjectTopologies::ValidTo.into_iden(),
+            pk_col: ProjectTopologies::Id.into_iden(),
+        }
+        .render()]
+        .concat()
     }
 }

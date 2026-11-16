@@ -41,7 +41,7 @@ dummy = []
 mock-env = []
 test_logging = []
 # `test-utils` exposes the test pool factories in `td_database::test_utils`.
-test-utils = []
+test-utils = ["td-schema/test-utils"]
 # `embedded-postgres` enables the in-process Postgres server used by the
 # apiserver's default-when-no-URL path.
 embedded-postgres = ["dep:postgresql_embedded"]

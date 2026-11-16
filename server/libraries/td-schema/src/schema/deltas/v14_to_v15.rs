@@ -100,10 +100,6 @@ impl SchemaDelta for Migration {
     const FROM_VERSION: usize = 14;
     const TO_VERSION: usize = 15;
 
-    fn retired() -> Vec<String> {
-        vec![]
-    }
-
     fn up() -> Vec<String> {
         let mut out = drop_orphans();
         out.extend(dedupe_materializations());
