@@ -836,6 +836,7 @@ toml = { workspace = true }
 
 ## Libraries
 
+ta-system = { workspace = true }
 td-apiserver = { workspace = true, optional = true }
 te-system = { workspace = true }
 

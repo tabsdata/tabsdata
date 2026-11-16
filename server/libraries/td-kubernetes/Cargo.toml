@@ -57,6 +57,7 @@ tm-workspace = { workspace = true }
 
 ## Libraries
 
+ta-system = { workspace = true }
 td-bridge = { workspace = true }
 td-common = { workspace = true }
 td-database = { workspace = true }

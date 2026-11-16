@@ -2,10 +2,7 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
-pub use ta_system::license::{
-    ACCEPT_TERMS_ARGUMENT, ACCEPT_TERMS_N, ACCEPT_TERMS_NO, ACCEPT_TERMS_Y, ACCEPT_TERMS_YES,
-    LicenseAcceptance,
-};
+use ta_system::license::LicenseAcceptance;
 
 pub struct TabsdataLicense;
 

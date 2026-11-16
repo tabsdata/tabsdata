@@ -17,12 +17,13 @@ use crate::sea_query::executor::SeaExecutor;
 use sea_query::{Alias, Expr, ExprTrait, Iden, Query};
 use sqlx::Error;
 use std::cmp::Ordering;
+use ta_system::edition::{Compatible, Edition};
 use td_schema::SchemaSource;
 use td_schema::{
     CURRENT_TABSDATA_VERSION, DB_EDITION_NAME, DB_VERSION_NAME, INSTANCE_ID_NAME,
     TABSDATA_VERSION_NAME, TabsdataSystem,
 };
-use te_system::edition::{Compatible, Edition, TabsdataEdition};
+use te_system::edition::TabsdataEdition;
 use tracing::debug;
 
 /// Minimum supported PostgreSQL `server_version_num` (15.0). The schema build

@@ -6,6 +6,10 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio, exit};
 use std::{env, fs};
+use ta_system::license::{
+    ACCEPT_TERMS_ARGUMENT, ACCEPT_TERMS_N, ACCEPT_TERMS_NO, ACCEPT_TERMS_Y, ACCEPT_TERMS_YES,
+    LicenseAcceptance,
+};
 use td_build::version::TABSDATA_VERSION;
 use td_common::attach::attach;
 use td_common::env::{TABSDATA_HOME_DIR, get_home_dir};
@@ -24,10 +28,7 @@ use td_kubernetes::base::trace;
 use td_kubernetes::client::registry::tdkserver_log_file;
 use td_kubernetes::client::tdkserver;
 use td_kubernetes::client::tdkserver::widgets::{show_alert, show_banner, show_caution};
-use te_system::license::{
-    ACCEPT_TERMS_ARGUMENT, ACCEPT_TERMS_N, ACCEPT_TERMS_NO, ACCEPT_TERMS_Y, ACCEPT_TERMS_YES,
-    LicenseAcceptance, TabsdataLicense,
-};
+use te_system::license::TabsdataLicense;
 use tm_workspace::workspace_root;
 use tracing::Level;
 use tracing::debug;

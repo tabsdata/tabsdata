@@ -18,12 +18,13 @@ use sea_query::{Expr, ExprTrait, OnConflict, Query};
 use sqlx::postgres::PgConnection;
 use sqlx::{Postgres, Transaction};
 use std::time::Instant;
+use ta_system::edition::{Compatible, Edition};
 use td_schema::SchemaSource;
 use td_schema::schema::{derived_script, install_script};
 #[cfg(any(test, feature = "test-utils"))]
 use td_schema::snapshot::Frozen;
 use td_schema::{DB_EDITION_NAME, DB_VERSION_NAME, TabsdataSystem, tabsdata_system_ddl};
-use te_system::edition::{Compatible, Edition, TabsdataEdition};
+use te_system::edition::TabsdataEdition;
 use tracing::{debug, info, warn};
 
 impl SchemaOwner {

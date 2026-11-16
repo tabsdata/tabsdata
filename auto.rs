@@ -3,7 +3,8 @@
 //
 
 use std::env;
-use te_system::edition::{Edition, TabsdataEdition};
+use ta_system::edition::Edition;
+use te_system::edition::TabsdataEdition;
 
 fn main() {
     let edition = TabsdataEdition;

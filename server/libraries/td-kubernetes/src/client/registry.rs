@@ -10,8 +10,9 @@ use td_common::env::TABSDATA_HOME_DIR;
 use td_common::settings::INSTANCES_FOLDER;
 use td_error::TdError;
 
+use ta_system::edition::Edition;
 use td_python::python::get_python_scripts_folder;
-use te_system::edition::{Edition, TabsdataEdition};
+use te_system::edition::TabsdataEdition;
 
 #[cfg(feature = "enterprise")]
 use crate::base::constants::FOLDER_PYENV_AG;

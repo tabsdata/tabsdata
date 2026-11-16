@@ -3,7 +3,7 @@
 //
 
 use ta_system::edition::OPEN_SOURCE_EDITION_LABEL;
-pub use ta_system::edition::{Compatible, Edition};
+use ta_system::edition::{Compatible, Edition};
 
 const EDITION_NAME: &str = "Tabsdata Open Source Edition";
 const EDITION_SUMMARY: &str = "Tabsdata Open Source Edition";

@@ -20,7 +20,8 @@ use crate::runtime::gateway::resolver::fusion::compare_families;
 use crate::runtime::instance::profile::load_profile;
 use crate::runtime::instance::verify_instance_version;
 use crate::runtime::provider::ClusterProvider;
-use te_system::edition::{Compatible, Edition, TabsdataEdition};
+use ta_system::edition::{Compatible, Edition};
+use te_system::edition::TabsdataEdition;
 
 pub const CONCERN: &str = "Local registry";
 

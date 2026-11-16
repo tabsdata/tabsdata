@@ -5,11 +5,12 @@
 use std::path::{Path, PathBuf};
 
 use clap_derive::Args;
+use ta_system::edition::Edition;
 use td_common::settings::DEFAULT_INSTANCE;
 use td_common::status::ExitStatus::{Cancelled, GeneralError, NoAction};
 use td_error::TdError;
 use td_python::tabsdata::tabsdata_version;
-use te_system::edition::{Edition, TabsdataEdition};
+use te_system::edition::TabsdataEdition;
 use tracing::info;
 
 use crate::base::constants::{DEFAULT_LOG_LEVEL, KUBECONFIG_FILE, LogLevel, SCHEDULER_FARGATE};
