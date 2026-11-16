@@ -9,6 +9,12 @@ pub struct AccessTokenExpiration(i64);
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Hash)]
 pub struct ColumnCount(i64);
 
+/// How many times a user's password or enabled flag has changed: a session
+/// opened at an earlier epoch is no longer valid.
+#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Hash)]
+#[typed(default = 0)]
+pub struct SessionEpoch(i64);
+
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Hash)]
 pub struct RowCount(i64);
 

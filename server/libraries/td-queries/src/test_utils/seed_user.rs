@@ -8,8 +8,8 @@ use td_error::TdError;
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::user::{UserCreate, UserDB};
 use td_objects::types::basic::{
-    AccessTokenId, Password, PasswordChangeTime, PasswordHash, PasswordMustChange, UserEnabled,
-    UserId, UserName, UserSystem,
+    AccessTokenId, Password, PasswordChangeTime, PasswordHash, PasswordMustChange, SessionEpoch,
+    UserEnabled, UserId, UserName, UserSystem,
 };
 use td_security::config::PasswordHashingConfig;
 use td_security::password::create_password_hash;
@@ -66,6 +66,7 @@ async fn seed_user_with(
         password_must_change: PasswordMustChange::FALSE,
         enabled: create.enabled,
         system: *system,
+        session_epoch: SessionEpoch::default(),
     };
 
     db.insert(&user_db).await?;

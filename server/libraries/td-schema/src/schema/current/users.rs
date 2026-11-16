@@ -3,13 +3,12 @@
 //
 
 use sea_query::{
-    Alias, Asterisk, ColumnDef, Expr, ExprTrait, Iden, InsertStatement, JoinType, Keyword, Query, Table, TableCreateStatement,
+    Alias, Asterisk, ColumnDef, Expr, ExprTrait, Iden, InsertStatement, IntoIden, JoinType, Keyword, Query, Table, TableCreateStatement,
 };
 
 use crate::schema::Entity;
 use crate::schema::render::name_or_id;
-use crate::schema::sql::ViewDef;
-use crate::schema::sql::id_column;
+use crate::schema::sql::{EpochTriggerDef, ViewDef, id_column};
 
 #[derive(Iden, Clone, Copy)]
 #[iden = "users__with_names"]
@@ -31,6 +30,7 @@ pub enum Users {
     PasswordMustChange,
     Enabled,
     System,
+    SessionEpoch,
 }
 
 pub(super) struct Defs;
@@ -53,8 +53,19 @@ impl Entity for Defs {
                 .col(ColumnDef::new(Users::PasswordMustChange).boolean().not_null())
                 .col(ColumnDef::new(Users::Enabled).boolean().not_null())
                 .col(ColumnDef::new(Users::System).boolean().not_null())
+                .col(ColumnDef::new(Users::SessionEpoch).big_integer().not_null().default(0))
                 .to_owned(),
         ]
+    }
+
+    fn create_db_triggers(&self) -> Vec<String> {
+        EpochTriggerDef {
+            name: format!("{}__session_epoch", Users::Table.to_string()),
+            source_table: Users::Table.into_iden(),
+            epoch_col: Users::SessionEpoch.into_iden(),
+            watched: vec![Users::PasswordHash.into_iden(), Users::Enabled.into_iden()],
+        }
+        .render()
     }
 
     fn create_views(&self) -> Vec<ViewDef> {

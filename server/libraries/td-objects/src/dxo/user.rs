@@ -6,7 +6,8 @@ use crate::dxo::crudl::RequestContext;
 use crate::dxo::role::Role;
 use crate::types::basic::{
     AtTime, Created, Email, FullName, Modified, Password, PasswordChangeTime, PasswordHash,
-    PasswordMustChange, UserEnabled, UserId, UserIdName, UserLabel, UserName, UserSystem,
+    PasswordMustChange, SessionEpoch, UserEnabled, UserId, UserIdName, UserLabel, UserName,
+    UserSystem,
 };
 use ta_objects::FromDao;
 use td_error::TdError;
@@ -31,6 +32,7 @@ pub struct UserDB {
     pub password_must_change: PasswordMustChange,
     pub enabled: UserEnabled,
     pub system: UserSystem,
+    pub session_epoch: SessionEpoch,
 }
 
 #[ta_objects::Dao]
@@ -76,6 +78,7 @@ impl UserCreate {
             password_must_change: PasswordMustChange::TRUE,
             enabled: self.enabled,
             system: UserSystem::FALSE,
+            session_epoch: SessionEpoch::default(),
         })
     }
 }

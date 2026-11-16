@@ -185,9 +185,45 @@ async fn fingerprint(db: &TdPool) -> Vec<String> {
         let rows: Vec<String> = query.build_query_scalar().fetch_all(db).await.unwrap();
         // A query that silently matches nothing would make the comparison vacuous.
         assert!(!rows.is_empty(), "fingerprint query {i} returned no rows");
-        out.extend(rows);
+        out.extend(rows.into_iter().map(view_columns_unordered));
     }
     out
+}
+
+/// A view row with its select list in name order: Postgres only appends a
+/// column, so `table.*` lists an upgraded table's columns in another order
+/// than a fresh install's, as the tables' own rows already allow.
+fn view_columns_unordered(row: String) -> String {
+    let Some((name, definition)) = row.strip_prefix("view ").and_then(|r| r.split_once(' ')) else {
+        return row;
+    };
+    let Some((list, rest)) = definition
+        .strip_prefix(" SELECT ")
+        .filter(|d| !d.starts_with("DISTINCT"))
+        .and_then(|d| d.split_once("\n   FROM"))
+    else {
+        return row;
+    };
+    let mut targets: Vec<String> = Vec::new();
+    for line in list.split('\n') {
+        match targets.last_mut() {
+            Some(target) if line.starts_with("     ") => {
+                target.push('\n');
+                target.push_str(line);
+            }
+            _ => targets.push(line.trim_start().to_owned()),
+        }
+    }
+    for target in &mut targets {
+        if target.ends_with(',') {
+            target.pop();
+        }
+    }
+    targets.sort();
+    format!(
+        "view {name}  SELECT {}\n   FROM{rest}",
+        targets.join(",\n    ")
+    )
 }
 
 #[allow(clippy::reversed_empty_ranges)] // empty until the first bump

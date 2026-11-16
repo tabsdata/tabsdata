@@ -205,6 +205,44 @@ impl TransitionsTriggerDef {
         ]
     }
 }
+/// A `BEFORE UPDATE OF` the `watched` columns that moves `epoch_col` on by
+/// one whenever an update changes any of them, so no writer can change them
+/// and leave the epoch behind.
+pub(crate) struct EpochTriggerDef {
+    pub name: String,
+    pub source_table: DynIden,
+    pub epoch_col: DynIden,
+    pub watched: Vec<DynIden>,
+}
+
+impl EpochTriggerDef {
+    pub(crate) fn render(&self) -> Vec<String> {
+        let name = &self.name;
+        let table = self.source_table.to_string();
+        let epoch = self.epoch_col.to_string();
+        let cols = join_idens(&self.watched, ", ");
+        let new = self.watched.iter().map(|c| format!("NEW.{c}")).collect::<Vec<_>>().join(", ");
+        let old = self.watched.iter().map(|c| format!("OLD.{c}")).collect::<Vec<_>>().join(", ");
+
+        vec![
+            format!(
+                "CREATE OR REPLACE FUNCTION {name}_fn() RETURNS TRIGGER AS $$\n\
+                 BEGIN\n  \
+                   IF ROW({new}) IS DISTINCT FROM ROW({old}) THEN\n    \
+                     NEW.{epoch} := OLD.{epoch} + 1;\n  \
+                   END IF;\n  \
+                   RETURN NEW;\n\
+                 END;\n\
+                 $$ LANGUAGE plpgsql",
+            ),
+            format!(
+                "CREATE TRIGGER {name} BEFORE UPDATE OF {cols} ON {table}\n\
+                 FOR EACH ROW EXECUTE FUNCTION {name}_fn()",
+            ),
+        ]
+    }
+}
+
 /// An `ImmutableTriggerDef` with an SCD2 carve-out: UPDATEs are refused only
 /// when they touch one of `columns` (everything but `valid_to`), so the
 /// [`Scd2TriggerDef`] close-out — which sets only `valid_to` — passes while
