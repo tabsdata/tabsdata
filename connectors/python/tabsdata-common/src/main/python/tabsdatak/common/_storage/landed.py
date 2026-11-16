@@ -204,15 +204,15 @@ class StoredMetadata:
             add(MetadataKind.PARSING, options, parsing_adapter(type(options)))
         if metadata.columns is not None:
             add(MetadataKind.COLUMNS, metadata.columns, ADAPTERS[MetadataKind.COLUMNS])
-        if metadata.columns_rules:
+        if metadata.rules:
             add(
                 MetadataKind.RULES,
-                metadata.columns_rules,
+                metadata.rules,
                 ADAPTERS[MetadataKind.RULES],
             )
         add(
             MetadataKind.INCEPTION,
-            metadata.system_columns,
+            metadata.inception,
             ADAPTERS[MetadataKind.INCEPTION],
         )
         return pl.DataFrame(
@@ -254,8 +254,8 @@ class StoredMetadata:
                     parsing
                 ),
                 columns=load(MetadataKind.COLUMNS),
-                columns_rules=load(MetadataKind.RULES, ()),
-                system_columns=load(
+                rules=load(MetadataKind.RULES, ()),
+                inception=load(
                     MetadataKind.INCEPTION, SystemColumnsInception.CREATE_ALL
                 ),
             )

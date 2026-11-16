@@ -326,10 +326,10 @@ class FrameMetadata:
             the format's defaults.
         columns: Each entry is added as a column holding its value on
             every row, by convention named with a leading `@`.
-        columns_rules: Applied in order to the columns of the frame, each
+        rules: Applied in order to the columns of the frame, each
             to the columns the previous ones left. A rule matching no
             column does nothing.
-        system_columns: Which system columns serving creates for the frame.
+        inception: Which system columns serving creates for the frame.
 
     Raises:
         ValueError: A serialized or untyped frame has no format, or
@@ -344,12 +344,12 @@ class FrameMetadata:
     typed: bool = True
     parsing: ParseOptions | None = None
     columns: MetadataSpec | None = None
-    columns_rules: tuple[ColumnsRule, ...] = ()
-    system_columns: SystemColumnsInception = SystemColumnsInception.CREATE_ALL
+    rules: tuple[ColumnsRule, ...] = ()
+    inception: SystemColumnsInception = SystemColumnsInception.CREATE_ALL
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "columns_rules", tuple(self.columns_rules))
-        for rule in self.columns_rules:
+        object.__setattr__(self, "rules", tuple(self.rules))
+        for rule in self.rules:
             if not isinstance(rule, ColumnsRule):
                 raise TypeError(
                     f"A columns rule is a ColumnsRule, not {type(rule).__name__}"

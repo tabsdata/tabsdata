@@ -1113,8 +1113,8 @@ def test_frame_metadata_is_refused_without_its_format(arguments, error, match):
 
 def test_frame_metadata_serves_with_no_columns_rules_creating_every_system_column():
     metadata = FrameMetadata()
-    assert metadata.columns_rules == ()
-    assert metadata.system_columns is SystemColumnsInception.CREATE_ALL
+    assert metadata.rules == ()
+    assert metadata.inception is SystemColumnsInception.CREATE_ALL
 
 
 def test_frame_metadata_keeps_its_columns_rules_in_order_as_a_tuple():
@@ -1124,18 +1124,18 @@ def test_frame_metadata_keeps_its_columns_rules_in_order_as_a_tuple():
         DropColumnsRule(r"_remote_@td\.origin\..*"),
     ]
     metadata = FrameMetadata(
-        columns_rules=rules, system_columns=SystemColumnsInception.CREATE_MISSING
+        rules=rules, inception=SystemColumnsInception.CREATE_MISSING
     )
-    assert metadata.columns_rules == tuple(rules)
+    assert metadata.rules == tuple(rules)
     assert metadata == FrameMetadata(
-        columns_rules=tuple(rules), system_columns=SystemColumnsInception.CREATE_MISSING
+        rules=tuple(rules), inception=SystemColumnsInception.CREATE_MISSING
     )
     assert hash(metadata)
 
 
 def test_frame_metadata_refuses_a_columns_rule_that_is_not_one():
     with pytest.raises(TypeError, match="ColumnsRule, not str"):
-        FrameMetadata(columns_rules=[r"\$td\..*"])
+        FrameMetadata(rules=[r"\$td\..*"])
 
 
 def test_a_bare_columns_rule_cannot_be_created():

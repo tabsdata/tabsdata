@@ -119,7 +119,7 @@ class Landing:
             raise MetadataMismatchError(position, detail)
         served = actual if metadata.schema is None else metadata.schema
         try:
-            apply_columns_rules(pl.LazyFrame(schema=served), metadata.columns_rules)
+            apply_columns_rules(pl.LazyFrame(schema=served), metadata.rules)
         except ColumnsRuleError as error:
             raise MetadataMismatchError(position, str(error)) from error
 
@@ -183,9 +183,9 @@ class LandedInputs:
             TableFile.stored(record.metadata_location).locator(),
         ).scan()
         return self.stamp(
-            frame.pipe(apply_columns_rules, metadata.columns_rules),
+            frame.pipe(apply_columns_rules, metadata.rules),
             metadata.columns,
-            metadata.system_columns,
+            metadata.inception,
         )
 
     def stamp(

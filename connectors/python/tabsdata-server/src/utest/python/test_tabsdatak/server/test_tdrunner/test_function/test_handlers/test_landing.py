@@ -339,24 +339,24 @@ def test_stored_metadata_reads_back_as_it_was():
 @pytest.mark.parametrize("inception", list(SystemColumnsInception))
 def test_stored_columns_rules_read_back_in_their_order(inception):
     metadata = FrameMetadata(
-        columns_rules=(
+        rules=(
             DropColumnsRule(r"\$td\..*"),
             PrefixColumnsRule(r"@td\..*", "_remote_"),
             DropColumnsRule(r"_remote_@td\.origin\..*"),
             PrefixColumnsRule(".*", "_"),
         ),
-        system_columns=inception,
+        inception=inception,
     )
     assert StoredMetadata.read(StoredMetadata.of(metadata)) == metadata
 
 
 def test_columns_rules_are_stored_tagged_with_their_kind():
     metadata = FrameMetadata(
-        columns_rules=(
+        rules=(
             DropColumnsRule(r"\$td\..*"),
             PrefixColumnsRule(r"@td\..*", "_remote_"),
         ),
-        system_columns=SystemColumnsInception.CREATE_MISSING,
+        inception=SystemColumnsInception.CREATE_MISSING,
     )
     stored = {
         kind: json.loads(content)
@@ -379,8 +379,8 @@ def test_metadata_stored_before_the_columns_rules_reads_with_their_defaults():
         ~pl.col("kind").is_in(["rules", "inception"])
     )
     read = StoredMetadata.read(stored)
-    assert read.columns_rules == ()
-    assert read.system_columns is SystemColumnsInception.CREATE_ALL
+    assert read.rules == ()
+    assert read.inception is SystemColumnsInception.CREATE_ALL
 
 
 @pytest.mark.parametrize(
@@ -668,7 +668,7 @@ def serve_remote(root: Path, metadata: FrameMetadata) -> tuple[pl.DataFrame, ...
 def test_a_remote_table_is_served_with_only_its_own_system_columns(tmp_path):
     remote, served, local = serve_remote(
         tmp_path,
-        FrameMetadata(columns={"@page": 3}, columns_rules=FOREIGN_RULES),
+        FrameMetadata(columns={"@page": 3}, rules=FOREIGN_RULES),
     )
     assert system_columns(remote.columns)
     assert system_columns(served.columns) == system_columns(local.columns)
@@ -687,8 +687,8 @@ def test_a_remote_table_keeps_the_system_columns_it_has_when_creating_the_missin
     remote, served, local = serve_remote(
         tmp_path,
         FrameMetadata(
-            columns_rules=(PrefixColumnsRule(r"@td\..*", "_remote_"),),
-            system_columns=SystemColumnsInception.CREATE_MISSING,
+            rules=(PrefixColumnsRule(r"@td\..*", "_remote_"),),
+            inception=SystemColumnsInception.CREATE_MISSING,
         ),
     )
     assert set(system_columns(local.columns)) <= set(served.columns)
@@ -701,7 +701,7 @@ def test_a_remote_table_keeps_the_system_columns_it_has_when_creating_the_missin
 def test_a_remote_table_creates_every_system_column_by_default(tmp_path):
     remote, served, _ = serve_remote(
         tmp_path,
-        FrameMetadata(columns_rules=(PrefixColumnsRule(r"@td\..*", "_remote_"),)),
+        FrameMetadata(rules=(PrefixColumnsRule(r"@td\..*", "_remote_"),)),
     )
     assert served["$td.id"].to_list() != remote["$td.id"].to_list()
 
@@ -710,13 +710,13 @@ COLLIDING = pl.LazyFrame({"@td.page": [1], "_remote_@td.page": [2]})
 
 
 def test_columns_rules_naming_two_columns_alike_are_refused_at_landing(tmp_path):
-    metadata = FrameMetadata(columns_rules=FOREIGN_RULES[1:])
+    metadata = FrameMetadata(rules=FOREIGN_RULES[1:])
     with pytest.raises(MetadataMismatchError, match="_remote_@td.page"):
         land(tmp_path, COLLIDING, metadata)
 
 
 def test_columns_rules_learnt_while_streaming_are_checked_once_landed(tmp_path):
-    metadata = FrameMetadata(columns_rules=FOREIGN_RULES[1:])
+    metadata = FrameMetadata(rules=FOREIGN_RULES[1:])
     with pytest.raises(MetadataMismatchError, match="_remote_@td.page"):
         land(tmp_path, COLLIDING, lambda: metadata)
 
@@ -727,7 +727,7 @@ def test_columns_rules_apply_to_the_columns_the_schema_serves(tmp_path):
         pl.Schema({"@td.page": pl.Int64, "id": pl.Int64}),
         format=SourceFormat.CSV,
         typed=False,
-        columns_rules=FOREIGN_RULES,
+        rules=FOREIGN_RULES,
     )
     landed = land(tmp_path, frame, metadata)
     record = InputRecord(location=landed.data, metadata_location=landed.metadata)
