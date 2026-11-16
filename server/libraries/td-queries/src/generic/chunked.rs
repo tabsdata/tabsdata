@@ -11,16 +11,20 @@ use crate::Inserts;
 use crate::Serves;
 use crate::WritesTo;
 use crate::generic::grain::{Current, Grain, Unversioned, select_chunk_in};
+use crate::generic::locking::LockingExt;
 use crate::primitives::chunked::{
-    MAX_INSERT_ROWS, MAX_QUERY_CONDITIONS, close_chunk_query, fetch_chunked, insert_vec_query,
-    open_vec_query, trace_if_chunked, update_chunk_query, update_open_chunk_query,
+    MAX_INSERT_ROWS, MAX_QUERY_CONDITIONS, close_chunk_query, delete_chunk_query, fetch_chunked,
+    insert_vec_query, open_vec_query, trace_if_chunked, update_chunk_query,
+    update_open_chunk_query,
 };
 use sqlx::postgres::PgQueryResult;
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
 use ta_objects::{
-    InsertDao, Scd2CloseDao, Scd2Dao, Scd2OpenDao, SelectDao, UnversionedDao, UpdateDao,
+    Dao, DeleteDao, InsertDao, PkDao, Scd2CloseDao, Scd2Dao, Scd2OpenDao, SelectDao,
+    UnversionedDao, UpdateDao,
 };
+use td_database::access::ProjectLock;
 use td_database::sea_query::builder::SeaQueryExt;
 
 pub struct Chunked<E, G = Unversioned> {
@@ -48,7 +52,13 @@ impl<E, G> Chunked<E, G> {
 }
 
 impl<E> Chunked<E, Unversioned> {
-    pub async fn insert<D: InsertDao>(self, daos: &[D]) -> Result<PgQueryResult, SqlError>
+    /// Inserts `daos` in the order given. For relations their project's lock
+    /// guards only: rows of a row-locked relation that share a unique key
+    /// with another unit's must be inserted in one order by both.
+    pub async fn insert<D: InsertDao + Dao<Guard = ProjectLock>>(
+        self,
+        daos: &[D],
+    ) -> Result<PgQueryResult, SqlError>
     where
         E: Inserts<D>,
     {
@@ -77,10 +87,11 @@ impl<E> Chunked<E, Unversioned> {
         values: &[impl SqlCondition<D::FilterBy>],
     ) -> Result<PgQueryResult, SqlError>
     where
-        D::FilterBy: UnversionedDao,
+        D::FilterBy: UnversionedDao + PkDao,
         E: WritesTo<D>,
     {
         let mut executor = self.executor;
+        executor.locking().rows::<D::FilterBy>().await?;
         trace_if_chunked::<D>(values.len());
         let mut result = PgQueryResult::default();
         for chunk in values.chunks(MAX_QUERY_CONDITIONS) {
@@ -89,6 +100,33 @@ impl<E> Chunked<E, Unversioned> {
                 .execute(&mut executor)
                 .await
                 .map_err(|e| SqlError::on_write::<D>(e, &dao.column_display_values()))?;
+            result.extend(std::iter::once(r));
+        }
+        Ok(result)
+    }
+
+    /// One statement per chunk: the rows any of `values` matches, taken in
+    /// primary-key order on a row-locked relation.
+    pub async fn delete<D: DeleteDao + PkDao>(
+        self,
+        values: &[impl SqlCondition<D>],
+    ) -> Result<PgQueryResult, SqlError>
+    where
+        E: WritesTo<D>,
+    {
+        let mut executor = self.executor;
+        executor.locking().delete::<D>().await?;
+        trace_if_chunked::<D>(values.len());
+        let mut result = PgQueryResult::default();
+        for chunk in values.chunks(MAX_QUERY_CONDITIONS) {
+            let r = delete_chunk_query::<D>(chunk)
+                .build_query()
+                .execute(&mut executor)
+                .await
+                .map_err(|e| {
+                    let shown: Vec<_> = chunk.iter().flat_map(|c| c.display_values()).collect();
+                    SqlError::on_write::<D>(e, &shown)
+                })?;
             result.extend(std::iter::once(r));
         }
         Ok(result)

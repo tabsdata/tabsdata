@@ -23,8 +23,10 @@ pub mod chunked;
 pub mod data_version;
 pub mod for_update;
 pub mod grain;
+pub mod locking;
 pub mod reader;
-mod row_locks;
 pub mod scd2;
 pub mod tagged;
+#[cfg(test)]
+mod tests;
 pub mod timeline;

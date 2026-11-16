@@ -7,12 +7,15 @@
 
 use crate::Serves;
 use crate::primitives::scd2::{close_query, open_interval_cond, stamp};
-use sea_query::{Condition, InsertStatement, Query, SelectStatement, UpdateStatement};
+use crate::primitives::table::in_pk_order;
+use sea_query::{
+    Condition, DeleteStatement, InsertStatement, LockType, Query, SelectStatement, UpdateStatement,
+};
 use sqlx::FromRow;
 use sqlx::postgres::PgRow;
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
-use ta_objects::{Dao, Insertable, Scd2Dao, Scd2OpenDao, SelectDao, TableDao, UpdateDao};
+use ta_objects::{Dao, Insertable, PkDao, Scd2Dao, Scd2OpenDao, SelectDao, TableDao, UpdateDao};
 use td_database::access::LockInstant;
 use td_database::sea_query::builder::SeaQueryExt;
 use tracing::trace;
@@ -136,11 +139,26 @@ impl<D: Dao> SqlCondition<D> for ChunkCondition {
 pub(crate) fn update_chunk_query<U: UpdateDao>(
     dao: &U,
     chunk: &[impl SqlCondition<U::FilterBy>],
-) -> UpdateStatement {
+) -> UpdateStatement
+where
+    U::FilterBy: PkDao,
+{
     Query::update()
         .table(U::TABLE)
         .values(dao.update_values())
-        .cond_where(resolve_or::<U::FilterBy>(chunk))
+        .cond_where(in_pk_order::<U::FilterBy>(
+            resolve_or::<U::FilterBy>(chunk),
+            LockType::NoKeyUpdate,
+        ))
+        .take()
+}
+
+pub(crate) fn delete_chunk_query<D: TableDao + PkDao>(
+    chunk: &[impl SqlCondition<D>],
+) -> DeleteStatement {
+    Query::delete()
+        .from_table(D::TABLE)
+        .cond_where(in_pk_order::<D>(resolve_or::<D>(chunk), LockType::Update))
         .take()
 }
 
@@ -341,7 +359,7 @@ mod tests {
         let sql = update_chunk_query::<TestUpdateDao>(&dao, &ids).to_string(PostgresQueryBuilder);
         assert_eq!(
             sql,
-            r#"UPDATE "test_chunked" SET "id" = 'i1', "name" = 'updated', "status" = 'A' WHERE "id" = 'i1' OR "id" = 'i2'"#
+            r#"UPDATE "test_chunked" SET "id" = 'i1', "name" = 'updated', "status" = 'A' WHERE "id" IN (SELECT "id" FROM "test_chunked" WHERE "id" = 'i1' OR "id" = 'i2' ORDER BY "id" ASC FOR NO KEY UPDATE)"#
         );
     }
 

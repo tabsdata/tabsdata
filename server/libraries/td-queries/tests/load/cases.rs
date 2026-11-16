@@ -148,25 +148,19 @@ pub const LOAD_CASES: &[LoadCase] = &[
     },
     LoadCase {
         name: "default::fetch_optional_for_update",
-        covers: &["Locked::one"],
+        covers: &["ForUpdate::fetch_optional"],
         family: Family::Default,
         status: Status::Implemented,
     },
     LoadCase {
         name: "default::fetch_one_for_update",
-        covers: &["Locked::one"],
+        covers: &["ForUpdate::fetch_one"],
         family: Family::Default,
         status: Status::Implemented,
     },
     LoadCase {
         name: "default::fetch_all_for_update",
-        covers: &["Locked::all"],
-        family: Family::Default,
-        status: Status::Implemented,
-    },
-    LoadCase {
-        name: "default::claim_all",
-        covers: &["Locked::claim_all"],
+        covers: &["ForUpdate::fetch_all"],
         family: Family::Default,
         status: Status::Implemented,
     },
@@ -651,18 +645,6 @@ pub const LOAD_CASES: &[LoadCase] = &[
         // query.
         covers: &["Current::first"],
         family: Family::Latest,
-        status: Status::Implemented,
-    },
-    LoadCase {
-        name: "default::fetch_first_for_update",
-        covers: &["Locked::first"],
-        family: Family::Default,
-        status: Status::Implemented,
-    },
-    LoadCase {
-        name: "default::fetch_all_for_update_chunked",
-        covers: &["Locked::chunked_all"],
-        family: Family::Chunked,
         status: Status::Implemented,
     },
     LoadCase {

@@ -3,9 +3,8 @@
 //
 
 //! The read verbs, written once over a [`Grain`]: the doors
-//! ([`scd2`](crate::Queries::scd2), [`timeline`](crate::Queries::timeline),
-//! [`for_update`](crate::Queries::for_update) and the wordless reads) pick the
-//! grain, the verb picks the shape.
+//! ([`scd2`](crate::Queries::scd2), [`timeline`](crate::Queries::timeline) and
+//! the wordless reads) pick the grain, the verb picks the shape.
 
 use crate::Serves;
 use crate::generic::chunked::Chunked;
@@ -141,13 +140,11 @@ impl<E, G> Reader<E, G> {
     }
 
     /// Fails with "already exists" before a write the unique index would
-    /// refuse. Only for a unit holding the lock that keeps the value still:
-    /// in an unlocked, `SERIALIZABLE` unit, this read turns a concurrent
-    /// duplicate into a serialization failure, so the write's own refusal,
-    /// mapped with [`SqlError::already_exists`], answers it alone.
+    /// refuse. Only by a key the index holds, so the index, not this read,
+    /// decides; the read only buys the clean error.
     pub async fn assert_not_exists<D: SelectDao>(
         self,
-        condition: impl SqlCondition<D>,
+        condition: impl OneRow<D, G, E::Scope>,
     ) -> Result<(), SqlError>
     where
         G: Grain<D>,

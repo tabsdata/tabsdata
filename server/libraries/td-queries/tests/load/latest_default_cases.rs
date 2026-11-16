@@ -12,8 +12,6 @@ use td_error::TdError;
 use td_objects::dxo::execution::ExecutionDB;
 use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::table::TableDB;
-use td_objects::dxo::worker::WorkerDB;
-use td_objects::types::basic::WorkerType;
 use td_queries::Queries;
 
 #[td_test::test(db)]
@@ -219,60 +217,6 @@ async fn load_default_fetch_all_for_update(db: TdPool) -> Result<(), TdError> {
         .await?;
     record(
         "default::fetch_all_for_update",
-        profile,
-        t,
-        rows.len(),
-        seeded,
-    );
-    assert!(!rows.is_empty());
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn load_default_claim_all_in(db: TdPool) -> Result<(), TdError> {
-    let (_h, profile, seeded) = seed(&db).await?;
-    let mut conn = db.begin().await.expect("write transaction");
-    let t = Instant::now();
-    let rows = conn
-        .for_update()
-        .claim_all::<WorkerDB>(WorkerDB::triggers_to_schedule(WorkerType::CronTrigger))
-        .await?;
-    record("default::claim_all", profile, t, rows.len(), seeded);
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn load_default_fetch_first_for_update(db: TdPool) -> Result<(), TdError> {
-    let (h, profile, seeded) = seed(&db).await?;
-    let mut conn = db.begin().await.expect("write transaction");
-    let t = Instant::now();
-    let row = conn
-        .for_update()
-        .fetch_first::<LogicalFunctionRunDB>(&h.producer_lfrs[0])
-        .await?;
-    record(
-        "default::fetch_first_for_update",
-        profile,
-        t,
-        row.is_some() as usize,
-        seeded,
-    );
-    assert!(row.is_some());
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn load_default_fetch_all_for_update_chunked(db: TdPool) -> Result<(), TdError> {
-    let (h, profile, seeded) = seed(&db).await?;
-    let mut conn = db.begin().await.expect("write transaction");
-    let t = Instant::now();
-    let rows = conn
-        .for_update()
-        .chunked()
-        .fetch_all::<LogicalFunctionRunDB>(&h.producer_lfrs, ())
-        .await?;
-    record(
-        "default::fetch_all_for_update_chunked",
         profile,
         t,
         rows.len(),

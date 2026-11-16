@@ -32,18 +32,22 @@ use crate::daos::table_data_versions::TableDataVersions;
 use crate::daos::tags::Tags;
 use crate::daos::topology::Topology;
 use crate::generic::chunked::Chunked;
-use crate::generic::grain::{AllVersions, Current, Locked, Unversioned};
+use crate::generic::for_update::ForUpdate;
+use crate::generic::grain::{AllVersions, Current, Unversioned};
+use crate::generic::locking::LockingExt;
 use crate::generic::reader::Reader;
 use crate::generic::tagged::TagFilter;
 use crate::primitives::table::{
     delete_query, insert_or_ignore_query, insert_query, update_query, upsert_query,
 };
+use sea_query::InsertStatement;
 use sqlx::postgres::PgQueryResult;
 use std::future::Future;
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
 use ta_objects::{
-    AddressesOneRow, DeleteDao, InsertDao, ListDto, SelectDao, UnversionedDao, UpdateDao, UpsertDao,
+    AddressesOneRow, DeleteDao, InsertDao, Insertable, ListDto, PkDao, SelectDao, UnversionedDao,
+    UpdateDao, UpsertDao,
 };
 use td_database::sea_query::builder::SeaQueryExt;
 use td_error::TdError;
@@ -57,13 +61,7 @@ pub trait Queries: QueryExecutor {
     where
         Self: Inserts<D>,
     {
-        async move {
-            insert_query::<D>(dao)?
-                .build_query()
-                .execute(self)
-                .await
-                .map_err(|e| SqlError::on_write::<D>(e, &dao.column_display_values()))
-        }
+        async move { inserting(self, insert_query::<D>(dao)?, dao).await }
     }
 
     /// On conflict over [`key_columns`](UpsertDao::key_columns), replace the
@@ -75,13 +73,7 @@ pub trait Queries: QueryExecutor {
     where
         Self: Inserts<D>,
     {
-        async move {
-            upsert_query::<D>(dao)?
-                .build_query()
-                .execute(self)
-                .await
-                .map_err(|e| SqlError::on_write::<D>(e, &dao.column_display_values()))
-        }
+        async move { inserting(self, upsert_query::<D>(dao)?, dao).await }
     }
 
     /// Write-once: on conflict the first row per key wins.
@@ -92,13 +84,7 @@ pub trait Queries: QueryExecutor {
     where
         Self: Inserts<D>,
     {
-        async move {
-            insert_or_ignore_query::<D>(dao)?
-                .build_query()
-                .execute(self)
-                .await
-                .map_err(|e| SqlError::on_write::<D>(e, &dao.column_display_values()))
-        }
+        async move { inserting(self, insert_or_ignore_query::<D>(dao)?, dao).await }
     }
 
     fn update<U: UpdateDao>(
@@ -107,19 +93,21 @@ pub trait Queries: QueryExecutor {
         condition: impl SqlCondition<U::FilterBy>,
     ) -> impl Future<Output = Result<PgQueryResult, SqlError>> + Send
     where
-        U::FilterBy: UnversionedDao,
+        U::FilterBy: UnversionedDao + PkDao,
         Self: WritesTo<U>,
     {
         async move {
+            let mut executor = self;
+            executor.locking().rows::<U::FilterBy>().await?;
             update_query(dao, condition)?
                 .build_query()
-                .execute(self)
+                .execute(executor)
                 .await
                 .map_err(|e| SqlError::on_write::<U>(e, &dao.column_display_values()))
         }
     }
 
-    fn delete<D: DeleteDao>(
+    fn delete<D: DeleteDao + PkDao>(
         self,
         condition: impl SqlCondition<D>,
     ) -> impl Future<Output = Result<PgQueryResult, SqlError>> + Send
@@ -128,9 +116,11 @@ pub trait Queries: QueryExecutor {
     {
         async move {
             let values = condition.display_values();
+            let mut executor = self;
+            executor.locking().delete::<D>().await?;
             delete_query::<D>(condition)?
                 .build_query()
-                .execute(self)
+                .execute(executor)
                 .await
                 .map_err(|e| SqlError::on_write::<D>(e, &values))
         }
@@ -212,7 +202,7 @@ pub trait Queries: QueryExecutor {
 
     fn assert_not_exists<D: SelectDao + UnversionedDao>(
         self,
-        condition: impl SqlCondition<D>,
+        condition: impl AddressesOneRow<D, Self::Scope>,
     ) -> impl Future<Output = Result<(), SqlError>> + Send
     where
         Self: Serves<D>,
@@ -253,15 +243,13 @@ pub trait Queries: QueryExecutor {
         }
     }
 
-    /// The wordless reads, holding row locks until the transaction ends.
-    fn for_update(self) -> Reader<Self, Locked>
+    /// The wordless reads, holding row locks until the transaction ends: how
+    /// a write unit reads a row it decides on.
+    fn for_update(self) -> ForUpdate<Self>
     where
         Self: Writes,
     {
-        Reader {
-            executor: self,
-            grain: Locked,
-        }
+        ForUpdate { executor: self }
     }
 
     /// The same operations over a slice that may exceed the bind-parameter
@@ -319,6 +307,19 @@ pub trait Queries: QueryExecutor {
 }
 
 impl<E: QueryExecutor> Queries for E {}
+
+async fn inserting<D: Insertable, E: QueryExecutor>(
+    mut executor: E,
+    mut statement: InsertStatement,
+    dao: &D,
+) -> Result<PgQueryResult, SqlError> {
+    executor.locking().insert::<D>().await?;
+    statement
+        .build_query()
+        .execute(executor)
+        .await
+        .map_err(|e| SqlError::on_write::<D>(e, &dao.column_display_values()))
+}
 
 fn unversioned<E>(executor: E) -> Reader<E, Unversioned> {
     Reader {

@@ -6,12 +6,13 @@
 //! relation's own rows, with no time predicate.
 
 use sea_query::{
-    DeleteStatement, InsertStatement, IntoTableRef, LockBehavior, LockType, OnConflict, Query,
-    SelectStatement, UpdateStatement,
+    Condition, DeleteStatement, Expr, ExprTrait, InsertStatement, IntoTableRef, LockBehavior,
+    LockType, OnConflict, Order, Query, SelectStatement, UpdateStatement,
 };
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
-use ta_objects::{Insertable, SelectDao, TableDao, UpdateDao, UpsertDao};
+use ta_objects::{Insertable, PkDao, SelectDao, TableDao, UpdateDao, UpsertDao};
+use td_database::access::Guard;
 
 /// `FOR UPDATE OF <table> SKIP LOCKED`: a row another transaction is already
 /// mutating is passed over instead of waited on; `OF` keeps the lock to the
@@ -52,7 +53,10 @@ pub(crate) fn insert_or_ignore_query<D: UpsertDao>(dao: &D) -> Result<InsertStat
 pub(crate) fn update_query<U: UpdateDao>(
     dao: &U,
     condition: impl SqlCondition<U::FilterBy>,
-) -> Result<UpdateStatement, SqlError> {
+) -> Result<UpdateStatement, SqlError>
+where
+    U::FilterBy: PkDao,
+{
     if condition.matches_all() {
         return Err(SqlError::EmptyConditionRefused(
             U::display_name().to_string(),
@@ -61,11 +65,14 @@ pub(crate) fn update_query<U: UpdateDao>(
     Ok(Query::update()
         .table(U::TABLE)
         .values(dao.update_values())
-        .cond_where(condition.resolve())
+        .cond_where(in_pk_order::<U::FilterBy>(
+            condition.resolve(),
+            LockType::NoKeyUpdate,
+        ))
         .take())
 }
 
-pub(crate) fn delete_query<D: TableDao>(
+pub(crate) fn delete_query<D: TableDao + PkDao>(
     condition: impl SqlCondition<D>,
 ) -> Result<DeleteStatement, SqlError> {
     if condition.matches_all() {
@@ -75,8 +82,28 @@ pub(crate) fn delete_query<D: TableDao>(
     }
     Ok(Query::delete()
         .from_table(D::TABLE)
-        .cond_where(condition.resolve())
+        .cond_where(in_pk_order::<D>(condition.resolve(), LockType::Update))
         .take())
+}
+
+/// A write's condition on a row-locked relation, as the rows it matches
+/// locked in primary-key order first: two statements writing overlapping
+/// rows then take them in one order and cannot deadlock on them. `lock` is
+/// the lock the write itself takes: an update's leaves inserts of the row's
+/// children free, a delete's does not. A write on a project's rows runs
+/// under the project's lock and is left as is.
+pub(crate) fn in_pk_order<D: PkDao>(condition: Condition, lock: LockType) -> Condition {
+    if !<D::Guard as Guard>::ROW_LOCKED {
+        return condition;
+    }
+    let locked = Query::select()
+        .column(D::PK)
+        .from(D::TABLE)
+        .cond_where(condition)
+        .order_by(D::PK, Order::Asc)
+        .lock(lock)
+        .take();
+    Condition::all().add(Expr::col(D::PK).in_subquery(locked))
 }
 
 #[cfg(test)]

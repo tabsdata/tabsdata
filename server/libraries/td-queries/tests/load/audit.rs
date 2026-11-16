@@ -24,9 +24,14 @@ const SKIP_DIRS: &[&str] = &["test_utils", "fixtures"];
 /// Queries with no load case, each with a reason (`Type::*` matches every
 /// method on the type; stale entries fail the audit):
 /// - `initialize_logical_ids`: one-shot startup bootstrap, not request-path.
-/// - `Locked::list`: every list DTO reads a `__with_names` view, and the lock
-///   grain takes base tables only, so no listing can be locked.
-const EXEMPT: &[&str] = &["initialize_logical_ids", "Locked::list"];
+/// - `Unversioned::chunked_delete`: only the global auth and catalog tables
+///   have a delete DAO, and none of them is seeded at volume.
+/// - `Locking::*`: the lock-order report of a statement, which sends none.
+const EXEMPT: &[&str] = &[
+    "initialize_logical_ids",
+    "Unversioned::chunked_delete",
+    "Locking::*",
+];
 
 fn is_exempt(key: &str) -> bool {
     EXEMPT.iter().any(|e| match e.strip_suffix("::*") {

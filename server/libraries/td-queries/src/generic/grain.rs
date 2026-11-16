@@ -3,18 +3,18 @@
 //
 
 //! Which rows a read sees. A grain is the condition a handle AND-s onto the
-//! caller's, plus any statement suffix such as a row lock; the read verbs are
-//! written once over it on [`Reader`](crate::Reader) and
+//! caller's; the read verbs are written once over it on
+//! [`Reader`](crate::Reader) and
 //! [`Chunked`](crate::Chunked). The DAO bounds of each grain are those of its
 //! `Grain` impl, so a read of the wrong kind of relation does not compile.
 
 use crate::primitives::chunked::select_chunk;
 use crate::primitives::scd2::{last_version_cond, open_interval_cond, visible_at, visible_at_cond};
-use sea_query::{Condition, Expr, ExprTrait, IntoTableRef, LockType, Query, SelectStatement};
+use sea_query::{Condition, Expr, ExprTrait, Query, SelectStatement};
 use ta_objects::sql_condition::SqlCondition;
 use ta_objects::{
-    AddressesOneRow, AddressesOneVersion, Dao, PkDao, SameInner, Scd2Dao, SelectDao, TableDao,
-    TimelineDao, UnversionedDao,
+    AddressesOneRow, AddressesOneVersion, Dao, PkDao, SameInner, Scd2Dao, SelectDao, TimelineDao,
+    UnversionedDao,
 };
 use td_database::access::DbScope;
 use td_objects::dxo::tag::TagDB;
@@ -22,8 +22,6 @@ use td_objects::dxo::tag::TagDB;
 pub trait Grain<D: SelectDao> {
     /// AND-ed onto the caller's condition; `None` reads the rows as they are.
     fn condition(&self) -> Option<Condition>;
-
-    fn shape(&self, _query: &mut SelectStatement) {}
 
     fn tags_visible(&self) -> Condition {
         Condition::all().add(open_interval_cond::<TagDB>())
@@ -51,10 +49,6 @@ pub struct AllVersions;
 /// Every version at or before an instant, deliberately without a validity
 /// filter: the audit trail up to it.
 pub struct Until<'a, V>(pub(crate) &'a V);
-
-/// Unversioned rows of a base table, locked until the transaction ends: a
-/// view has no row of its own to lock.
-pub struct Locked;
 
 impl<D: SelectDao + UnversionedDao> Grain<D> for Unversioned {
     fn condition(&self) -> Option<Condition> {
@@ -108,16 +102,6 @@ where
     }
 }
 
-impl<D: SelectDao + UnversionedDao + TableDao> Grain<D> for Locked {
-    fn condition(&self) -> Option<Condition> {
-        None
-    }
-
-    fn shape(&self, query: &mut SelectStatement) {
-        query.lock_with_tables(LockType::Update, [D::TABLE.into_table_ref()]);
-    }
-}
-
 /// The single-row claim a grain trusts: a key that pins one version under the
 /// SCD2 grains, a key that pins one row otherwise.
 #[diagnostic::on_unimplemented(
@@ -135,7 +119,6 @@ impl<D: Dao, S: DbScope, V, C: AddressesOneVersion<D>> OneRow<D, VisibleAt<'_, V
 impl<D: Dao, S: DbScope, C: AddressesOneVersion<D>> OneRow<D, LastVersion, S> for C {}
 impl<D: Dao, S: DbScope, C: AddressesOneRow<D, S>> OneRow<D, AllVersions, S> for C {}
 impl<D: Dao, S: DbScope, V, C: AddressesOneRow<D, S>> OneRow<D, Until<'_, V>, S> for C {}
-impl<D: Dao, S: DbScope, C: AddressesOneRow<D, S>> OneRow<D, Locked, S> for C {}
 
 /// The caller's condition under `grain`, unordered: the base every verb
 /// shapes.
@@ -149,7 +132,6 @@ pub(crate) fn select_in<D: SelectDao, G: Grain<D>>(
         None => query.cond_where(condition.resolve()),
         Some(rows) => query.cond_where(Condition::all().add(condition.resolve()).add(rows)),
     };
-    <G as Grain<D>>::shape(grain, &mut query);
     query
 }
 
@@ -164,14 +146,13 @@ pub(crate) fn select_chunk_in<D: SelectDao, G: Grain<D>>(
         None => extra.clone(),
         Some(rows) => rows.add(extra.clone()),
     };
-    let mut query = select_chunk::<D>(chunk, filter);
-    <G as Grain<D>>::shape(grain, &mut query);
-    query
+    select_chunk::<D>(chunk, filter)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generic::for_update::locked_in_pk_order;
     use crate::generic::reader::reverse_order;
     use crate::primitives::table::claim;
     use sea_query::PostgresQueryBuilder;
@@ -237,14 +218,12 @@ mod tests {
     }
 
     #[test]
-    fn test_locked_emits_lock() {
+    fn test_locked_emits_lock_in_pk_order() {
         let id = TestId::try_from("abc").unwrap();
-        let sql = select_in::<TestDao, _>(&Locked, &id)
-            .order_by_columns(TestDao::order_by())
-            .to_string(PostgresQueryBuilder);
+        let sql = locked_in_pk_order::<TestDao>(&id).to_string(PostgresQueryBuilder);
         assert_eq!(
             sql,
-            r#"SELECT "id", "name", "status" FROM "test_basic" WHERE "id" = 'abc' ORDER BY "id" DESC FOR UPDATE OF "test_basic""#
+            r#"SELECT "id", "name", "status" FROM "test_basic" WHERE "id" = 'abc' ORDER BY "id" ASC FOR UPDATE OF "test_basic""#
         );
     }
 

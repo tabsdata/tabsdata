@@ -25,9 +25,11 @@ pub use daos::table_data_versions::TableDataVersions;
 pub use executor::{Inserts, QueryExecutor, Serves, Writes, WritesTo};
 pub use generic::chunked::Chunked;
 pub use generic::data_version::{DataVersion, Heads};
+pub use generic::for_update::ForUpdate;
 pub use generic::grain::{
-    AllVersions, Current, Grain, LastVersion, Locked, OneRow, Until, Unversioned, VisibleAt,
+    AllVersions, Current, Grain, LastVersion, OneRow, Until, Unversioned, VisibleAt,
 };
+pub use generic::locking::{Locking, LockingExt};
 pub use generic::reader::Reader;
 pub use generic::tagged::TagFilter;
 pub use primitives::listing::list_plan_sql;

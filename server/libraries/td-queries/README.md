@@ -145,9 +145,9 @@ pub trait Inserts<D: Dao>: WritesTo<D> + Domained<Scope: Admits<D>> {}
 
 `E: Serves<D>` means the executor opens on `D`'s database domain *and* its
 RLS scope can see `D`'s rows — see [DAO Trait Hierarchy](#dao-trait-hierarchy)
-on `#[dao(project_scoped)]`. `WritesTo<D>` adds a mode that may write `D`
-(its project's lock, for a project's rows), and `Inserts<D>` a scope that may
-create them. Each is a bound on the executor's own scope and mode, so a
+on `#[dao(project_scoped)]`.
+`WritesTo<D>` adds a mode that may write `D` (its project's lock, for a
+project's rows), and `Inserts<D>` a scope that may create them. Each is a bound on the executor's own scope and mode, so a
 borrow of an executor carries it. A function that reaches several relations
 names them once, as a trait over these (`RollsUp`, `WritesFacts`), and takes
 `&mut impl` it.
@@ -156,8 +156,8 @@ names them once, as a trait over these (`RollsUp`, `WritesFacts`), and takes
 
 Nothing is inferred per statement. The unit's posture is picked once, when the
 connection is acquired, by the **access mode** the service asked for: `RO`
-reads, `RW` writes, and `RW<ProjectLock>` writes holding its project's lock,
-taken before the transaction begins. Which of the component's pools it draws
+reads, `RW` writes, and `RW<ProjectLock>`
+writes holding its project's lock, taken before the transaction begins. Which of the component's pools it draws
 from is the handle's type, not the mode's: `DbPool<S, D, P>`, where `P` is
 `RegularPool` (the default, the requests') or `SystemPool` (the server's own
 units).
@@ -446,15 +446,13 @@ only how the relation is versioned.
 ## Query Surfaces
 
 Every read is one verb over one **grain**. The grain says which rows a read
-sees: a condition AND-ed onto the caller's, plus any statement suffix (a row
-lock). The verb says the shape: `LIMIT 2` for a single row, ordered
+sees: a condition AND-ed onto the caller's. The verb says the shape: `LIMIT 2` for a single row, ordered
 `LIMIT 1` for the first or last, ordered for all, keyset-paged for a list.
 The verbs are written once on `Reader<E, G>`; the doors pick the grain.
 
 | Door | Grain | Rows | DAO bound |
 |------|-------|------|-----------|
 | `db.<verb>(..)` | `Unversioned` | the relation's rows | `UnversionedDao` |
-| `db.for_update()` | `Locked` | the same, `FOR UPDATE` until the transaction ends | `UnversionedDao` + base table |
 | `db.scd2()` | `Current` | the open intervals (`valid_to = 'infinity'`, served by the partial indexes) | `Scd2Dao` |
 | `db.scd2().as_of(&t)` | `VisibleAt` | the versions visible at `t` | `Scd2Dao` + `TimelineDao` |
 | `db.scd2().last()` | `LastVersion` | every matching timeline's last version, open or closed | `Scd2Dao` + pk |
@@ -473,21 +471,52 @@ relation does not compile: the wordless grain refuses a versioned relation,
 | `fetch_last(condition)` | The last row in that order |
 | `fetch_nth_last(condition, offset)` | The row `offset` places from the end (`0` = last) |
 | `fetch_all(condition)` | Every matching row, in the DAO's order |
-| `assert_exists` / `assert_not_exists` | Existence checks with a clean error |
+| `assert_exists` / `assert_not_exists` | Existence checks with a clean error; absence only by a unique key, which the index holds |
 | `list(condition, params)` | Paginated/filtered SELECT, returns DTOs |
 | `chunked().fetch_all(values, extra)` | `fetch_all` over a slice too large for one statement's bind parameters: each chunk is one statement, the slice's conditions OR-joined and `extra` AND-ed onto every chunk |
+
+`db.for_update()` is not a grain but its own handle over the wordless rows
+of a base table: `fetch_one`, `fetch_optional` and `fetch_all` hold what
+they return `FOR UPDATE` until the transaction ends (`fetch_all` in
+primary-key order).
 
 Every read bounds the executor with `Serves<D>`: its domain, and an RLS scope
 that can see `D`'s rows. A cross-project `list` narrows by the caller's
 viewable projects in the condition and runs on `AcrossProjects`; a `Global`
 handle cannot list a project-partitioned relation.
 
+Every DAO has a `Guard`: the project's lock for run state and every
+versioned relation (a coarse-grained lock over the project's rows), row locks
+for every unversioned global relation and for a `project_scoped` one that
+says `project_scoped(unlocked)`. A unit under `RW<ProjectLock>` decides from
+its project's rows as it reads them, since only locked units write them. An
+unlocked `RW` unit is `READ COMMITTED`, so each statement sees what was
+committed when it began: a row the unit decides on is read with
+`for_update()`, which holds it until the unit ends and makes a concurrent
+writer wait. A plain read there decides nothing (a name, an authorization, a
+read-back of what the unit wrote).
+
+Every global write unit rests its decision on one of four things, and a
+review names which: a row read with `for_update()`, a conditional write (an
+`UPDATE` whose condition is the state it expects, checked by the rows it
+changed), a constraint (a unique index, a foreign key), or a flag that never
+changes once set. A `project_scoped(unlocked)` DAO says in its declaration
+why its rows are safe without the project's lock.
+
+Decisions on absence or on a set stay with constraints: a unique index (so
+`assert_not_exists` takes a unique key), a foreign key, or a held parent row,
+which makes its children's inserts wait.
+
 Writes live on the grain that has them:
 
 - The wordless grain: `insert(dao)`, `upsert(dao)` / `insert_or_ignore(dao)`
   (for an `UpsertDao`), `update(dao, condition)` (typed on `U::FilterBy`,
   an `UnversionedDao`), `delete(condition)` (a `DeleteDao`), and
-  `chunked()` with `insert(&[D])` and `update(dao, values)`.
+  `chunked()` with `insert(&[D])`, `update(dao, values)` and
+  `delete(values)`. On a row-locked relation an `update` or `delete` locks
+  the rows it matches in primary-key order first (`pk IN (SELECT pk ...
+  ORDER BY pk FOR NO KEY UPDATE)`, `FOR UPDATE` for a delete), so two statements writing overlapping rows
+  cannot deadlock on them.
 - `scd2()`: `open(&dao, at)` (the trigger closes the partition's previous
   open row), `update(&dao, condition)` (an in-place payload change of the
   matching **open** rows; closed versions are history), `close::<D>(condition,
@@ -496,9 +525,8 @@ Writes live on the grain that has them:
   `close(values, extra, at)`. An update payload over a versioned relation
   must leave the partition, version-order and interval-end columns alone; the
   macro does not check this.
-- `for_update()`: `claim_all(condition)`, the `SKIP LOCKED` claim. A write
-  unit's `LockInstant`, which `scd2().open` and `close` stamp, comes from the
-  unit itself: `trx.locked_at()`.
+- A write unit's `LockInstant`, which `scd2().open` and `close` stamp,
+  comes from the unit itself: `trx.locked_at()`.
 
 `timeline()` mirrors the trait as `scd2()` mirrors `Scd2Dao`: on a `timeline`
 relation it is the only door; on an `scd2` one (`Scd2Dao: TimelineDao`) it is
@@ -552,23 +580,38 @@ at each call.
 // Acquire in the mode the work needs. A locked write takes its lock before it
 // begins and holds it until it ends; work that needs one asks with `Holds<K>`.
 let mut conn = db.read().await?;                               // GatedConnection<RO, S, D>
-let mut conn = db.begin(attempt).await?;                       // GatedConnection<RW, S, D>
-let mut conn = db.lock_project().begin(attempt).await?;        // GatedConnection<RW<ProjectLock>, InProject, D>
+let mut conn = db.begin().await?;                              // GatedConnection<RW, S, D>
+let mut conn = db.lock_project().begin().await?;               // GatedConnection<RW<ProjectLock>, InProject, D>
 ```
 
-A project's rows are written only under the project's lock: a unit that
-writes any project-scoped relation opens with `lock_project().begin(attempt)`
-and runs alone in the project; one that writes global relations only (users,
-roles, sessions, tokens, the projects themselves) opens with `begin(attempt)`.
-The lock kind is the isolation: an unlocked unit is `SERIALIZABLE`, a locked
-one `REPEATABLE READ`, which is sound because only locked units write what a
-locked unit decides from. The types enforce it: every `project_scoped` write
-DAO is `WritableFrom` only a mode that `Holds<ProjectLock>`, and every write
-primitive bounds its executor on `WritesTo<D>`. One exception: creating,
-renaming or deleting a project writes the global `projects` and `roles` rows
-in its locked unit, at `REPEATABLE READ`; what those writes decide on is held
-by constraints (unique names, foreign keys), not by the isolation. A unit runs
-once; a conflict is answered as 503.
+A project's rows, and every versioned relation, are written only under the
+project's lock: a unit that writes them opens with `lock_project().begin()`
+and runs alone in the project; one that writes unversioned global relations
+only (users, roles, sessions, tokens) opens with `begin()`. Every write unit
+is `READ COMMITTED`, so the database refuses none for what another changed:
+an unlocked unit decides only from the rows it locks, which then wait for
+each other and are seen as they are once the wait ends; a locked one also
+decides from its project's rows, which only locked units write. The types enforce it:
+every project-guarded write DAO is `WritableFrom` only a mode that
+`Holds<ProjectLock>`, every write primitive bounds its executor on
+`WritesTo<D>`. A locked unit that
+writes global rows (a project's roles, as it is created, renamed or deleted)
+holds them with `for_update()` like any other unit. A unit runs once: a unit
+that waited too long for a lock or a row, or a rare conflict, is answered as
+503, which clients repeat.
+
+Why `READ COMMITTED` and not a stricter level. `SERIALIZABLE` refuses a unit
+whenever another changed what it read, even when the decision would stand,
+so a burst of logins and user writes turns into retries and 503s, and every
+unit has to be safe to run again. `REPEATABLE READ` refuses a unit that
+writes a row another changed, with the same effect on hot rows, while still
+missing a decision two units take from rows neither writes. Under `READ
+COMMITTED` nothing is refused: the project's lock orders every unit that
+writes a project's rows, and a global unit waits on the rows it locks. Two
+things would reopen this: a lost update that one of the four kinds above
+cannot prevent, or a global unit whose decision rests on none of them. A
+read-only unit runs `REPEATABLE READ READ ONLY`, so what it returns is one
+moment's state.
 
 Every acquire applies its scope: `InProject` sets `app.project_id` and lets RLS
 draw the tenant boundary; `Global` stays on the tenant role with no project,
@@ -680,16 +723,13 @@ let version: LogicalTableDataVersionDB = conn
 The turbofish, when the result type does not pin the DAO, goes on the
 terminal: `conn.scd2().fetch_all::<FunctionDB>(&collection_id)`.
 
-### Locks and Chunked Grains
+### Row Locks and Chunked Reads
 
 ```rust
 use td_queries::Queries;
 
 // Locked for the rest of the transaction.
-let locked: WorkerDB = conn.for_update().fetch_one(&worker_id).await?;
-
-// Whatever no other claimer holds (SKIP LOCKED).
-let mine: Vec<WorkerDB> = conn.for_update().claim_all(ready).await?;
+let user: UserDB = conn.for_update().fetch_one(&user_id).await?;
 
 // A slice too large for one statement's bind parameters.
 conn.chunked().insert(&rows).await?;

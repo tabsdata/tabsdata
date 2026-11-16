@@ -429,37 +429,6 @@ async fn time_chain_queries(
                 .await?
         );
     }
-    {
-        let mut conn = db.begin().await.expect("write transaction");
-        let _ = timed!(
-            out,
-            "default::fetch_first_for_update",
-            conn.for_update()
-                .fetch_first::<LogicalFunctionRunDB>(&h.producer_lfrs[0])
-                .await?
-        );
-    }
-    {
-        let mut conn = db.begin().await.expect("write transaction");
-        let _ = timed!(
-            out,
-            "default::fetch_all_for_update_chunked",
-            conn.for_update()
-                .chunked()
-                .fetch_all::<LogicalFunctionRunDB>(&h.producer_lfrs, ())
-                .await?
-        );
-    }
-    {
-        let mut conn = db.begin().await.expect("write transaction");
-        let _ = timed!(
-            out,
-            "default::claim_all",
-            conn.for_update()
-                .claim_all::<LogicalFunctionRunDB>(())
-                .await?
-        );
-    }
     let fvids_one = [h.producer_function_version_id.clone()];
     let _ = timed!(
         out,

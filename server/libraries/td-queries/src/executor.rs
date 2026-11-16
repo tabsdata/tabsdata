@@ -3,8 +3,8 @@
 //
 
 //! The executor/DAO pairings a signature takes: `Serves` for any query,
-//! `Writes` and `WritesTo` for a write. The DAO side of each pairing is a marker `#[dao]` emits
-//! (`ReachableFrom`, `WritableFrom`).
+//! `Writes` and `WritesTo` for a write. The DAO side of each pairing is a
+//! marker `#[dao]` emits (`ReachableFrom`, `WritableFrom`).
 //!
 //! The whole surface hangs off [`Queries`](crate::Queries),
 //! blanket-implemented for every [`QueryExecutor`], so a caller imports
@@ -61,10 +61,8 @@ pub trait Reaches<D: Dao> {}
 
 impl<S: DbScope, D: Dao + ReachableFrom<S>> Reaches<D> for S {}
 
-/// An executor whose unit of work can be committed. Every write requires
-/// it, so a read-only connection has no write to reach; the row locks of
-/// `for_update()` take it too, which Postgres refuses in a read-only
-/// transaction.
+/// An executor whose unit of work can be committed. Every write and every
+/// `for_update()` require it, so a read-only connection reaches neither.
 pub trait Writes: SeaExecutor + Domained<Mode: WriteMode> {}
 
 impl<E: SeaExecutor + Domained<Mode: WriteMode>> Writes for E {}
