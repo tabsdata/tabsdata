@@ -9,7 +9,7 @@
 //! [`WriteMode`](crate::access::WriteMode), and work that must run under a
 //! lock asks for it with [`Holds`](crate::access::Holds).
 
-use crate::access::{AccessMode, DbScope};
+use crate::access::{AccessMode, DbScope, LockOrder};
 use crate::domain::{DbDomain, Domained};
 use crate::sea_query::executor::{RunOp, SeaExecutor};
 use futures_util::future::BoxFuture;
@@ -22,6 +22,7 @@ use std::ops::{Deref, DerefMut};
 
 pub struct DomainConnection<D: DbDomain, S: DbScope, M: AccessMode> {
     conn: Transaction<'static, Postgres>,
+    order: LockOrder,
     _d: PhantomData<D>,
     _s: PhantomData<S>,
     _m: PhantomData<M>,
@@ -29,9 +30,10 @@ pub struct DomainConnection<D: DbDomain, S: DbScope, M: AccessMode> {
 
 impl<D: DbDomain, S: DbScope, M: AccessMode> DomainConnection<D, S, M> {
     /// Only the access layer opens one, so its mode is what the unit holds.
-    pub(crate) fn new(conn: Transaction<'static, Postgres>) -> Self {
+    pub(crate) fn new(conn: Transaction<'static, Postgres>, order: LockOrder) -> Self {
         Self {
             conn,
+            order,
             _d: PhantomData,
             _s: PhantomData,
             _m: PhantomData,
@@ -42,7 +44,7 @@ impl<D: DbDomain, S: DbScope, M: AccessMode> DomainConnection<D, S, M> {
     /// pointed at `D`'s schema, in scope `S`, opened as `M`.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn asserted(conn: Transaction<'static, Postgres>) -> Self {
-        Self::new(conn)
+        Self::new(conn, LockOrder::default())
     }
 
     pub async fn commit(self) -> Result<(), Error> {
@@ -55,8 +57,8 @@ impl<D: DbDomain, S: DbScope, M: AccessMode> DomainConnection<D, S, M> {
 
     /// The transaction itself, for a re-typing that keeps the unit of work —
     /// see `GatedConnection::enter_project`.
-    pub(crate) fn into_transaction(self) -> Transaction<'static, Postgres> {
-        self.conn
+    pub(crate) fn into_transaction(self) -> (Transaction<'static, Postgres>, LockOrder) {
+        (self.conn, self.order)
     }
 }
 
@@ -88,5 +90,9 @@ impl<D: DbDomain, S: DbScope, M: AccessMode> SeaExecutor for DomainConnection<D,
         op: RunOp<T>,
     ) -> BoxFuture<'e, Result<T, Error>> {
         op(sql, values, &mut self.conn)
+    }
+
+    fn lock_order(&mut self) -> Option<&mut LockOrder> {
+        Some(&mut self.order)
     }
 }

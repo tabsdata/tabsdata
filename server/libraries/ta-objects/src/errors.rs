@@ -44,6 +44,8 @@ pub enum SqlError {
     EmptyConditionRefused(String) = 5005,
     #[error("[{0}] A single-row read matched more than one row")]
     MultipleRowsMatched(String) = 5006,
+    #[error("Row locks taken out of order: {0}")]
+    LockOrder(String) = 5007,
 }
 
 /// Extra context extracted from a database error.

@@ -13,6 +13,7 @@
 //!
 //! The SQL is owned: sqlx takes only `'static` or generated text.
 
+use crate::access::LockOrder;
 use crate::domain::Domained;
 use crate::generated_sql::generated;
 use crate::pool::TdPool;
@@ -111,6 +112,12 @@ pub trait SeaExecutor: Domained + Send + Sized {
     {
         async move { self.run(sql, values, op).await }.boxed()
     }
+
+    /// The row locks the unit behind this executor has taken, when it is a
+    /// unit of work: a bare pool runs each statement on its own.
+    fn lock_order(&mut self) -> Option<&mut LockOrder> {
+        None
+    }
 }
 
 impl<E: SeaExecutor> SeaExecutor for &mut E {
@@ -133,6 +140,10 @@ impl<E: SeaExecutor> SeaExecutor for &mut E {
         Self: 'e,
     {
         E::run(self, sql, values, op)
+    }
+
+    fn lock_order(&mut self) -> Option<&mut LockOrder> {
+        E::lock_order(self)
     }
 }
 
