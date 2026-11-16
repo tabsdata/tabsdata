@@ -23,8 +23,8 @@ use td_objects::dxo::connection_catalog::{
 };
 use td_objects::dxo::tag::TagDB;
 use td_objects::types::basic::{
-    ConnectionEntityId, ConnectionId, TagEntityId, TagEntityType, TagKey, TagKind, TagValue,
-    TextRevision,
+    ConnectionCatalogId, ConnectionEntityId, ConnectionId, TagEntityId, TagEntityType, TagKey,
+    TagKind, TagValue, TextRevision,
 };
 use td_objects::types::visible_projects::VisibleProjects;
 
@@ -297,6 +297,7 @@ where
     /// never probed is indexed too; one it has gets the next text revision.
     pub async fn texts_written(self, connection_id: &ConnectionId) -> Result<(), SqlError> {
         let from = Query::select()
+            .expr(ConnectionCatalogId::default().as_sea_expr())
             .columns([
                 View::ConnectionId,
                 View::ProjectId,
@@ -309,6 +310,7 @@ where
         Query::insert()
             .into_table(ConnectionCatalogDB::TABLE)
             .columns([
+                Cat::Id,
                 Cat::ConnectionId,
                 Cat::ProjectId,
                 Cat::CollectionId,

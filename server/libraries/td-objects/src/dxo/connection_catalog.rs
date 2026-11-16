@@ -10,12 +10,12 @@
 
 use crate::types::basic::{
     AtTime, CatalogEntityKind, CatalogSchemaHash, CatalogTruncated, CatalogUpdatedOn, CheckError,
-    CheckStatus, CheckedOn, CollectionId, CollectionName, CollectionType, ConnectionEntityId,
-    ConnectionId, ConnectionKind, Description, Dispatched, Ended, EntityCount, EntityDoc,
-    EntityFqn, Expires, FieldCount, FieldNames, IncludeFields, MetadataError, MetadataOn,
-    MetadataStatus, ProbeDedupeKey, ProbeError, ProbeId, ProbeKind, ProbeParams, ProbeRequestedOn,
-    ProbeResult, ProbeStatus, ProbeWaitSecs, ProjectId, ProjectName, SampleRows, Started, TagValue,
-    TextRevision, UserId, UserTagKey,
+    CheckStatus, CheckedOn, CollectionId, CollectionName, CollectionType, ConnectionCatalogId,
+    ConnectionEntityId, ConnectionId, ConnectionKind, Description, Dispatched, Ended, EntityCount,
+    EntityDoc, EntityFqn, Expires, FieldCount, FieldNames, IncludeFields, MetadataError,
+    MetadataOn, MetadataStatus, ProbeDedupeKey, ProbeError, ProbeId, ProbeKind, ProbeParams,
+    ProbeRequestedOn, ProbeResult, ProbeStatus, ProbeWaitSecs, ProjectId, ProjectName, SampleRows,
+    Started, TagValue, TextRevision, UserId, UserTagKey,
 };
 use crate::types::json::Json;
 use sea_query::{Expr, ExprTrait};
@@ -26,9 +26,14 @@ use td_common::execution_status::WorkerCallbackStatus;
 use td_error::TdError;
 
 #[ta_objects::Dao]
-#[dao(table = "connection_catalogs", ops(select), project_scoped)]
+#[dao(
+    table = "connection_catalogs",
+    ops(select),
+    project_scoped(unique(ConnectionId))
+)]
 pub struct ConnectionCatalogDB {
     #[dao(pk)]
+    pub id: ConnectionCatalogId,
     pub connection_id: ConnectionId,
     pub project_id: ProjectId,
     pub collection_id: CollectionId,
@@ -56,6 +61,7 @@ pub struct ConnectionCatalogDB {
 )]
 pub struct CatalogCheckWriteDB {
     #[dao(pk)]
+    pub id: ConnectionCatalogId,
     pub connection_id: ConnectionId,
     pub collection_id: CollectionId,
     pub kind: ConnectionKind,
@@ -75,6 +81,7 @@ pub struct CatalogCheckWriteDB {
 )]
 pub struct CatalogMetadataWriteDB {
     #[dao(pk)]
+    pub id: ConnectionCatalogId,
     pub connection_id: ConnectionId,
     pub collection_id: CollectionId,
     pub kind: ConnectionKind,
@@ -100,6 +107,7 @@ pub struct CatalogMetadataWriteDB {
 )]
 pub struct CatalogMetadataFailureWriteDB {
     #[dao(pk)]
+    pub id: ConnectionCatalogId,
     pub connection_id: ConnectionId,
     pub collection_id: CollectionId,
     pub kind: ConnectionKind,

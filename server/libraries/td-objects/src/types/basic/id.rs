@@ -30,21 +30,20 @@ pub struct BundleId(Id);
 #[typed(try_from = EntityId, try_from = FromCollectionId, try_from = ToCollectionId)]
 pub struct CollectionId(Id);
 
-impl CollectionId {
-    pub fn all_collections() -> Self {
-        Self(Id::_new(ID_ALL_ENTITIES))
-    }
-
-    pub fn is_all_collections(&self) -> bool {
-        *self.0 == ID_ALL_ENTITIES
-    }
-}
-
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
 pub struct ConnectionId(Id);
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
 pub struct ProbeId(Id);
+
+#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
+pub struct ConnectionCatalogId(Id);
+
+#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
+pub struct SessionId(Id);
+
+#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
+pub struct UserUiDataId(Id);
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
 pub struct ConnectionEntityId(Id);
@@ -129,9 +128,6 @@ pub struct PhysicalTableDataVersionId(IdL<PDV>);
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
 pub struct RefreshTokenId(Id);
-
-#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
-pub struct RequirementId(Id);
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
 pub struct RoleId(Id);

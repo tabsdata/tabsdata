@@ -24,9 +24,9 @@ use td_objects::dxo::project::ProjectDB;
 use td_objects::types::basic::{
     AtTime, CatalogEntityKind, CatalogSchemaHash, CatalogTruncated, CatalogUpdatedOn, CheckStatus,
     CheckedOn, CollectionId, CollectionName, CollectionType, CollectionVersionId,
-    ConnectionEntityId, ConnectionId, ConnectionKind, Description, EntityCount, EntityDoc,
-    EntityFqn, FieldCount, FieldNames, GroupName, MetadataOn, MetadataStatus, ProbeId, ProjectName,
-    TextRevision, UserId,
+    ConnectionCatalogId, ConnectionEntityId, ConnectionId, ConnectionKind, Description,
+    EntityCount, EntityDoc, EntityFqn, FieldCount, FieldNames, GroupName, MetadataOn,
+    MetadataStatus, ProbeId, ProjectName, TextRevision, UserId,
 };
 use td_objects::types::json::Json;
 use td_objects::types::visible_projects::VisibleProjects;
@@ -118,6 +118,7 @@ async fn seed_catalogs(
             .await?;
         scoped
             .upsert(&CatalogMetadataWriteDB {
+                id: ConnectionCatalogId::default(),
                 connection_id,
                 collection_id,
                 kind: ConnectionKind::try_from("tabsdatak.conn.postgres:PostgresSrcConn")?,

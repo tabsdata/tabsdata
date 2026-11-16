@@ -5,14 +5,14 @@
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
 use td_objects::and;
 use td_objects::dxo::crudl::UpdateRequest;
 use td_objects::dxo::ui_data::{
     UiDataPrecondition, UiDataPut, UiDataWrite, UserUiDataDB, UserUiDataUpdateDB,
 };
-use td_objects::types::basic::UiDataEtag;
+use td_objects::types::basic::{UiDataEtag, UserUiDataId};
 use td_queries::Queries;
 
 #[service_factory]
@@ -22,60 +22,58 @@ async fn put_ui_data(
     request: UpdateRequest<UiDataPut>,
 ) -> Result<UiDataWrite, TdError> {
     let (ctx, (), put) = request.into_parts();
-    retrying(|attempt| async {
-        let mut trx = db.begin(attempt).await?;
-        let conn = trx.get(authz.none());
-        let row = UserUiDataDB {
-            user_id: ctx.user_id,
-            etag: UiDataEtag::mint(),
-            modified_on: ctx.time.into(),
-            data: put.data.clone(),
-        };
-        let replacement = UserUiDataUpdateDB::from(&row);
-        let precondition = if put.force {
-            None
-        } else {
-            Some(&put.precondition)
-        };
+    let mut trx = db.begin().await?;
+    let conn = trx.get(authz.none());
+    let row = UserUiDataDB {
+        id: UserUiDataId::default(),
+        user_id: ctx.user_id,
+        etag: UiDataEtag::mint(),
+        modified_on: ctx.time.into(),
+        data: put.data.clone(),
+    };
+    let replacement = UserUiDataUpdateDB::from(&row);
+    let precondition = if put.force {
+        None
+    } else {
+        Some(&put.precondition)
+    };
 
-        let write = match precondition {
-            None => {
-                if conn.insert_or_ignore(&row).await?.rows_affected() == 1 {
-                    UiDataWrite::Created(row)
-                } else {
-                    conn.update(&replacement, &ctx.user_id).await?;
-                    UiDataWrite::Replaced(row)
-                }
+    let write = match precondition {
+        None => {
+            if conn.insert_or_ignore(&row).await?.rows_affected() == 1 {
+                UiDataWrite::Created(row)
+            } else {
+                conn.update(&replacement, &ctx.user_id).await?;
+                UiDataWrite::Replaced(row)
             }
-            Some(UiDataPrecondition::Absent) => {
-                if conn.insert_or_ignore(&row).await?.rows_affected() == 1 {
-                    UiDataWrite::Created(row)
-                } else {
-                    let current = conn.fetch_one::<UserUiDataDB>(&ctx.user_id).await?;
-                    UiDataWrite::PreconditionRequired(current.etag)
-                }
+        }
+        Some(UiDataPrecondition::Absent) => {
+            if conn.insert_or_ignore(&row).await?.rows_affected() == 1 {
+                UiDataWrite::Created(row)
+            } else {
+                let current = conn.fetch_one::<UserUiDataDB>(&ctx.user_id).await?;
+                UiDataWrite::PreconditionRequired(current.etag)
             }
-            Some(UiDataPrecondition::Etag(etag)) => {
-                let updated = conn
-                    .update(&replacement, and!(&ctx.user_id, etag))
-                    .await?
-                    .rows_affected();
-                if updated == 1 {
-                    UiDataWrite::Replaced(row)
-                } else {
-                    let current = conn.fetch_optional::<UserUiDataDB>(&ctx.user_id).await?;
-                    UiDataWrite::PreconditionFailed(current)
-                }
-            }
-            Some(UiDataPrecondition::NeverMatches) => {
+        }
+        Some(UiDataPrecondition::Etag(etag)) => {
+            let updated = conn
+                .update(&replacement, and!(&ctx.user_id, etag))
+                .await?
+                .rows_affected();
+            if updated == 1 {
+                UiDataWrite::Replaced(row)
+            } else {
                 let current = conn.fetch_optional::<UserUiDataDB>(&ctx.user_id).await?;
                 UiDataWrite::PreconditionFailed(current)
             }
-        };
-        trx.commit().await?;
-        Ok(write)
-    })
-    .await
+        }
+        Some(UiDataPrecondition::NeverMatches) => {
+            let current = conn.fetch_optional::<UserUiDataDB>(&ctx.user_id).await?;
+            UiDataWrite::PreconditionFailed(current)
+        }
+    };
+    trx.commit().await?;
+    Ok(write)
 }
 
 #[cfg(test)]
@@ -85,7 +83,7 @@ mod tests {
     use std::time::Duration;
     use td_database::connection::PgConnectionExt;
     use td_database::pool::TdPool;
-    use td_error::{ApiError, TdError};
+    use td_error::TdError;
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::ui_data::{UiDataPrecondition, UiDataPut, UiDataWrite, UserUiDataDB};
     use td_objects::types::basic::{
@@ -355,10 +353,10 @@ mod tests {
             .iter()
             .filter(|w| matches!(w, Ok(UiDataWrite::Replaced(_))))
             .count();
-        let lost = [&a, &b]
+        let refused = [&a, &b]
             .iter()
-            .filter(|w| matches!(w, Err(e) if e.api_error() == ApiError::Unavailable))
+            .filter(|w| matches!(w, Ok(UiDataWrite::PreconditionFailed(_))))
             .count();
-        assert_eq!((replaced, lost), (1, 1));
+        assert_eq!((replaced, refused), (1, 1));
     }
 }

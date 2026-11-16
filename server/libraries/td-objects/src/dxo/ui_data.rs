@@ -6,12 +6,17 @@
 //! every write mints a new [`UiDataEtag`], and a conditional write
 //! replaces the document only while the stored etag is the one it was given.
 
-use crate::types::basic::{AtTime, Modified, UiDataDocument, UiDataEtag, UserId};
+use crate::types::basic::{AtTime, Modified, UiDataDocument, UiDataEtag, UserId, UserUiDataId};
 
 #[ta_objects::Dao]
-#[dao(table = "user_ui_data", ops(select, insert, upsert(UserId), delete))]
+#[dao(
+    table = "user_ui_data",
+    ops(select, insert, upsert(UserId), delete),
+    unique(UserId)
+)]
 pub struct UserUiDataDB {
     #[dao(pk)]
+    pub id: UserUiDataId,
     pub user_id: UserId,
     pub etag: UiDataEtag,
     pub modified_on: Modified<AtTime>,

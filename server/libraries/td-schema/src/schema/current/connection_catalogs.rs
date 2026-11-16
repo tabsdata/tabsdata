@@ -18,6 +18,7 @@ use crate::schema::sql::scd2::{label_of, last_version_of, open_interval};
 #[derive(Iden, Clone, Copy, strum::EnumIter)]
 pub enum ConnectionCatalogs {
     Table,
+    Id,
     ConnectionId,
     ProjectId,
     CollectionId,
@@ -57,7 +58,8 @@ impl Entity for Defs {
         vec![
             Table::create()
                 .table(ConnectionCatalogs::Table)
-                .col(id_column(ConnectionCatalogs::ConnectionId).not_null().primary_key())
+                .col(id_column(ConnectionCatalogs::Id).not_null().primary_key())
+                .col(id_column(ConnectionCatalogs::ConnectionId).not_null().unique_key())
                 .col(id_column(ConnectionCatalogs::ProjectId).not_null())
                 .col(id_column(ConnectionCatalogs::CollectionId).not_null())
                 .col(ColumnDef::new(ConnectionCatalogs::Kind).text().not_null())

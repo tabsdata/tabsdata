@@ -6,7 +6,7 @@
 //! `render` method that turns it into SQL; the low-level rendering primitives
 //! and expression helpers live in `render`.
 
-pub(crate) mod mint;
+pub mod mint;
 pub mod rls;
 pub(crate) mod rollup;
 pub(crate) mod scd2;
@@ -17,7 +17,8 @@ pub(crate) mod view;
 pub use rollup::{Children, Instants, Parent, Physical, RollupArm, RollupDef, Spans};
 pub use statistics::StatisticsDef;
 pub(crate) use trigger::{
-    ImmutableColumnsTriggerDef, Scd2PendingTriggerDef, Scd2TriggerDef, SupersedeEndedTriggerDef, Transitions, TransitionsTriggerDef,
+    EpochTriggerDef, ImmutableColumnsTriggerDef, Scd2PendingTriggerDef, Scd2TriggerDef, SupersedeEndedTriggerDef, Transitions,
+    TransitionsTriggerDef,
 };
 pub use view::ViewDef;
 

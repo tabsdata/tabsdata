@@ -33,6 +33,7 @@ mod tests {
     use td_error::assert_service_error;
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::ui_data::UserUiDataDB;
+    use td_objects::types::basic::UserUiDataId;
     use td_objects::types::basic::{
         AccessTokenId, AtTime, UiDataDocument, UiDataEtag, UserEnabled, UserName,
     };
@@ -47,6 +48,7 @@ mod tests {
             .await
             .unwrap();
         let row = UserUiDataDB {
+            id: UserUiDataId::default(),
             user_id: user.id,
             etag: UiDataEtag::mint(),
             modified_on: AtTime::default().into(),

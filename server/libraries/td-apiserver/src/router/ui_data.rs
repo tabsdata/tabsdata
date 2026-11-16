@@ -352,7 +352,9 @@ mod tests {
     use http::Method;
     use ta_apiserver::router::RouterStates;
     use td_database::pool::TdPool;
-    use td_objects::types::basic::{AccessTokenId, AtTime, UserEnabled, UserId, UserName};
+    use td_objects::types::basic::{
+        AccessTokenId, AtTime, UserEnabled, UserId, UserName, UserUiDataId,
+    };
     use td_queries::test_utils::SeedEntry;
     use tower::ServiceExt;
 
@@ -393,6 +395,7 @@ mod tests {
 
     fn row(data: &str) -> UserUiDataDB {
         UserUiDataDB {
+            id: UserUiDataId::default(),
             user_id: UserId::admin(),
             etag: UiDataEtag::from_str(ETAG_VALUE).unwrap(),
             modified_on: AtTime::default().into(),
