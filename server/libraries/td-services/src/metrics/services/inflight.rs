@@ -56,11 +56,9 @@ mod tests {
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::function::FunctionRegister;
     use td_objects::dxo::query_filters::DimensionFilter;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, Description, FunctionName,
-        FunctionRuntimeValues, GroupName, LogicalFunctionRunStatus, ProjectName, TableNameDto,
-        TransactionKey, UserId,
+        AccessTokenId, CollectionName, Description, GroupName, LogicalFunctionRunStatus,
+        ProjectName, TransactionKey, UserId,
     };
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
@@ -111,26 +109,7 @@ mod tests {
                 &UserId::admin(),
             )
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FunctionName::try_from("inflight_iso_fn")?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("inflight_iso_fn", &["t0"]);
         let function = db
             .scoped(p.project_id)
             .seed()
@@ -194,26 +173,7 @@ mod tests {
     /// Seed one Running (in-flight) function run in the given collection — the
     /// run inherits the collection's project and group through the seed chain.
     async fn seed_inflight_run(db: &TdPool, collection: &CollectionDB) -> Result<(), TdError> {
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FunctionName::try_from("g_inflight_fn")?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("g_inflight_fn", &["t0"]);
         let p = &collection.project_id;
         let function = db.scoped(p).seed().function(collection, &create).await?;
         let execution = db.scoped(p).seed().execution(&function).await?;

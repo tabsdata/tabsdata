@@ -23,10 +23,9 @@ use td_objects::dxo::function::{FunctionDB, FunctionParam, FunctionRegister};
 use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::worker::{WorkerDB, WorkerParam};
 use td_objects::types::basic::{
-    AccessTokenId, BundleId, CollectionIdName, CollectionName, Decorator, FunctionId,
-    FunctionIdName, FunctionOnly, FunctionRuntimeValues, LogicalFunctionRunStatus,
-    OverrideDisabledTrigger, ProjectId, ReuseFrozen, SkipIfRunning, TableNameDto, UserId,
-    WorkerType,
+    AccessTokenId, CollectionIdName, CollectionName, FunctionId, FunctionIdName, FunctionOnly,
+    LogicalFunctionRunStatus, OverrideDisabledTrigger, ProjectId, ReuseFrozen, SkipIfRunning,
+    UserId, WorkerType,
 };
 use td_objects::types::composed::TableDependencyDto;
 use td_queries::Queries;
@@ -63,24 +62,9 @@ fn context() -> RequestContext {
 
 async fn register(db: &TdPool, project: ProjectId) -> Result<FunctionId, TdError> {
     let register = FunctionRegister {
-        child_functions: None,
-        name: FUNCTION.try_into()?,
-        description: "d".try_into()?,
-        bundle_id: BundleId::default(),
-        snippet: "s".try_into()?,
-        decorator: Decorator::Publisher,
-        connector: None,
-        connection: None,
-        base_path: None,
         dependencies: vec![TableDependencyDto::try_from("t0")?].into(),
-        triggers: None,
-        tables: vec![TableNameDto::try_from("t0")?].into(),
-        table_types: None,
-        parent_tables: None,
-        runtime_values: FunctionRuntimeValues::try_from("rv")?,
         reuse_frozen_tables: ReuseFrozen::TRUE,
-        enabled: None,
-        workers: None,
+        ..FunctionRegister::transformer(FUNCTION, &["t0"])
     };
     let request = context().create(params()?.0, register).in_project(project);
     let function = Services::with_defaults(db.clone())

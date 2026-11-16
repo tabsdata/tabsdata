@@ -87,10 +87,9 @@ mod tests {
     use td_objects::dxo::project::ProjectDB;
     use td_objects::dxo::table::{TableDB, TableDBWithNames};
     use td_objects::dxo::transaction::TransactionDB;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::TableType;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionIdName, CollectionName, Decorator, FunctionIdName,
+        AccessTokenId, CollectionIdName, CollectionName, Decorator, FunctionIdName,
         LogicalFunctionRunStatus, TableIdName, TableNameDto, TransactionKey, UserId,
     };
     use td_queries::Queries;
@@ -343,24 +342,9 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_1")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin", &["table_1"])
         };
 
         let function = db
@@ -533,24 +517,9 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_1")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin", &["table_1"])
         };
 
         let function = db

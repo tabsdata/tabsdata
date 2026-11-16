@@ -71,10 +71,8 @@ mod tests {
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::function::FunctionRegister;
     use td_objects::dxo::worker::WorkerDBWithNames;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        AccessTokenId, AtTime, BundleId, CollectionName, Decorator, Ended, FunctionRuntimeValues,
-        Started, UserId, WorkerStatus, WorkerType,
+        AccessTokenId, AtTime, CollectionName, Ended, Started, UserId, WorkerStatus, WorkerType,
     };
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
@@ -87,26 +85,7 @@ mod tests {
             .seed()
             .collection(&CollectionName::try_from("collection")?, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("joaquin_workout", &[]);
         let function = db
             .scoped(p.project_id)
             .seed()

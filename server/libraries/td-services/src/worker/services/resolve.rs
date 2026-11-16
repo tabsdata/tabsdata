@@ -168,14 +168,12 @@ mod tests {
     use td_database::pool::TdPool;
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::function::FunctionRegister;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, FunctionRuntimeValues,
-        LogicalFunctionRunStatus, TableNameDto, TransactionKey, UserId,
+        AccessTokenId, CollectionName, LogicalFunctionRunStatus, TransactionKey, UserId,
     };
     use td_queries::test_utils::SeedEntry;
 
-    /// Seed a publisher + a function-runner worker, then resolve its message
+    /// Seed a transformer + a function-runner worker, then resolve its message
     /// via the endpoint service: it returns a resolved Function for the FR.
     #[td_test::test(db)]
     async fn test_resolve_worker_message(db: TdPool) -> Result<(), TdError> {
@@ -185,26 +183,7 @@ mod tests {
             .seed()
             .collection(&CollectionName::try_from("c_resolve")?, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "fr_resolve".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("fr_resolve", &["t0"]);
         let function = db
             .scoped(p.project_id)
             .seed()

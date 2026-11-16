@@ -655,12 +655,12 @@ pub(crate) mod tests {
     use td_objects::dxo::table::TableDB;
     use td_objects::dxo::transaction::{TransactionDB, TransactionDBWithNames};
     use td_objects::dxo::worker::WorkerDB;
+    use td_objects::types::basic::FunctionIdName;
     use td_objects::types::basic::{
-        BundleId, CollectionName, Decorator, DependencyPos, ExecutionStatus, FunctionName,
-        FunctionRuntimeValues, LogicalFunctionRunStatus, ProjectId, TableName, TableNameDto,
-        TransactionStatus, UserId, VersionPos,
+        CollectionName, DependencyPos, ExecutionStatus, FunctionName, FunctionRuntimeValues,
+        LogicalFunctionRunStatus, ProjectId, TableName, TableNameDto, TransactionStatus, UserId,
+        VersionPos,
     };
-    use td_objects::types::basic::{FunctionIdName, ReuseFrozen};
     use td_objects::types::composed::TableDependencyDto;
     use td_queries::Queries;
     use td_queries::test_utils::{SeedEntry, derive_status_rollup};
@@ -859,24 +859,10 @@ pub(crate) mod tests {
                     .collect::<Vec<_>>();
 
                 let create = FunctionRegister {
-                    child_functions: None,
-                    name: test_function.name.clone(),
-                    description: "foo description".try_into()?,
-                    bundle_id: BundleId::default(),
-                    snippet: "foo snippet".try_into()?,
-                    decorator: Decorator::Publisher,
-                    connector: None,
-                    connection: None,
-                    base_path: None,
                     dependencies: Some(test_function.dependencies.clone()),
-                    triggers: None,
                     tables: Some(tables),
-                    table_types: None,
-                    parent_tables: None,
                     runtime_values: FunctionRuntimeValues::default(),
-                    reuse_frozen_tables: ReuseFrozen::FALSE,
-                    enabled: None,
-                    workers: None,
+                    ..FunctionRegister::transformer(test_function.name.clone(), &[])
                 };
 
                 let function_version = db

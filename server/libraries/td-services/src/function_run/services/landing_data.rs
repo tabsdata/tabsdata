@@ -124,8 +124,8 @@ mod tests {
     use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
     use td_objects::dxo::project::ProjectDB;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionIdName, CollectionName, InputIdx,
-        LogicalFunctionRunStatus, ReuseFrozen, StorageVersion, TransactionKey, UserId,
+        AccessTokenId, CollectionIdName, CollectionName, InputIdx, LogicalFunctionRunStatus,
+        StorageVersion, TransactionKey, UserId,
     };
     use td_queries::test_utils::SeedEntry;
     use td_storage::location::StorageLocation;
@@ -147,24 +147,8 @@ mod tests {
             )
             .await?;
         let create = FunctionRegister {
-            child_functions: None,
-            name: "f0".try_into()?,
-            description: "f0".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "f0".try_into()?,
             decorator,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec!["t0".try_into()?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "rv".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("f0", &["t0"])
         };
         let function: FunctionDB = db
             .scoped(p.project_id)

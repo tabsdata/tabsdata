@@ -123,12 +123,11 @@ mod tests {
     use crate::Services;
     use crate::collection::services::connection::test_support::{
         KeepStore, MockStore, collection_param, create_collection, document, linked_connection,
-        read_request, secrets, seed_dev_user, upsert_request, upsert_request_body,
-        upsert_request_kind, upsert_service,
+        secrets, seed_dev_user, upsert_request, upsert_request_body, upsert_request_kind,
+        upsert_service,
     };
     use std::sync::{Arc, Mutex};
     use td_bridge::connection::noop::NoopConnectionStore;
-    use td_bridge::test::TestBridgeProvider;
     use td_database::pool::TdPool;
     use td_database::pool::scoped::ScopedExt as _;
     use td_objects::dxo::connection::KeyValue;
@@ -345,53 +344,5 @@ mod tests {
             .await
             .expect_err("unconfigured store must error");
         assert!(err.to_string().contains("not configured"));
-    }
-
-    /// The "supervisor mode works" pin: collection creation and the
-    /// upsert/read pipelines against the real repository-file store.
-    #[td_test::test(db)]
-    async fn test_supervisor_file_store_end_to_end(db: TdPool) {
-        use crate::collection::services::connection::test_support::create_request;
-        use td_bridge::connection::file::FileConnectionStore;
-
-        let p = db.seed().test_project().await.unwrap();
-        let dir = td_common::tdtestdir!();
-        let bridge = || {
-            Ctx::new(BridgeProviderHandle::new(Arc::new(
-                TestBridgeProvider::default()
-                    .with_connection_store(FileConnectionStore::with_location(dir.clone())),
-            )))
-        };
-
-        Services {
-            bridge: bridge(),
-            ..Services::with_defaults(db.clone())
-        }
-        .create_collection(create_request(
-            p.project_id,
-            "srcw",
-            Some(GroupName::source()),
-        ))
-        .await
-        .expect("supervisor-mode create must work");
-
-        let response = Services {
-            bridge: bridge(),
-            ..Services::with_defaults(db.clone())
-        }
-        .connection_upsert(upsert_request(p.project_id, "srcw"))
-        .await
-        .expect("supervisor-mode upsert must work");
-        assert_eq!(response.secret_names, vec!["CREDENTIALS_PASSWORD"]);
-
-        let read = Services {
-            bridge: bridge(),
-            ..Services::with_defaults(db.clone())
-        }
-        .connection_read(read_request(p.project_id, "srcw"))
-        .await
-        .expect("supervisor-mode read must work");
-        assert_eq!(read.secret_names, vec!["CREDENTIALS_PASSWORD"]);
-        assert!(!serde_json::to_string(&read).unwrap().contains("hunter2"));
     }
 }

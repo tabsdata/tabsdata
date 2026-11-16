@@ -16,8 +16,8 @@ use td_objects::dxo::graph::GraphNode;
 use td_objects::dxo::table::TableDBWithNames;
 use td_objects::dxo::topology::{TopologyDependency, TopologyTrigger};
 use td_objects::types::basic::{
-    BundleId, CollectionName, Decorator, Enabled, FunctionId, FunctionName, FunctionOnly,
-    FunctionRuntimeValues, OverrideDisabledTrigger, ReuseFrozen, TableNameDto, UserId,
+    CollectionName, Enabled, FunctionId, FunctionOnly, OverrideDisabledTrigger, TableNameDto,
+    UserId,
 };
 use td_objects::types::composed::{TableDependencyDto, TableTriggerDto};
 use td_objects::types::plan::PlanOptions;
@@ -36,15 +36,6 @@ fn register(
     enabled: bool,
 ) -> Result<FunctionRegister, TdError> {
     Ok(FunctionRegister {
-        child_functions: None,
-        name: FunctionName::try_from(name)?,
-        description: "d".try_into()?,
-        bundle_id: BundleId::default(),
-        snippet: "s".try_into()?,
-        decorator: Decorator::Publisher,
-        connector: None,
-        connection: None,
-        base_path: None,
         dependencies: some(
             dependencies
                 .iter()
@@ -63,12 +54,8 @@ fn register(
                 .map(|t| TableNameDto::try_from(*t))
                 .collect::<Result<_, _>>()?,
         ),
-        table_types: None,
-        parent_tables: None,
-        runtime_values: FunctionRuntimeValues::try_from("r")?,
-        reuse_frozen_tables: ReuseFrozen::FALSE,
         enabled: Some(Enabled::from(enabled)),
-        workers: None,
+        ..FunctionRegister::transformer(name, &[])
     })
 }
 

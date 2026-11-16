@@ -171,10 +171,9 @@ mod tests {
     use td_objects::dxo::function::FunctionPatchInsertDB;
     use td_objects::dxo::function::{FunctionDB, FunctionRegister};
     use td_objects::types::basic::AtTime;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        BundleId, CollectionName, Decorator, Description, FunctionRuntimeValues, FunctionStatus,
-        Patch, ProjectId, RawSnippet, Snippet, TableNameDto, UserId,
+        BundleId, CollectionName, Description, FunctionRuntimeValues, FunctionStatus, Patch,
+        ProjectId, RawSnippet, Snippet, UserId,
     };
     use td_queries::test_utils::SeedEntry;
 
@@ -189,26 +188,7 @@ mod tests {
             .seed()
             .collection(&CollectionName::try_from(coll_name)?, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: fn_name.try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t0")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer(fn_name, &["t0"]);
         let head = db
             .scoped(project_id)
             .seed()

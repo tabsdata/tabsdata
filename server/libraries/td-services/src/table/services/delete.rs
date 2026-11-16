@@ -118,13 +118,13 @@ mod tests {
     use td_objects::dxo::function::{
         ChildFunction, FunctionParam, FunctionRegister, FunctionUpdate,
     };
+    use td_objects::types::basic::CollectionName;
     use td_objects::types::basic::TableType;
     use td_objects::types::basic::{
         AccessTokenId, BundleId, Decorator, FunctionIdName, FunctionRuntimeValues, FunctionType,
         TableName, TableNameDto, UserId,
     };
     use td_objects::types::basic::{CollectionIdName, TableIdName};
-    use td_objects::types::basic::{CollectionName, ReuseFrozen};
     use td_objects::types::composed::TableDependencyDto;
     use td_queries::test_utils::SeedEntry;
 
@@ -139,27 +139,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![
-                TableNameDto::try_from("super_table")?,
-                TableNameDto::try_from("keep_this_one")?,
-            ]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &["super_table", "keep_this_one"])
         };
 
         let _ = db
@@ -251,30 +234,15 @@ mod tests {
             )])),
         };
         let create = FunctionRegister {
-            child_functions: Some(vec![child]),
-            name: "owner_fn".try_into()?,
             description: "owner".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "owner snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![
-                TableNameDto::try_from("super_table")?,
-                TableNameDto::try_from("keep_this_one")?,
-            ]),
-            table_types: None,
             parent_tables: Some(HashMap::from([(
                 TableNameDto::try_from("trend_table")?,
                 TableNameDto::try_from("super_table")?,
             )])),
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            child_functions: Some(vec![child]),
+            ..FunctionRegister::transformer("owner_fn", &["super_table", "keep_this_one"])
         };
 
         let service = Services::with_defaults(db.clone());
@@ -361,22 +329,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "owner_fn".try_into()?,
             description: "owner".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "owner snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![
-                TableNameDto::try_from("super_table")?,
-                TableNameDto::try_from("super_table_dq_summary")?,
-                TableNameDto::try_from("keep_this_one")?,
-            ]),
             table_types: Some(HashMap::from([(
                 TableNameDto::try_from("super_table_dq_summary")?,
                 TableType::DQSummary,
@@ -386,9 +340,10 @@ mod tests {
                 TableNameDto::try_from("super_table")?,
             )])),
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(
+                "owner_fn",
+                &["super_table", "super_table_dq_summary", "keep_this_one"],
+            )
         };
 
         let service = Services::with_defaults(db.clone());
@@ -482,30 +437,15 @@ mod tests {
             )])),
         };
         let create = FunctionRegister {
-            child_functions: Some(vec![child]),
-            name: "owner_fn".try_into()?,
             description: "owner".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "owner snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![
-                TableNameDto::try_from("super_table")?,
-                TableNameDto::try_from("keep_this_one")?,
-            ]),
-            table_types: None,
             parent_tables: Some(HashMap::from([(
                 TableNameDto::try_from("trend_table")?,
                 TableNameDto::try_from("super_table")?,
             )])),
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            child_functions: Some(vec![child]),
+            ..FunctionRegister::transformer("owner_fn", &["super_table", "keep_this_one"])
         };
 
         let service = Services::with_defaults(db.clone());
@@ -586,24 +526,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("super_table")?]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &["super_table"])
         };
 
         let _ = db
@@ -653,27 +579,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![
-                TableNameDto::try_from("super_table")?,
-                TableNameDto::try_from("keep_this_one")?,
-            ]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &["super_table", "keep_this_one"])
         };
 
         let _ = db
@@ -683,24 +592,9 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_dependant_function".try_into()?,
-            description: "joaquin_dependant_function description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "joaquin_dependant_function snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("super_table")?]),
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_dependant_function", &[])
         };
 
         let _ = db

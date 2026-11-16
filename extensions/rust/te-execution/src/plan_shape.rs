@@ -16,9 +16,9 @@ use td_objects::dxo::function::{FunctionParam, FunctionRegister};
 use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::transaction::TransactionDBWithNames;
 use td_objects::types::basic::{
-    AccessTokenId, BundleId, CollectionIdName, CollectionName, Decorator, ExecutionName,
-    ExecutionStatus, FunctionIdName, FunctionName, FunctionRuntimeValues, LogicalFunctionRunStatus,
-    OverrideDisabledTrigger, ReuseFrozen, SkipIfRunning, TableNameDto, TransactionStatus, UserId,
+    AccessTokenId, CollectionIdName, CollectionName, ExecutionName, ExecutionStatus,
+    FunctionIdName, LogicalFunctionRunStatus, OverrideDisabledTrigger, SkipIfRunning,
+    TransactionStatus, UserId,
 };
 use td_objects::types::composed::TableTriggerDto;
 use td_queries::Queries;
@@ -31,32 +31,11 @@ fn register(
     trigger: Option<&str>,
 ) -> Result<FunctionRegister, TdError> {
     Ok(FunctionRegister {
-        child_functions: None,
-        name: FunctionName::try_from(name)?,
-        description: "d".try_into()?,
-        bundle_id: BundleId::default(),
-        snippet: "s".try_into()?,
-        decorator: Decorator::Publisher,
-        connector: None,
-        connection: None,
-        base_path: None,
-        dependencies: None,
         triggers: trigger
             .map(TableTriggerDto::try_from)
             .transpose()?
             .map(|t| vec![t]),
-        tables: Some(
-            tables
-                .iter()
-                .map(|t| TableNameDto::try_from(*t))
-                .collect::<Result<_, _>>()?,
-        ),
-        table_types: None,
-        parent_tables: None,
-        runtime_values: FunctionRuntimeValues::try_from("r")?,
-        reuse_frozen_tables: ReuseFrozen::FALSE,
-        enabled: None,
-        workers: None,
+        ..FunctionRegister::transformer(name, tables)
     })
 }
 

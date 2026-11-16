@@ -129,8 +129,7 @@ mod tests {
                 &collection,
                 &FunctionRegister {
                     name: "p".try_into()?,
-                    tables: Some(vec![TableNameDto::try_from("t")?]),
-                    ..declaring("p")
+                    ..FunctionRegister::transformer("p", &["t"])
                 },
             )
             .await?;
@@ -144,35 +143,11 @@ mod tests {
                     decorator: Decorator::Transformer,
                     dependencies: Some(vec![TableDependencyDto::try_from("c/t")?]),
                     triggers: Some(vec![TableTriggerDto::try_from("c/t")?]),
-                    tables: Some(vec![TableNameDto::try_from("u")?]),
-                    ..declaring("tf")
+                    ..FunctionRegister::transformer("tf", &["u"])
                 },
             )
             .await?;
         Ok((p.project_id, collection, transformer))
-    }
-
-    fn declaring(name: &str) -> FunctionRegister {
-        FunctionRegister {
-            child_functions: None,
-            name: name.try_into().unwrap(),
-            description: "d".try_into().unwrap(),
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into().unwrap(),
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv").unwrap(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        }
     }
 
     async fn update_tf(
@@ -301,26 +276,7 @@ mod tests {
             .collection(&collection_name, &UserId::admin())
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "foo".try_into()?,
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("foo", &[]);
 
         let created_function = db
             .scoped(p.project_id)
@@ -377,26 +333,7 @@ mod tests {
             .collection(&collection_name, &UserId::admin())
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "foo".try_into()?,
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("foo", &[]);
 
         db.scoped(p.project_id)
             .seed()
@@ -452,24 +389,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &[])
         };
 
         let created_function = db
@@ -533,24 +456,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("new_table")?]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &["new_table"])
         };
 
         let created_function = db
@@ -614,24 +523,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("new_table")?]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &["new_table"])
         };
 
         let created_function = db
@@ -709,24 +604,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "reset_fn".try_into()?,
-            description: "desc".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("user_table")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("reset_fn", &["user_table"])
         };
         // Register via the service so the system state table is created.
         let register = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -797,24 +676,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "noreset_fn".try_into()?,
-            description: "desc".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("user_table")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("noreset_fn", &["user_table"])
         };
         let register = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
@@ -887,24 +750,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "stage_fn".try_into()?,
-            description: "desc".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("stage_fn", &[])
         };
         let register = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
@@ -972,24 +819,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "nostage_fn".try_into()?,
-            description: "desc".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("nostage_fn", &[])
         };
         let register = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
@@ -1055,24 +886,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "override_fn".try_into()?,
-            description: "desc".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("override_fn", &[])
         };
         let register = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
@@ -1165,24 +980,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("new_table")?]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &["new_table"])
         };
 
         let created_function = db
@@ -1247,24 +1048,11 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("new_table")?]),
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("new_table")?]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &["new_table"])
         };
 
         let created_function = db
@@ -1329,24 +1117,11 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("new_table")?]),
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("new_table")?]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &["new_table"])
         };
 
         let created_function = db
@@ -1411,24 +1186,8 @@ mod tests {
             .await?;
 
         let trigger_create = FunctionRegister {
-            child_functions: None,
-            name: "the_trigger".try_into()?,
-            description: "wanted".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "the_trigger snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("trigger_table")?]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("the_trigger", &["trigger_table"])
         };
 
         let _ = db
@@ -1438,24 +1197,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &[])
         };
 
         let created_function = db
@@ -1516,24 +1261,8 @@ mod tests {
             .await?;
 
         let trigger_create = FunctionRegister {
-            child_functions: None,
-            name: "the_trigger".try_into()?,
-            description: "wanted".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "the_trigger snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("trigger_table")?]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("the_trigger", &["trigger_table"])
         };
 
         let _ = db
@@ -1543,24 +1272,11 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
             triggers: Some(vec![TableTriggerDto::try_from("trigger_table")?]),
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &[])
         };
 
         let created_function = db
@@ -1621,24 +1337,8 @@ mod tests {
             .await?;
 
         let trigger_create = FunctionRegister {
-            child_functions: None,
-            name: "the_trigger".try_into()?,
-            description: "wanted".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "the_trigger snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("trigger_table")?]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("the_trigger", &["trigger_table"])
         };
 
         let _ = db
@@ -1648,24 +1348,11 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
             triggers: Some(vec![TableTriggerDto::try_from("trigger_table")?]),
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &[])
         };
 
         let created_function = db
@@ -1726,27 +1413,8 @@ mod tests {
             .await?;
 
         let trigger_create = FunctionRegister {
-            child_functions: None,
-            name: "the_trigger".try_into()?,
-            description: "wanted".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "the_trigger snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![
-                TableNameDto::try_from("trigger_table")?,
-                TableNameDto::try_from("trigger_table_2")?,
-            ]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("the_trigger", &["trigger_table", "trigger_table_2"])
         };
 
         let _ = db
@@ -1756,27 +1424,15 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("trigger_table")?]),
             triggers: Some(vec![TableTriggerDto::try_from("trigger_table")?]),
-            tables: Some(vec![
-                TableNameDto::try_from("joaquin_table")?,
-                TableNameDto::try_from("joaquin_table_2")?,
-            ]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(
+                "joaquin_workout",
+                &["joaquin_table", "joaquin_table_2"],
+            )
         };
 
         let created_function = db
@@ -1845,24 +1501,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("joaquin_table")?]),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin_workout", &["joaquin_table"])
         };
 
         let _created_function = db
@@ -1994,24 +1636,14 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_foo".try_into()?,
             description: "function_foo description".try_into()?,
             bundle_id,
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_foo", &[])
         };
         let created_function = db
             .scoped(p.project_id)
@@ -2121,24 +1753,12 @@ mod tests {
 
             let bundle_id = BundleId::default();
             let create = FunctionRegister {
-                child_functions: None,
-                name: "function_1".try_into()?,
-                description: "function_1 description".try_into()?,
                 bundle_id,
-                snippet: "function_1 snippet".try_into()?,
-                decorator: Decorator::Transformer,
-                connector: None,
-                connection: None,
-                base_path: None,
                 dependencies: dependencies.clone(),
                 triggers: triggers.clone(),
                 tables: tables.clone(),
-                table_types: None,
-                parent_tables: None,
                 runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-                reuse_frozen_tables: ReuseFrozen::FALSE,
-                enabled: None,
-                workers: None,
+                ..FunctionRegister::transformer("function_1", &[])
             };
             db.scoped(p.project_id)
                 .seed()
@@ -2158,24 +1778,14 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_2".try_into()?,
             description: "function_2 description".try_into()?,
             bundle_id,
             snippet: "function_2 snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies,
             triggers,
             tables,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_2", &[])
         };
         db.scoped(p.project_id)
             .seed()
@@ -2257,24 +1867,14 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function".try_into()?,
             description: "description".try_into()?,
             bundle_id,
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![]),
             triggers: Some(vec![]),
             tables,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function", &[])
         };
         db.scoped(p.project_id)
             .seed()
@@ -2335,24 +1935,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
             description: "description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_1")?].into(),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::default(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_1", &["table_1"])
         };
 
         let created_function = db
@@ -2362,24 +1948,12 @@ mod tests {
             .await?;
 
         let dependant = FunctionRegister {
-            child_functions: None,
-            name: "function_2".try_into()?,
             description: "description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: vec![TableDependencyDto::try_from("table_1")?].into(),
             triggers: vec![TableTriggerDto::try_from("table_1")?].into(),
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::default(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_2", &[])
         };
 
         let _ = db
@@ -2473,24 +2047,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
             description: "description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_1")?].into(),
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::default(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_1", &["table_1"])
         };
 
         let _ = db
@@ -2500,24 +2060,12 @@ mod tests {
             .await?;
 
         let dependant = FunctionRegister {
-            child_functions: None,
-            name: "function_2".try_into()?,
             description: "description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: vec![TableDependencyDto::try_from("table_1")?].into(),
             triggers: vec![TableTriggerDto::try_from("table_1")?].into(),
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::default(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_2", &[])
         };
 
         let dependant_function = db
@@ -2595,24 +2143,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_1", &[])
         };
         let function_db = db
             .scoped(p.project_id)
@@ -2828,24 +2362,10 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_1", &[])
         };
         let function_db = db
             .scoped(p.project_id)
@@ -2897,24 +2417,8 @@ mod tests {
         create_collection(&db, p.project_id, "src_upd", Some(GroupName::source())).await;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "upd_pub".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: Some(ConnectionKind::try_from("mysqlSrcConn")?),
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::publisher("upd_pub", "mysqlSrcConn", &[])
         };
         let register_request = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
@@ -2982,24 +2486,8 @@ mod tests {
             .collection(&CollectionName::try_from("defs_coll")?, &UserId::admin())
             .await?;
         let create = FunctionRegister {
-            child_functions: None,
-            name: "defs_fn".try_into()?,
-            description: "desc".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t_a")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("defs_fn", &["t_a"])
         };
         let collection_param = || CollectionParam {
             collection: CollectionIdName::from_str(&format!("~{}", collection.collection_id))

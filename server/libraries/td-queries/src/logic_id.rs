@@ -154,11 +154,10 @@ mod tests {
     use td_objects::dxo::transaction::TransactionDBIden;
     use td_objects::types::basic::LogicalFunctionRunStatus;
 
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::TableName;
     use td_objects::types::basic::TransactionKey;
     use td_objects::types::basic::{
-        BundleId, CollectionName, Decorator, EP, ExecutionId, FV, FunctionVersionId, PDV,
+        BundleId, CollectionName, EP, ExecutionId, FV, FunctionVersionId, PDV,
         PhysicalTableDataVersionId, TX, TableNameDto, TransactionId, UserId,
     };
     use td_security::ENCODED_ID_SYSTEM;
@@ -203,24 +202,10 @@ mod tests {
             )
             .await?;
         let create = FunctionRegister {
-            child_functions: None,
-            name: "f".try_into()?,
             description: "F".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "S".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t")?].into(),
-            table_types: None,
-            parent_tables: None,
             runtime_values: "V".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("f", &["t"])
         };
         let function = db
             .scoped(p.project_id)
@@ -269,24 +254,11 @@ mod tests {
 
         let table_name = TableNameDto::try_from("t")?;
         let create = FunctionRegister {
-            child_functions: None,
-            name: "f".try_into()?,
             description: "F".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "S".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
             tables: vec![table_name.clone()].into(),
-            table_types: None,
-            parent_tables: None,
             runtime_values: "V".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("f", &[])
         };
 
         let function = db

@@ -23,9 +23,7 @@ use td_objects::dxo::collection::{CollectionCreate, CollectionDB};
 use td_objects::dxo::connection::{
     ConnectionDB, ConnectionHydrated, ConnectionRead, ConnectionUpsert, KeyValue,
 };
-use td_objects::dxo::crudl::{
-    CreateRequest, ReadRequest, RequestContext, UpdateRequest, WithinProject,
-};
+use td_objects::dxo::crudl::{CreateRequest, RequestContext, UpdateRequest, WithinProject};
 use td_objects::types::basic::{
     AccessTokenId, CollectionId, CollectionIdName, CollectionName, ConnectionId, Description,
     EntityId, GroupName, PermissionType, ProjectId, RoleName, UserEnabled, UserId, UserName,
@@ -318,13 +316,4 @@ pub fn upsert_request(
     collection: &str,
 ) -> WithinProject<UpdateRequest<ConnectionUpsert, CollectionParam>> {
     upsert_request_kind(project, collection, "mysqlSrcConn")
-}
-
-pub fn read_request(
-    project: ProjectId,
-    collection: &str,
-) -> WithinProject<ReadRequest<CollectionParam>> {
-    context()
-        .read(collection_param(collection))
-        .in_project(project)
 }

@@ -63,10 +63,7 @@ mod tests {
     use td_common::datetime::Timestamp;
     use td_database::pool::TdPool;
     use td_objects::dxo::function::FunctionRegister;
-    use td_objects::types::basic::ReuseFrozen;
-    use td_objects::types::basic::{
-        BundleId, CollectionName, Decorator, ExecutionName, TriggeredOn, UserId,
-    };
+    use td_objects::types::basic::{CollectionName, ExecutionName, TriggeredOn, UserId};
     use td_security::ENCODED_ID_SYSTEM;
 
     #[td_test::test(db)]
@@ -87,24 +84,10 @@ mod tests {
         let tables = None;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into().unwrap(),
-            description: "function_foo description".try_into().unwrap(),
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into().unwrap(),
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies,
             triggers,
             tables,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into().unwrap(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin", &[])
         };
 
         let function_version = db

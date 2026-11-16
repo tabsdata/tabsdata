@@ -2,7 +2,7 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-use super::{ctx, fixture, publisher, set, sorted, tag};
+use super::{ctx, fixture, set, sorted, tag};
 use crate::Services;
 use crate::tag::parent::test_support::table_parent;
 use std::collections::HashMap;
@@ -130,7 +130,6 @@ async fn test_a_frozen_table_keeps_its_parent_and_user_tags(db: TdPool) -> Resul
     };
     let trend = TableNameDto::try_from("owner_trends")?;
     let owner = FunctionRegister {
-        tables: Some(vec![TableNameDto::try_from("owner_t0")?]),
         parent_tables: Some(HashMap::from([(
             trend.clone(),
             TableNameDto::try_from("owner_t0")?,
@@ -144,7 +143,7 @@ async fn test_a_frozen_table_keeps_its_parent_and_user_tags(db: TdPool) -> Resul
             tables: Some(vec![trend.clone()]),
             table_types: Some(HashMap::from([(trend, TableType::DQSummaryTrends)])),
         }]),
-        ..publisher("owner")?
+        ..FunctionRegister::transformer("owner", &["owner_t0"])
     };
     let owner = service
         .register_function(ctx().create(collection(), owner).in_project(p.project_id))

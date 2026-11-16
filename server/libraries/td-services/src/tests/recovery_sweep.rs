@@ -8,7 +8,7 @@
 
 use crate::Services;
 use crate::dispatcher::test_wiring::{dispatch_services, sending_to};
-use crate::tests::fixtures::dispatched_publisher;
+use crate::tests::fixtures::dispatched_transformer;
 use std::time::Duration;
 use ta_services::service::Ctx;
 use td_bridge::Orchestrator;
@@ -55,7 +55,7 @@ fn function_stops(sent: &InMemoryOrchestratorMessageQueue) -> Vec<String> {
 async fn test_a_swept_attempt_fails_its_worker_and_stops_its_pod(
     db: TdPool,
 ) -> Result<(), TdError> {
-    let (_, attempt) = dispatched_publisher(&db, "c_swept", "f_swept").await?;
+    let (_, attempt) = dispatched_transformer(&db, "c_swept", "f_swept").await?;
     let workers: Vec<WorkerDB> = db.fetch_all(&attempt.id).await?;
     let [worker] = <[_; 1]>::try_from(workers).expect("one worker");
 

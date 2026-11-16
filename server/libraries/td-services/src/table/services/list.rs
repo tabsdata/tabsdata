@@ -55,10 +55,9 @@ mod tests {
     use td_objects::dxo::crudl::{AtTimeParam, ListParams};
     use td_objects::dxo::function::{ChildFunction, FunctionRegister};
     use td_objects::dxo::table::TableDB;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionIdName, CollectionName, Decorator, Description,
-        FunctionType, RoleName, TableName, TableNameDto, UserEnabled, UserId, UserName,
+        AccessTokenId, BundleId, CollectionIdName, CollectionName, Description, FunctionType,
+        RoleName, TableName, TableNameDto, UserEnabled, UserId, UserName,
     };
     use td_objects::types::basic::{TableType, TagValue};
     use td_queries::Queries;
@@ -78,24 +77,8 @@ mod tests {
             TableNameDto::try_from("table_2")?,
         ];
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
             tables: Some(tables),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin", &[])
         };
         let _ = db
             .scoped(p.project_id)
@@ -140,27 +123,12 @@ mod tests {
             )])),
         };
         let create = FunctionRegister {
-            child_functions: Some(vec![child]),
-            name: "owner".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t0")?]),
-            table_types: None,
             parent_tables: Some(HashMap::from([(
                 TableNameDto::try_from("tt")?,
                 TableNameDto::try_from("t0")?,
             )])),
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            child_functions: Some(vec![child]),
+            ..FunctionRegister::transformer("owner", &["t0"])
         };
 
         let service = Services::with_defaults(db.clone());
@@ -273,24 +241,8 @@ mod tests {
             TableNameDto::try_from("table_2")?,
         ];
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
             tables: Some(tables),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin", &[])
         };
         let _ = db
             .scoped(p.project_id)

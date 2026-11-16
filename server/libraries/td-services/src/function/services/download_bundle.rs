@@ -140,9 +140,8 @@ mod tests {
         FunctionDB, FunctionInsertDB, FunctionPatchInsertDB, FunctionRegister,
     };
     use td_objects::dxo::function_upload::FunctionUpload;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        AccessTokenId, AtTime, BundleHash, BundleId, CollectionIdName, CollectionName, Decorator,
+        AccessTokenId, AtTime, BundleHash, BundleId, CollectionIdName, CollectionName,
         FunctionIdName, FunctionStatus, FunctionVersionId, ProjectId, UserId,
     };
     use td_queries::Queries;
@@ -166,24 +165,8 @@ mod tests {
             upload_bundle(&context, p.project_id, &collection.name, payload_a.clone()).await?;
 
         let create_v1 = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into()?,
-            description: "desc".try_into()?,
             bundle_id: bundle_a_id,
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "rv".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin", &[])
         };
         let v1 = db
             .scoped(p.project_id)
@@ -368,24 +351,8 @@ mod tests {
         let payload = b"BUNDLE-PAYLOAD".to_vec();
         let bundle_id = upload_bundle(&context, p.project_id, &collection.name, payload).await?;
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into()?,
-            description: "desc".try_into()?,
             bundle_id,
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "rv".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin", &[])
         };
         let version = db
             .scoped(p.project_id)

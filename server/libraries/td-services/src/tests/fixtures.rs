@@ -19,10 +19,9 @@ use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
 use td_objects::dxo::project::ProjectDB;
 use td_objects::dxo::transaction::TransactionDB;
 use td_objects::types::basic::{
-    AccessTokenId, BasePath, BundleId, CollectionId, CollectionIdName, CollectionName, Decorator,
-    FunctionIdName, FunctionOnly, FunctionRuntimeValues, LogicalFunctionRunStatus,
-    OverrideDisabledTrigger, PhysicalFunctionRunStatus, ProjectId, ReuseFrozen, SkipIfRunning,
-    TableNameDto, TransactionKey, UserId,
+    AccessTokenId, BasePath, CollectionId, CollectionIdName, CollectionName, FunctionIdName,
+    FunctionOnly, LogicalFunctionRunStatus, OverrideDisabledTrigger, PhysicalFunctionRunStatus,
+    ProjectId, SkipIfRunning, TableNameDto, TransactionKey, UserId,
 };
 use td_queries::Queries;
 use td_queries::test_utils::{SeedEntry, seed_instant};
@@ -36,29 +35,14 @@ pub(crate) async fn collection_named(
     Ok(collection.collection_id)
 }
 
-/// A publisher registration with one regular output table, `<name>_t0`, so
+/// A transformer registration with one regular output table, `<name>_t0`, so
 /// several of them fit in one collection.
 /// `base_path` becomes the function-version override.
 pub(crate) fn register(name: &str, base_path: Option<BasePath>) -> FunctionRegister {
     FunctionRegister {
-        child_functions: None,
-        name: name.try_into().unwrap(),
-        description: "d".try_into().unwrap(),
-        bundle_id: BundleId::default(),
-        snippet: "s".try_into().unwrap(),
-        decorator: Decorator::Publisher,
-        connector: None,
-        connection: None,
         base_path,
-        dependencies: None,
-        triggers: None,
         tables: Some(vec![TableNameDto::try_from(format!("{name}_t0")).unwrap()]),
-        table_types: None,
-        parent_tables: None,
-        runtime_values: FunctionRuntimeValues::try_from("rv").unwrap(),
-        reuse_frozen_tables: ReuseFrozen::FALSE,
-        enabled: None,
-        workers: None,
+        ..FunctionRegister::transformer(name, &[])
     }
 }
 
@@ -104,7 +88,7 @@ pub(crate) async fn delete_project(db: &TdPool, project_id: ProjectId) -> Result
     Ok(())
 }
 
-/// Plan-build output for a publisher with one regular output table:
+/// Plan-build output for a transformer with one regular output table:
 /// an LFR and its output LTDVs, with no attempt yet — what the dispatch tick
 /// sees. `base_path` becomes the function-version override
 /// (`FunctionRegister::base_path`).
@@ -128,31 +112,9 @@ pub(crate) async fn seed_ready_lfr(
         .await
 }
 
-/// The same publisher, dispatched: the LFR plus a Scheduled attempt carrying
-/// its stamped `base_path`.
-pub(crate) async fn seed_dispatched_run(
-    db: &TdPool,
-    project_id: ProjectId,
-    collection: &CollectionDB,
-    name: &str,
-    base_path: Option<BasePath>,
-) -> Result<PhysicalFunctionRunDB, TdError> {
-    let (func, exec, trx) = seed_run_prelude(db, project_id, collection, name, base_path).await?;
-    db.scoped(project_id)
-        .seed()
-        .physical_function_run(
-            collection,
-            &func,
-            &exec,
-            &trx,
-            &LogicalFunctionRunStatus::Scheduled,
-        )
-        .await
-}
-
-/// A publisher executed and dispatched by a real tick, in a new project: its
+/// A transformer executed and dispatched by a real tick, in a new project: its
 /// one attempt is Dispatched with a worker, its pod not up yet.
-pub(crate) async fn dispatched_publisher(
+pub(crate) async fn dispatched_transformer(
     db: &TdPool,
     collection: &str,
     function: &str,

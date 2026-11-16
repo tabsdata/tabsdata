@@ -192,8 +192,7 @@ mod last_tests {
     use td_objects::dxo::collection::{CollectionDB, CollectionInsertDB};
     use td_objects::dxo::function::{FunctionDBWithNames, FunctionRegister};
     use td_objects::types::basic::{
-        AtTime, BundleId, CollectionLabel, CollectionName, CollectionVersionId, Decorator,
-        FunctionName, ReuseFrozen, UserId,
+        AtTime, CollectionLabel, CollectionName, CollectionVersionId, UserId,
     };
     use td_objects::types::label::Label;
 
@@ -208,26 +207,7 @@ mod last_tests {
             .collection(&CollectionName::try_from("c").unwrap(), &UserId::admin())
             .await
             .unwrap();
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FunctionName::try_from("f").unwrap(),
-            description: "d".try_into().unwrap(),
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into().unwrap(),
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "rv".try_into().unwrap(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("f", &[]);
         let function = scoped.seed().function(&first, &create).await.unwrap();
 
         let same_instant = LockInstant::asserted(*first.interval.valid_from);

@@ -52,7 +52,7 @@ fn kubernetes(db: &TdPool) -> (Services, InMemoryOrchestratorMessageQueue) {
     )
 }
 
-/// A publisher with a run on its way to a pod and a running cron trigger.
+/// A transformer with a run on its way to a pod and a running cron trigger.
 async fn running(db: &TdPool) -> Result<(ProjectId, ExecutionResponse), TdError> {
     let p = db.seed().test_project().await?;
     let seeded = db

@@ -110,12 +110,11 @@ mod tests {
     use td_objects::dxo::function::FunctionDB;
     use td_objects::dxo::function::FunctionPatchDB;
     use td_objects::dxo::function::FunctionRegister;
+    use td_objects::types::basic::FunctionVersionId;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, FunctionRuntimeValues, ProjectId,
-        TableNameDto, UserId,
+        AccessTokenId, BundleId, CollectionName, ProjectId, TableNameDto, UserId,
     };
     use td_objects::types::basic::{CollectionIdName, FunctionIdName};
-    use td_objects::types::basic::{FunctionVersionId, ReuseFrozen};
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
     use td_queries::test_utils::{commit_topology_write, topology_write};
@@ -139,26 +138,10 @@ mod tests {
         function_name: &str,
     ) -> FunctionDB {
         let register = FunctionRegister {
-            child_functions: None,
-            name: function_name.try_into().unwrap(),
-            description: "seed".try_into().unwrap(),
-            bundle_id: BundleId::default(),
-            snippet: "seed snippet".try_into().unwrap(),
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
             tables: Some(vec![
                 TableNameDto::try_from(format!("{function_name}_t")).unwrap(),
             ]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv").unwrap(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(function_name, &[])
         };
         db.scoped(project_id)
             .seed()
@@ -480,26 +463,7 @@ mod tests {
         let p = db.seed().test_project().await?;
         let collection = seed_collection_helper(&db, p.project_id, "c0").await;
         let owner = seed_function_in(&db, p.project_id, &collection, "owner_fn").await;
-        let register = FunctionRegister {
-            child_functions: None,
-            name: "child_fn".try_into()?,
-            description: "seed".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "seed snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("a")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let register = FunctionRegister::transformer("child_fn", &["a"]);
         let parent = db
             .scoped(p.project_id)
             .seed()

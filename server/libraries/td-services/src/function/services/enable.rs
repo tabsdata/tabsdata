@@ -100,11 +100,9 @@ mod tests {
     use td_objects::dxo::trigger::TriggerDB;
     use td_objects::dxo::worker::WorkerDB;
     use td_objects::types::basic::TableType;
-    use td_objects::types::basic::{
-        AccessTokenId, Decorator, Enabled, FunctionRuntimeValues, TableNameDto, UserId,
-    };
+    use td_objects::types::basic::{AccessTokenId, Enabled, TableNameDto, UserId};
     use td_objects::types::basic::{AtTime, CollectionIdName, FunctionIdName};
-    use td_objects::types::basic::{BundleId, CollectionName, ReuseFrozen};
+    use td_objects::types::basic::{BundleId, CollectionName};
     use td_objects::types::basic::{FunctionId, FunctionName, FunctionType, ProjectId};
     use td_objects::types::composed::{TableDependencyDto, TableTriggerDto};
     use td_queries::Queries;
@@ -191,29 +189,7 @@ mod tests {
             .await?;
 
         // dummy to allow for triggers and dependencies to exist
-        let dummy = FunctionRegister {
-            child_functions: None,
-            name: "dummy_foo".try_into()?,
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![
-                TableNameDto::try_from("dummy_1")?,
-                TableNameDto::try_from("dummy_2")?,
-            ]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let dummy = FunctionRegister::transformer("dummy_foo", &["dummy_1", "dummy_2"]);
 
         let _dummy_function = db
             .scoped(p.project_id)
@@ -222,24 +198,12 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "foo".try_into()?,
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
             enabled: Some(enabled),
             workers: workers.clone(),
+            ..FunctionRegister::transformer("foo", &[])
         };
 
         let created_function = db
@@ -371,24 +335,12 @@ mod tests {
             None => None,
         };
         Ok(FunctionRegister {
-            child_functions: children,
-            name: name.try_into()?,
-            description: "a function".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "a snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
             tables: Some(vec![TableNameDto::try_from(table.as_str())?]),
-            table_types: None,
             parent_tables,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
             enabled: Some(enabled),
-            workers: None,
+            child_functions: children,
+            ..FunctionRegister::transformer(name, &[])
         })
     }
 

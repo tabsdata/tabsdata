@@ -669,17 +669,8 @@ async fn only_the_submitter_or_a_manager_cancels(db: TdPool) {
 }
 
 #[td_test::test(db)]
-async fn the_supervisor_refuses_probes_and_overdue_ones_time_out(db: TdPool) {
+async fn overdue_probes_time_out(db: TdPool) {
     let project = project_with_source(&db).await;
-    let supervisor = services(&db, Orchestrator::Supervisor);
-    let refused = submit(&supervisor, admin(), project, submit_of(ProbeKind::Check))
-        .await
-        .unwrap();
-    dispatch(&supervisor).await;
-    let read = read_probe(&supervisor, project, refused.probe_id).await;
-    assert_eq!(read.status, ProbeStatus::Failed);
-    assert_eq!(read.error.unwrap()["code"], "unsupported");
-
     let services = services(&db, Orchestrator::Kubernetes);
     let stuck = submit(&services, admin(), project, submit_of(ProbeKind::Check))
         .await
@@ -1662,17 +1653,9 @@ fn a_refresh_waits_twice_as_long_after_each_failure_up_to_the_cap() {
 }
 
 #[td_test::test(db)]
-async fn without_an_interval_or_on_the_supervisor_nothing_is_scheduled(db: TdPool) {
+async fn without_an_interval_nothing_is_scheduled(db: TdPool) {
     project_with_source(&db).await;
     dispatch(&services(&db, Orchestrator::Kubernetes)).await;
-    let supervisor = Services {
-        catalog_config: Ctx::new(CatalogConfig {
-            refresh_interval: Some(std::time::Duration::from_secs(60)),
-            ..CatalogConfig::default()
-        }),
-        ..services(&db, Orchestrator::Supervisor).services
-    };
-    dispatch(&supervisor).await;
     assert!(requesters(&db).await.is_empty());
 }
 

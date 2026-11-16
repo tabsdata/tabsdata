@@ -45,10 +45,8 @@ mod tests {
     use td_error::TdError;
     use td_objects::dxo::crudl::{ListParams, RequestContext};
     use td_objects::dxo::function::FunctionRegister;
-    use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, FunctionName, UserId,
-    };
-    use td_objects::types::basic::{CollectionIdName, ReuseFrozen};
+    use td_objects::types::basic::CollectionIdName;
+    use td_objects::types::basic::{AccessTokenId, CollectionName, FunctionName, UserId};
     use td_queries::test_utils::SeedEntry;
 
     #[td_test::test(db)]
@@ -60,52 +58,14 @@ mod tests {
             .collection(&CollectionName::try_from("collection")?, &UserId::admin())
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("function_1", &[]);
         let _ = db
             .scoped(p.project_id)
             .seed()
             .function(&collection, &create)
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "function_2".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("function_2", &[]);
         let _ = db
             .scoped(p.project_id)
             .seed()

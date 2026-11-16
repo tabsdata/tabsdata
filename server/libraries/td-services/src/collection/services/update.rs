@@ -226,12 +226,11 @@ mod tests {
     use td_objects::dxo::function::{FunctionDB, FunctionRegister};
     use td_objects::dxo::function_upload::FunctionUpload;
     use td_objects::dxo::topology::ProjectTopologyDB;
+    use td_objects::types::basic::CollectionIdName;
     use td_objects::types::basic::{
-        AccessTokenId, AtTime, BasePath, CollectionName, Decorator, Description, FunctionName,
-        FunctionRuntimeValues, FunctionStatus, GroupName, ProjectId, TextRevision, UserId,
-        UserLabel, UserName,
+        AccessTokenId, AtTime, BasePath, CollectionName, Description, FunctionName, FunctionStatus,
+        GroupName, ProjectId, TextRevision, UserId, UserLabel, UserName,
     };
-    use td_objects::types::basic::{CollectionIdName, ReuseFrozen};
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
 
@@ -503,24 +502,8 @@ mod tests {
         let bundle = context.clone().upload_function(request).await?.data;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "artifact_fn".try_into()?,
-            description: "description".try_into()?,
             bundle_id: bundle.id,
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("artifact_fn", &[])
         };
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(

@@ -62,7 +62,6 @@ mod tests {
     use td_objects::dxo::function::{
         FunctionParam, FunctionPatchInsertDB, FunctionRegister, FunctionUpdate,
     };
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
         AccessTokenId, BundleId, CollectionName, Decorator, Description, FunctionName,
         FunctionRuntimeValues, FunctionStatus, FunctionVersionId, Snippet, UserId,
@@ -83,24 +82,10 @@ mod tests {
         let t0 = AtTime::now();
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_1", &[])
         };
         let _ = db
             .scoped(p.project_id)
@@ -174,24 +159,10 @@ mod tests {
 
         // Re-create function_1 — a different function than the first one.
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
             description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
             runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_1", &[])
         };
         let _ = db
             .scoped(p.project_id)
@@ -385,26 +356,7 @@ mod tests {
             .seed()
             .collection(&collection_name, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "publisher".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("publisher", &[]);
         let function = db
             .scoped(p.project_id)
             .seed()

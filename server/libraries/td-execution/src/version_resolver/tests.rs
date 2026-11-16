@@ -16,11 +16,10 @@ use td_objects::dxo::logical::LogicalTableDataVersionInsertDB;
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDB;
 use td_objects::dxo::table::TableDB;
 use td_objects::types::basic::LogicalFunctionRunStatus;
-use td_objects::types::basic::ReuseFrozen;
 use td_objects::types::basic::Trigger;
 use td_objects::types::basic::{
-    BundleId, CollectionName, Decorator, LogicalFunctionRunId, Private, ProjectId, TableName,
-    TableNameDto, TransactionKey, UserId,
+    CollectionName, LogicalFunctionRunId, Private, ProjectId, TableName, TableNameDto,
+    TransactionKey, UserId,
 };
 use td_queries::Queries;
 use td_queries::test_utils::SeedEntry;
@@ -55,24 +54,8 @@ async fn seed_ftdv_timeline(
 
     let table_name = TableNameDto::try_from("t0").unwrap();
     let create = FunctionRegister {
-        child_functions: None,
-        name: "f0".try_into().unwrap(),
-        description: "d".try_into().unwrap(),
-        bundle_id: BundleId::default(),
-        snippet: "s".try_into().unwrap(),
-        decorator: Decorator::Publisher,
-        connector: None,
-        connection: None,
-        base_path: None,
-        dependencies: None,
-        triggers: None,
         tables: vec![table_name.clone()].into(),
-        table_types: None,
-        parent_tables: None,
-        runtime_values: "rt".try_into().unwrap(),
-        reuse_frozen_tables: ReuseFrozen::FALSE,
-        enabled: None,
-        workers: None,
+        ..FunctionRegister::transformer("f0", &[])
     };
     let function = db
         .scoped(p.project_id)
@@ -381,26 +364,7 @@ async fn test_resolve_logical_new_no_prior_execution(db: TdPool) -> Result<(), T
 async fn test_resolve_logical_new_downstream_consumer(db: TdPool) -> Result<(), TdError> {
     let (collection, _publisher, table_id, ltdvs) = seed_ftdv_timeline(&db, 2).await;
 
-    let consumer_create = FunctionRegister {
-        child_functions: None,
-        name: "c0".try_into()?,
-        description: "d".try_into()?,
-        bundle_id: BundleId::default(),
-        snippet: "s".try_into()?,
-        decorator: Decorator::Publisher,
-        connector: None,
-        connection: None,
-        base_path: None,
-        dependencies: None,
-        triggers: None,
-        tables: vec![TableNameDto::try_from("c0_out")?].into(),
-        table_types: None,
-        parent_tables: None,
-        runtime_values: "rt".try_into()?,
-        reuse_frozen_tables: ReuseFrozen::FALSE,
-        enabled: None,
-        workers: None,
-    };
+    let consumer_create = FunctionRegister::transformer("c0", &["c0_out"]);
     let consumer = db
         .scoped(collection.project_id)
         .seed()
@@ -457,24 +421,8 @@ async fn test_resolve_logical_partition_isolation(db: TdPool) -> Result<(), TdEr
 
     let table_b_name = TableNameDto::try_from("table_b")?;
     let table_b_create = FunctionRegister {
-        child_functions: None,
-        name: "f_b".try_into()?,
-        description: "d".try_into()?,
-        bundle_id: BundleId::default(),
-        snippet: "s".try_into()?,
-        decorator: Decorator::Publisher,
-        connector: None,
-        connection: None,
-        base_path: None,
-        dependencies: None,
-        triggers: None,
         tables: vec![table_b_name.clone()].into(),
-        table_types: None,
-        parent_tables: None,
-        runtime_values: "rt".try_into()?,
-        reuse_frozen_tables: ReuseFrozen::FALSE,
-        enabled: None,
-        workers: None,
+        ..FunctionRegister::transformer("f_b", &[])
     };
     let function_b = db
         .scoped(collection.project_id)

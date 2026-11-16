@@ -62,9 +62,8 @@ mod tests {
     use td_objects::dxo::function::FunctionRegister;
     use td_objects::dxo::table::TableDB;
     use td_objects::types::basic::{
-        AccessTokenId, AtTime, BundleId, CollectionIdName, CollectionName, Decorator,
-        FunctionRuntimeValues, LogicalFunctionRunStatus, ReuseFrozen, TableIdName, TableNameDto,
-        TransactionKey, UserId,
+        AccessTokenId, AtTime, CollectionIdName, CollectionName, LogicalFunctionRunStatus,
+        TableIdName, TransactionKey, UserId,
     };
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
@@ -78,26 +77,7 @@ mod tests {
             .seed()
             .collection(&collection_name, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "publisher".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t0")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("publisher", &["t0"]);
         let function = db
             .scoped(p.project_id)
             .seed()

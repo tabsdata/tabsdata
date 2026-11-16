@@ -449,8 +449,8 @@ mod tests {
     use td_objects::dxo::table::TableDB;
     use td_objects::test_utils::transitions::path;
     use td_objects::types::basic::{
-        BundleId, CollectionName, Decorator, DependencyPos, LogicalFunctionRunInputId,
-        LogicalTableDataVersionId, ReuseFrozen, TableNameDto, TransactionKey, UserId, VersionPos,
+        CollectionName, DependencyPos, LogicalFunctionRunInputId, LogicalTableDataVersionId,
+        TableNameDto, TransactionKey, UserId, VersionPos,
     };
     use td_objects::types::composed::TableDependencyDto;
 
@@ -467,24 +467,9 @@ mod tests {
             .await?;
         let register = |name: &str, dependencies, tables| -> Result<FunctionRegister, TdError> {
             Ok(FunctionRegister {
-                child_functions: None,
-                name: name.try_into()?,
-                description: "d".try_into()?,
-                bundle_id: BundleId::default(),
-                snippet: "s".try_into()?,
-                decorator: Decorator::Publisher,
-                connector: None,
-                connection: None,
-                base_path: None,
                 dependencies,
-                triggers: None,
                 tables,
-                table_types: None,
-                parent_tables: None,
-                runtime_values: "r".try_into()?,
-                reuse_frozen_tables: ReuseFrozen::FALSE,
-                enabled: None,
-                workers: None,
+                ..FunctionRegister::transformer(name, &[])
             })
         };
         let producer = db

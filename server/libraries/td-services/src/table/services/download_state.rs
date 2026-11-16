@@ -122,10 +122,8 @@ mod tests {
     use td_objects::dxo::crudl::{AtTimeParam, RequestContext};
     use td_objects::dxo::function::{FunctionRegister, FunctionVersionParam};
     use td_objects::system::TD_FN_STATE_PREFIX;
-    use td_objects::types::basic::{AccessTokenId, ReuseFrozen};
-    use td_objects::types::basic::{
-        AtTime, BundleId, CollectionName, Decorator, TableNameDto, UserId,
-    };
+    use td_objects::types::basic::AccessTokenId;
+    use td_objects::types::basic::{AtTime, CollectionName, TableNameDto, UserId};
     use td_queries::test_utils::SeedEntry;
 
     #[td_test::test(db, flavor = "multi_thread", worker_threads = 1)]
@@ -144,24 +142,10 @@ mod tests {
         let triggers = None;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies,
             triggers,
             tables: Some(created_tables.clone()),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin", &[])
         };
         let function = db
             .scoped(p.project_id)

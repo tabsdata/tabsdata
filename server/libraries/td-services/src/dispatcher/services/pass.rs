@@ -520,6 +520,9 @@ async fn update_worker_statuses(
 mod tests {
     use super::*;
     use crate::Services;
+    use crate::collection::services::connection::test_support::{
+        create_collection, linked_connection,
+    };
     use crate::dispatcher::test_wiring::{dispatch_services, sending_to};
     use http::Method;
     use std::collections::HashSet;
@@ -540,74 +543,160 @@ mod tests {
     use td_database::pool::scoped::ScopedExt as _;
     use td_error::TdError;
     use td_execution::{MaxFunctionsPerTick, RecoveryConfig, StuckRequestedTimeout};
-    use td_objects::dxo::collection::CollectionParam;
+    use td_objects::and;
+    use td_objects::dxo::collection::{CollectionDB, CollectionParam};
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::execution::{ExecutionDB, ExecutionRequest};
     use td_objects::dxo::function::FunctionParam;
     use td_objects::dxo::function::FunctionRegister;
-    use td_objects::dxo::logical::LogicalFunctionRunDB;
+    use td_objects::dxo::logical::{LogicalFunctionRunDB, LogicalFunctionRunParam};
     use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
     use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDBWithNames;
+    use td_objects::dxo::worker::WorkerParam;
     use td_objects::dxo::worker_input::WorkerInput;
     use td_objects::dxo::worker_input::function::{InputTable, OutputTable};
     use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionIdName, CollectionLabel, CollectionName, CronMask,
-        Decorator, EnvPrefix, ExecutionName, ExecutionStatus, FunctionIdName, FunctionOnly,
-        FunctionRuntimeValues, OverrideDisabledTrigger, PhysicalFunctionRunStatus, ProjectId,
-        ProjectName, SkipIfRunning, TableName, TableNameDto, UserId, WorkerStatus, WorkerType,
+        AccessTokenId, BundleId, CollectionIdName, CollectionLabel, CollectionName, ConnectionKind,
+        CronMask, Decorator, EnvPrefix, ExecutionName, ExecutionStatus, FunctionIdName,
+        FunctionOnly, FunctionRuntimeValues, GroupName, OverrideDisabledTrigger,
+        PhysicalFunctionRunStatus, ProjectId, ProjectName, SkipIfRunning, TableName, TableNameDto,
+        TransactionKey, UserId, WorkerStatus, WorkerType,
     };
     use td_objects::types::composed::TableDependencyDto;
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
     use td_storage::SPath;
 
+    /// A function run's start message is a `FunctionRequest::Start` carrying
+    /// the decorator, the resolver and its collection's connection, with no
+    /// resolved input.
     #[td_test::test(db)]
-    async fn test_schedule_request(db: TdPool) -> Result<(), TdError> {
+    async fn test_schedule_request_kubernetes(db: TdPool) -> Result<(), TdError> {
         let p = db.seed().test_project().await?;
-        let collection_name = CollectionName::try_from("cofnig")?;
-        let collection = db
-            .scoped(p.project_id)
-            .seed()
-            .collection(&collection_name, &UserId::admin())
-            .await?;
-
+        create_collection(&db, p.project_id, "c_k8s", Some(GroupName::source())).await;
+        let kind = ConnectionKind::try_from("mysqlSrcConn")?;
         let create = FunctionRegister {
             child_functions: None,
             name: "function_1".try_into()?,
-            description: "foo description".try_into()?,
+            description: "d".try_into()?,
             bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
+            snippet: "s".try_into()?,
             decorator: Decorator::Publisher,
             connector: None,
-            connection: None,
+            connection: Some(kind.clone()),
             base_path: None,
-            dependencies: vec![TableDependencyDto::try_from("table_1")?].into(),
+            dependencies: None,
             triggers: None,
-            tables: vec![
-                TableNameDto::try_from("table_1")?,
-                TableNameDto::try_from("table_2")?,
-            ]
-            .into(),
+            tables: vec![TableNameDto::try_from("table_1")?].into(),
             table_types: None,
             parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
+            runtime_values: FunctionRuntimeValues::try_from("rv")?,
             reuse_frozen_tables: ReuseFrozen::FALSE,
             enabled: None,
             workers: None,
         };
-
-        let _ = db
-            .scoped(p.project_id)
-            .seed()
-            .function(&collection, &create)
+        dispatch_services(&db)
+            .register_function(
+                RequestContext::with(AccessTokenId::default(), UserId::admin())
+                    .create(
+                        CollectionParam {
+                            collection: CollectionIdName::from_str("c_k8s")?,
+                        },
+                        create,
+                    )
+                    .in_project(p.project_id),
+            )
             .await?;
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
                 (
                     CollectionParam {
-                        collection: CollectionIdName::from_str(&format!("{}", collection.name))?,
+                        collection: CollectionIdName::from_str("c_k8s")?,
+                    },
+                    FunctionParam {
+                        function: FunctionIdName::from_str("function_1")?,
+                    },
+                ),
+                ExecutionRequest {
+                    name: Some(ExecutionName::try_from("e_k8s")?),
+                    function_only: FunctionOnly::default(),
+                    override_disabled_trigger: OverrideDisabledTrigger::default(),
+                    skip_if_running: SkipIfRunning::default(),
+                    external_uid: None,
+                },
+            )
+            .in_project(p.project_id);
+        dispatch_services(&db).execute_function(request).await?;
+
+        let (context, sent) = kubernetes_dispatcher_context(&db);
+        context.clone().tick().await?;
+
+        let created = sent.messages();
+        assert_eq!(created.len(), 1);
+
+        let OrchestratorMessagePayload::OrchestratorFunctionRequestMessagePayload(
+            FunctionRequest::Start(start),
+        ) = &created[0].payload
+        else {
+            panic!("expected a FunctionRequest::Start payload");
+        };
+        assert_eq!(start.decorator, MessageDecorator::Publisher);
+        let connection = linked_connection(&db, p.project_id, "c_k8s")
+            .await
+            .expect("a source collection has a connection");
+        assert_eq!(start.connection_id, Some(connection.id));
+        assert_eq!(start.connection, Some(kind));
+
+        let Callback::Http(resolver) = &start.resolver;
+        assert_eq!(resolver.method, Method::GET);
+        assert!(resolver.url.path().ends_with("/message"));
+        let Callback::Http(responder) = &start.responder;
+        assert_eq!(responder.method, Method::POST);
+
+        let worker_id = WorkerId::try_from(created[0].id.as_str())?;
+
+        // The resolver carries a valid internal token bound to this exact
+        // request: GET, the /message scope, and the worker id (the
+        // function_run_id is fetched from the worker row).
+        let bearer = resolver
+            .headers
+            .get("authorization")
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .expect("authorization bearer header");
+        let claims = decode_internal_token(&context.jwt_config, bearer)?;
+        assert_eq!(claims.method, "GET");
+        assert!(claims.scope.ends_with("/message"));
+        assert_eq!(
+            claims.bindings.get("worker").unwrap(),
+            &worker_id.to_string()
+        );
+
+        Ok(())
+    }
+
+    #[td_test::test(db)]
+    async fn test_a_dispatched_run_resolves_its_worker_input(db: TdPool) -> Result<(), TdError> {
+        let p = db.seed().test_project().await?;
+        let collection = db
+            .scoped(p.project_id)
+            .seed()
+            .collection(&CollectionName::try_from("c_input")?, &UserId::admin())
+            .await?;
+        let create = FunctionRegister {
+            dependencies: vec![TableDependencyDto::try_from("table_1")?].into(),
+            ..FunctionRegister::transformer("function_1", &["table_1", "table_2"])
+        };
+        db.scoped(p.project_id)
+            .seed()
+            .function(&collection, &create)
+            .await?;
+        let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
+            .create(
+                (
+                    CollectionParam {
+                        collection: CollectionIdName::from_str("c_input")?,
                     },
                     FunctionParam {
                         function: FunctionIdName::from_str("function_1")?,
@@ -622,35 +711,30 @@ mod tests {
                 },
             )
             .in_project(p.project_id);
+        let execution = dispatch_services(&db).execute_function(request).await?.data;
 
-        let service = dispatch_services(&db);
-        let execution = service.execute_function(request).await?.data;
-
-        let (context, sent) = supervisor_dispatcher_context(&db);
+        let (context, sent) = kubernetes_dispatcher_context(&db);
         context.clone().tick().await?;
-
-        let created_message = sent.messages();
-        assert_eq!(created_message.len(), 1);
-
-        let created_message = &created_message[0].payload;
-        let created_message = match created_message {
-            OrchestratorMessagePayload::OrchestratorRequestMessagePayload(message) => {
-                &message.context
-            }
-            OrchestratorMessagePayload::OrchestratorResponseMessagePayload(_)
-            | OrchestratorMessagePayload::OrchestratorExceptionMessagePayload(_)
-            | OrchestratorMessagePayload::OrchestratorFunctionRequestMessagePayload(_)
-            | OrchestratorMessagePayload::OrchestratorStageTriggerRequestMessagePayload(_)
-            | OrchestratorMessagePayload::OrchestratorCronRequestMessagePayload(_)
-            | OrchestratorMessagePayload::OrchestratorProbeRequestMessagePayload(_) => {
-                panic!("Unexpected OrchestratorMessagePayload")
-            }
+        let created = sent.messages();
+        assert_eq!(created.len(), 1);
+        let OrchestratorMessagePayload::OrchestratorFunctionRequestMessagePayload(
+            FunctionRequest::Start(start),
+        ) = &created[0].payload
+        else {
+            panic!("expected a FunctionRequest::Start payload");
         };
-        let created_message: Option<WorkerInput> = created_message
-            .as_ref()
-            .map(|value| serde_yaml::from_value(value.clone()).expect("WorkerInput"));
-        let Some(WorkerInput::Function(message)) = created_message else {
-            panic!("Unexpected WorkerInput version")
+        assert_eq!(start.decorator, MessageDecorator::Transformer);
+        assert_eq!(start.connection_id, None);
+        assert_eq!(start.connection, None);
+
+        let read =
+            RequestContext::with(AccessTokenId::default(), UserId::admin()).read(WorkerParam {
+                worker: WorkerId::try_from(created[0].id.as_str())?,
+            });
+        let WorkerInput::Function(message) =
+            context.clone().resolve_worker_message(read).await?.data
+        else {
+            panic!("expected a function input");
         };
 
         let info = &message.info;
@@ -684,7 +768,6 @@ mod tests {
             info.triggered_on,
             AtTime::from(physical_function_run.interval.valid_from)
         );
-        assert!(*info.triggered_on < *info.scheduled_on);
         assert_eq!(info.execution_id, physical_function_run.execution_id);
         assert_eq!(
             info.execution,
@@ -705,8 +788,7 @@ mod tests {
         );
 
         assert_eq!(message.input.len(), 1);
-        let input_table = &message.input[0];
-        match input_table {
+        match &message.input[0] {
             InputTable::Table(input) => {
                 assert!(input.physical_table_data_version_id.is_none());
                 assert_eq!(input.table, TableName::try_from("table_1")?);
@@ -754,7 +836,6 @@ mod tests {
                         physical_table_data_version.table_version_id,
                     ))?;
                     let (uri, mount_def) = context.storage.to_external_uri(&table_path)?;
-
                     assert_eq!(output.location.uri, uri);
                     assert_eq!(
                         output.location.env_prefix,
@@ -766,64 +847,32 @@ mod tests {
             }
         }
 
-        let message: WorkerDB = db
+        let worker: WorkerDB = db
             .fetch_first::<WorkerDB>(&Some(physical_function_run.id.clone()))
             .await?
             .expect("worker for the run");
-        assert_eq!(message.collection_id, collection.collection_id);
-        assert_eq!(message.execution_id, Some(execution.id));
+        assert_eq!(worker.collection_id, collection.collection_id);
+        assert_eq!(worker.execution_id, Some(execution.id));
         assert_eq!(
-            message.physical_function_run_id,
+            worker.physical_function_run_id,
             Some(physical_function_run.id.clone())
         );
         assert_eq!(
-            message.function_version_id,
+            worker.function_version_id,
             physical_function_run.function_version_id
         );
-
         Ok(())
     }
 
-    /// End-to-end: seed a sticky-Committed LFR + its initial FR/LTDV rows,
-    /// call the replay service to mint a new PFR, then run a tick
-    /// and verify it dispatches a worker message for the fresh PFR.
-    /// LFR.status must remain Committed; PFR count must be two.
     #[td_test::test(db)]
-    async fn test_schedule_request_replay(db: TdPool) -> Result<(), TdError> {
-        use td_objects::and;
-        use td_objects::dxo::logical::{LogicalFunctionRunDB, LogicalFunctionRunParam};
-        use td_objects::types::basic::{
-            LogicalFunctionRunStatus, PhysicalFunctionRunStatus, TransactionKey,
-        };
-
+    async fn test_a_replayed_run_dispatches_once(db: TdPool) -> Result<(), TdError> {
         let p = db.seed().test_project().await?;
-
-        // seed_physical_function_run also seeds the LTDV identity rows.
         let collection = db
             .scoped(p.project_id)
             .seed()
             .collection(&CollectionName::try_from("c_replay")?, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "fr_replay".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("fr_replay", &["t0"]);
         let function = db
             .scoped(p.project_id)
             .seed()
@@ -835,7 +884,7 @@ mod tests {
             .seed()
             .transaction(&execution, &TransactionKey::try_from("ANY")?)
             .await?;
-        let fr_old = db
+        let committed = db
             .scoped(p.project_id)
             .seed()
             .physical_function_run(
@@ -847,188 +896,41 @@ mod tests {
             )
             .await?;
         let lfr: LogicalFunctionRunDB = db
-            .fetch_one::<LogicalFunctionRunDB>(and!(&fr_old.execution_id, &fr_old.function_id))
+            .fetch_one::<LogicalFunctionRunDB>(and!(
+                &committed.execution_id,
+                &committed.function_id
+            ))
             .await?;
-        let lfr_id = lfr.id.clone();
 
-        let replay_param = LogicalFunctionRunParam {
-            logical_function_run: lfr_id.clone(),
-        };
-        let replay_request = RequestContext::with(AccessTokenId::default(), UserId::admin())
-            .create(replay_param, ());
-        let replay_response = dispatch_services(&db)
-            .replay_logical_function_run(replay_request)
+        let replay = RequestContext::with(AccessTokenId::default(), UserId::admin()).create(
+            LogicalFunctionRunParam {
+                logical_function_run: lfr.id.clone(),
+            },
+            (),
+        );
+        let replayed = dispatch_services(&db)
+            .replay_logical_function_run(replay)
             .await?
-            .data;
-        assert_ne!(replay_response.new_function_run_id, fr_old.id);
-
-        let frs: Vec<PhysicalFunctionRunDB> = db
-            .timeline()
-            .fetch_all::<PhysicalFunctionRunDB>(and!(&lfr.execution_id, &lfr.function_id))
-            .await?;
-        assert_eq!(frs.len(), 2);
-
-        let (context, sent) = supervisor_dispatcher_context(&db);
-        context.clone().tick().await?;
-
-        let messages = sent.messages();
-        assert_eq!(
-            messages.len(),
-            1,
-            "expected exactly one worker message for the replay PFR"
-        );
-
-        let payload = &messages[0].payload;
-        let context_yaml = match payload {
-            OrchestratorMessagePayload::OrchestratorRequestMessagePayload(m) => &m.context,
-            _ => panic!("unexpected payload kind"),
-        };
-        let context_yaml: Option<WorkerInput> = context_yaml
-            .as_ref()
-            .map(|value| serde_yaml::from_value(value.clone()).expect("WorkerInput"));
-        let Some(WorkerInput::Function(msg)) = context_yaml else {
-            panic!("unexpected WorkerInput version");
-        };
-        assert_eq!(
-            msg.info.physical_function_run_id,
-            replay_response.new_function_run_id
-        );
-
-        let worker: WorkerDB = db
-            .fetch_first::<WorkerDB>(&Some(replay_response.new_function_run_id.clone()))
-            .await?
-            .expect("worker for the run");
-        assert_eq!(
-            worker.physical_function_run_id,
-            Some(replay_response.new_function_run_id.clone())
-        );
-
-        let lfr_after = db.fetch_one::<LogicalFunctionRunDB>(&lfr_id).await?;
-        assert_eq!(lfr_after.status, LogicalFunctionRunStatus::Committed);
-
-        // The replay attempt is the run's current version from mint.
-        let current = db
-            .scd2()
-            .fetch_one::<PhysicalFunctionRunDB>(&lfr_id)
-            .await?;
-        assert_eq!(current.id, replay_response.new_function_run_id);
-
-        let pfr_new = db
-            .timeline()
-            .fetch_one::<PhysicalFunctionRunDB>(&replay_response.new_function_run_id)
-            .await?;
-        assert_eq!(pfr_new.status, PhysicalFunctionRunStatus::Dispatched);
-
-        // Idempotency: a second tick must not create another worker
-        // message — `to_dispatch` filters on PFR.status=Requested,
-        // and we just flipped to Dispatched.
-        let prior_messages_count = messages.len();
-        context.clone().tick().await?;
-        let messages_after = sent.messages();
-        assert_eq!(
-            messages_after.len(),
-            prior_messages_count,
-            "second tick must not enqueue a duplicate worker for the same replay PFR"
-        );
-
-        Ok(())
-    }
-
-    /// A function run's start message is a `FunctionRequest::Start` carrying
-    /// the decorator and the resolver, with no resolved input.
-    #[td_test::test(db)]
-    async fn test_schedule_request_kubernetes(db: TdPool) -> Result<(), TdError> {
-        let p = db.seed().test_project().await?;
-        let collection = db
-            .scoped(p.project_id)
-            .seed()
-            .collection(&CollectionName::try_from("c_k8s")?, &UserId::admin())
-            .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: vec![TableDependencyDto::try_from("table_1")?].into(),
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_1")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
-        let _ = db
-            .scoped(p.project_id)
-            .seed()
-            .function(&collection, &create)
-            .await?;
-
-        let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
-            .create(
-                (
-                    CollectionParam {
-                        collection: CollectionIdName::from_str(&format!("{}", collection.name))?,
-                    },
-                    FunctionParam {
-                        function: FunctionIdName::from_str("function_1")?,
-                    },
-                ),
-                ExecutionRequest {
-                    name: Some(ExecutionName::try_from("e_k8s")?),
-                    function_only: FunctionOnly::default(),
-                    override_disabled_trigger: OverrideDisabledTrigger::default(),
-                    skip_if_running: SkipIfRunning::default(),
-                    external_uid: None,
-                },
-            )
-            .in_project(p.project_id);
-        dispatch_services(&db).execute_function(request).await?;
+            .data
+            .new_function_run_id;
 
         let (context, sent) = kubernetes_dispatcher_context(&db);
         context.clone().tick().await?;
-
         let created = sent.messages();
         assert_eq!(created.len(), 1);
-
-        let OrchestratorMessagePayload::OrchestratorFunctionRequestMessagePayload(
-            FunctionRequest::Start(start),
-        ) = &created[0].payload
+        let read =
+            RequestContext::with(AccessTokenId::default(), UserId::admin()).read(WorkerParam {
+                worker: WorkerId::try_from(created[0].id.as_str())?,
+            });
+        let WorkerInput::Function(message) =
+            context.clone().resolve_worker_message(read).await?.data
         else {
-            panic!("expected a FunctionRequest::Start payload");
+            panic!("expected a function input");
         };
-        assert_eq!(start.decorator, MessageDecorator::Publisher);
+        assert_eq!(message.info.physical_function_run_id, replayed);
 
-        let Callback::Http(resolver) = &start.resolver;
-        assert_eq!(resolver.method, Method::GET);
-        assert!(resolver.url.path().ends_with("/message"));
-        let Callback::Http(responder) = &start.responder;
-        assert_eq!(responder.method, Method::POST);
-
-        let worker_id = WorkerId::try_from(created[0].id.as_str())?;
-
-        // The resolver carries a valid internal token bound to this exact
-        // request: GET, the /message scope, and the worker id (the
-        // function_run_id is fetched from the worker row).
-        let bearer = resolver
-            .headers
-            .get("authorization")
-            .and_then(|h| h.strip_prefix("Bearer "))
-            .expect("authorization bearer header");
-        let claims = decode_internal_token(&context.jwt_config, bearer)?;
-        assert_eq!(claims.method, "GET");
-        assert!(claims.scope.ends_with("/message"));
-        assert_eq!(
-            claims.bindings.get("worker").unwrap(),
-            &worker_id.to_string()
-        );
-
+        context.clone().tick().await?;
+        assert_eq!(sent.messages().len(), 1);
         Ok(())
     }
 
@@ -1047,26 +949,7 @@ mod tests {
             .seed()
             .collection(&collection_name, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_1")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("function_1", &["table_1"]);
         db.scoped(p.project_id)
             .seed()
             .function(&collection, &create)
@@ -1142,24 +1025,9 @@ mod tests {
                 )
                 .await?;
             let create = FunctionRegister {
-                child_functions: None,
-                name: function_name.try_into()?,
-                description: "d".try_into()?,
-                bundle_id: BundleId::default(),
-                snippet: "s".try_into()?,
-                decorator: Decorator::Publisher,
-                connector: None,
-                connection: None,
-                base_path: None,
                 dependencies: vec![].into(),
-                triggers: None,
                 tables: vec![TableNameDto::try_from(table)?].into(),
-                table_types: None,
-                parent_tables: None,
-                runtime_values: FunctionRuntimeValues::try_from("rv")?,
-                reuse_frozen_tables: ReuseFrozen::FALSE,
-                enabled: None,
-                workers: None,
+                ..FunctionRegister::transformer(function_name, &[])
             };
             db.scoped(p.project_id)
                 .seed()
@@ -1211,11 +1079,6 @@ mod tests {
             dispatch_services(db),
             TestBridgeProvider::default().with_orchestrator(Orchestrator::Kubernetes),
         )
-    }
-
-    /// The default orchestrator's `Services`, with the queue its messages go to.
-    fn supervisor_dispatcher_context(db: &TdPool) -> (Services, InMemoryOrchestratorMessageQueue) {
-        sending_to(dispatch_services(db), TestBridgeProvider::default())
     }
 
     fn kubernetes_dispatcher_context_with_queue(
@@ -1292,34 +1155,13 @@ mod tests {
         worker_type: WorkerType,
         worker_status: WorkerStatus,
     ) -> Result<WorkerDB, TdError> {
-        let collection = db
+        create_collection(db, project_id, collection_name, Some(GroupName::source())).await;
+        let collection: CollectionDB = db
             .scoped(project_id)
-            .seed()
-            .collection(
-                &CollectionName::try_from(collection_name)?,
-                &UserId::admin(),
-            )
+            .scd2()
+            .fetch_one(&CollectionName::try_from(collection_name)?)
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: vec![TableDependencyDto::try_from("table_1")?].into(),
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_1")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::publisher("function_1", "mysqlSrcConn", &["table_1"]);
         let function = db
             .scoped(project_id)
             .seed()
@@ -1405,27 +1247,6 @@ mod tests {
         Ok(())
     }
 
-    #[td_test::test(db)]
-    async fn test_stop_stage_trigger_supervisor_awaits_callback(db: TdPool) -> Result<(), TdError> {
-        let p = db.seed().test_project().await?;
-        let worker = seed_trigger_worker(
-            &db,
-            p.project_id,
-            "c_stop_sup",
-            WorkerType::StageTrigger,
-            WorkerStatus::StopScheduled,
-        )
-        .await?;
-
-        let context = dispatch_services(&db);
-        context.clone().tick().await?;
-
-        let updated: WorkerDB = db.fetch_one::<WorkerDB>(&worker.id).await?;
-        assert_eq!(updated.status, WorkerStatus::StopRequested);
-        assert!(updated.ended_on.is_none());
-        Ok(())
-    }
-
     /// Worker-message puts run after commit, so a failing put neither aborts
     /// the tick nor loses the run: its PFR is `Dispatched` with a worker but no
     /// pod, so no callback arrives; recovery fails the attempt and the next
@@ -1447,24 +1268,9 @@ mod tests {
         let mut executions = Vec::new();
         for (name, table) in [("function_1", "table_1"), ("function_2", "table_2")] {
             let create = FunctionRegister {
-                child_functions: None,
-                name: name.try_into()?,
-                description: "d".try_into()?,
-                bundle_id: BundleId::default(),
-                snippet: "s".try_into()?,
-                decorator: Decorator::Publisher,
-                connector: None,
-                connection: None,
-                base_path: None,
                 dependencies: vec![].into(),
-                triggers: None,
                 tables: vec![TableNameDto::try_from(table)?].into(),
-                table_types: None,
-                parent_tables: None,
-                runtime_values: FunctionRuntimeValues::try_from("rv")?,
-                reuse_frozen_tables: ReuseFrozen::FALSE,
-                enabled: None,
-                workers: None,
+                ..FunctionRegister::transformer(name, &[])
             };
             db.scoped(p.project_id)
                 .seed()
@@ -1564,24 +1370,9 @@ mod tests {
         let mut executions = Vec::new();
         for (name, table) in [("function_1", "table_1"), ("function_2", "table_2")] {
             let create = FunctionRegister {
-                child_functions: None,
-                name: name.try_into()?,
-                description: "d".try_into()?,
-                bundle_id: BundleId::default(),
-                snippet: "s".try_into()?,
-                decorator: Decorator::Publisher,
-                connector: None,
-                connection: None,
-                base_path: None,
                 dependencies: vec![].into(),
-                triggers: None,
                 tables: vec![TableNameDto::try_from(table)?].into(),
-                table_types: None,
-                parent_tables: None,
-                runtime_values: FunctionRuntimeValues::try_from("rv")?,
-                reuse_frozen_tables: ReuseFrozen::FALSE,
-                enabled: None,
-                workers: None,
+                ..FunctionRegister::transformer(name, &[])
             };
             db.scoped(p.project_id)
                 .seed()

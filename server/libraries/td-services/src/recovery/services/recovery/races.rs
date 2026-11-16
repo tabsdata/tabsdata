@@ -7,7 +7,7 @@
 
 use super::{apply_project, take_recovery_snapshot};
 use crate::recovery::{RecoveryActions, classify_divergence};
-use crate::tests::fixtures::dispatched_publisher;
+use crate::tests::fixtures::dispatched_transformer;
 use std::collections::HashSet;
 use std::time::Duration;
 use ta_services::ctx_service::ReqCtx;
@@ -92,7 +92,7 @@ async fn apply(
 async fn test_a_start_reported_after_the_judgement_keeps_the_attempt(
     db: TdPool,
 ) -> Result<(), TdError> {
-    let (project, attempt) = dispatched_publisher(&db, COLLECTION, FUNCTION).await?;
+    let (project, attempt) = dispatched_transformer(&db, COLLECTION, FUNCTION).await?;
     let actions = judged(&db, &AtTime::now(), &WorkloadObservation::default()).await?;
     assert_eq!(actions.fn_actions.len(), 1, "judged missing");
 
@@ -116,7 +116,7 @@ async fn test_a_start_reported_after_the_judgement_keeps_the_attempt(
 /// when the verdict is written, never before the attempt started.
 #[td_test::test(db)]
 async fn test_a_failed_attempt_ends_after_it_started(db: TdPool) -> Result<(), TdError> {
-    let (project, attempt) = dispatched_publisher(&db, COLLECTION, FUNCTION).await?;
+    let (project, attempt) = dispatched_transformer(&db, COLLECTION, FUNCTION).await?;
     let tick = AtTime::now();
     tokio::time::sleep(Duration::from_millis(20)).await;
     let started_on = started(&db, &attempt).await?;
@@ -136,7 +136,7 @@ async fn test_a_failed_attempt_ends_after_it_started(db: TdPool) -> Result<(), T
 /// long ago the run was dispatched.
 #[td_test::test(db)]
 async fn test_a_run_still_being_created_is_not_missing(db: TdPool) -> Result<(), TdError> {
-    let (_, attempt) = dispatched_publisher(&db, COLLECTION, FUNCTION).await?;
+    let (_, attempt) = dispatched_transformer(&db, COLLECTION, FUNCTION).await?;
     let workers: Vec<WorkerDB> = db.fetch_all(&attempt.id).await?;
     let queued = WorkloadObservation {
         workloads: Vec::new(),

@@ -62,11 +62,7 @@ mod tests {
     use td_objects::dxo::collection::CollectionDB;
     use td_objects::dxo::crudl::{ListParams, RequestContext};
     use td_objects::dxo::function::{FunctionPatch, FunctionRegister};
-    use td_objects::types::basic::ReuseFrozen;
-    use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, FunctionRuntimeValues, ProjectId,
-        TableNameDto, UserId,
-    };
+    use td_objects::types::basic::{AccessTokenId, BundleId, CollectionName, ProjectId, UserId};
     use td_objects::types::basic::{AtTime, CollectionIdName, FunctionIdName};
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
@@ -78,26 +74,7 @@ mod tests {
             .collection(&CollectionName::try_from("c0").unwrap(), &UserId::admin())
             .await
             .unwrap();
-        let register = FunctionRegister {
-            child_functions: None,
-            name: "f0".try_into().unwrap(),
-            description: "d".try_into().unwrap(),
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into().unwrap(),
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t0").unwrap()]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv").unwrap(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let register = FunctionRegister::transformer("f0", &["t0"]);
         let _ = db
             .scoped(project_id)
             .seed()
@@ -172,26 +149,7 @@ mod tests {
         }
 
         // A patched sibling function, to prove per-function scoping.
-        let register = FunctionRegister {
-            child_functions: None,
-            name: "f1".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t1")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let register = FunctionRegister::transformer("f1", &["t1"]);
         let sibling = db
             .scoped(p.project_id)
             .seed()

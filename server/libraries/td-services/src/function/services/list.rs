@@ -38,11 +38,11 @@ mod tests {
     use td_objects::dxo::crudl::ListParams;
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::function::FunctionRegister;
+    use td_objects::types::basic::TagValue;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, Description, FunctionName, RoleName,
-        UserEnabled, UserId, UserName,
+        AccessTokenId, CollectionName, Description, FunctionName, RoleName, UserEnabled, UserId,
+        UserName,
     };
-    use td_objects::types::basic::{ReuseFrozen, TagValue};
     use td_queries::test_utils::SeedEntry;
 
     #[td_test::test(db)]
@@ -54,52 +54,14 @@ mod tests {
             .collection(&CollectionName::try_from("collection")?, &UserId::admin())
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("function_1", &[]);
         let _ = db
             .scoped(p.project_id)
             .seed()
             .function(&collection, &create)
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "function_2".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("function_2", &[]);
         let _ = db
             .scoped(p.project_id)
             .seed()
@@ -121,29 +83,6 @@ mod tests {
         Ok(())
     }
 
-    fn publisher(name: &str) -> Result<FunctionRegister, TdError> {
-        Ok(FunctionRegister {
-            child_functions: None,
-            name: name.try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        })
-    }
-
     #[td_test::test(db)]
     async fn test_list_functions_by_parent_tag(db: TdPool) -> Result<(), TdError> {
         let p = db.seed().test_project().await?;
@@ -155,11 +94,15 @@ mod tests {
         let owner = db
             .scoped(p.project_id)
             .seed()
-            .function(&collection, &publisher("owner")?)
+            .function(&collection, &FunctionRegister::transformer("owner", &[]))
             .await?;
         db.scoped(p.project_id)
             .seed()
-            .child_function(&collection, &publisher("child")?, &owner.function_id)
+            .child_function(
+                &collection,
+                &FunctionRegister::transformer("child", &[]),
+                &owner.function_id,
+            )
             .await?;
 
         let service = Services::with_defaults(db.clone());
@@ -237,52 +180,14 @@ mod tests {
             .collection(&CollectionName::try_from("collection")?, &UserId::admin())
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("function_1", &[]);
         let _ = db
             .scoped(p.project_id)
             .seed()
             .function(&collection, &create)
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "function_2".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("function_2", &[]);
         let _ = db
             .scoped(p.project_id)
             .seed()

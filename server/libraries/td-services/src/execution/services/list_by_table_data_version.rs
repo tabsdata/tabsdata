@@ -47,10 +47,10 @@ mod tests {
     use td_objects::dxo::function::FunctionRegister;
     use td_objects::dxo::table::{TableDB, TableDBWithNames};
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, LogicalFunctionRunStatus, TableNameDto,
-        TransactionKey, UserId, VersionPos,
+        AccessTokenId, CollectionName, LogicalFunctionRunStatus, TableNameDto, TransactionKey,
+        UserId, VersionPos,
     };
-    use td_objects::types::basic::{ReuseFrozen, TableIdName, TableName};
+    use td_objects::types::basic::{TableIdName, TableName};
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
 
@@ -65,24 +65,8 @@ mod tests {
 
         let tables = vec![TableNameDto::try_from("output_table")?];
         let create = FunctionRegister {
-            child_functions: None,
-            name: "producer_fn".try_into()?,
-            description: "produces data".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
             tables: Some(tables.clone()),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("producer_fn", &[])
         };
         let function_version = db
             .scoped(p.project_id)
@@ -136,26 +120,7 @@ mod tests {
             .await?;
 
         // Create a second function that consumes the TDV.
-        let create_consumer = FunctionRegister {
-            child_functions: None,
-            name: "consumer_fn".try_into()?,
-            description: "consumes data".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create_consumer = FunctionRegister::transformer("consumer_fn", &[]);
         let consumer_function_version = db
             .scoped(p.project_id)
             .seed()
@@ -237,24 +202,8 @@ mod tests {
 
         let tables = vec![TableNameDto::try_from("some_table")?];
         let create = FunctionRegister {
-            child_functions: None,
-            name: "some_fn".try_into()?,
-            description: "description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
             tables: Some(tables.clone()),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("some_fn", &[])
         };
         let function_version = db
             .scoped(p.project_id)

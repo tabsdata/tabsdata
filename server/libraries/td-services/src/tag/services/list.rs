@@ -36,33 +36,10 @@ mod tests {
     use td_objects::dxo::crudl::{ListParams, RequestContext};
     use td_objects::dxo::function::FunctionRegister;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, FunctionName, ProjectName, ReuseFrozen,
-        TagEntityId, TagEntityType, TagKey, TagKind, TagValue, TopologyTagKey, UserId,
+        AccessTokenId, CollectionName, ProjectName, TagEntityId, TagEntityType, TagKey, TagKind,
+        TagValue, TopologyTagKey, UserId,
     };
     use td_queries::test_utils::SeedEntry;
-
-    fn publisher(name: &str) -> Result<FunctionRegister, TdError> {
-        Ok(FunctionRegister {
-            child_functions: None,
-            name: FunctionName::try_from(name)?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "rv".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        })
-    }
 
     #[td_test::test(db)]
     async fn test_list_tags_finds_children_by_parent(db: TdPool) -> Result<(), TdError> {
@@ -75,12 +52,16 @@ mod tests {
         let owner = db
             .scoped(p.project_id)
             .seed()
-            .function(&collection, &publisher("owner")?)
+            .function(&collection, &FunctionRegister::transformer("owner", &[]))
             .await?;
         let child = db
             .scoped(p.project_id)
             .seed()
-            .child_function(&collection, &publisher("child")?, &owner.function_id)
+            .child_function(
+                &collection,
+                &FunctionRegister::transformer("child", &[]),
+                &owner.function_id,
+            )
             .await?;
         let other = db.seed().project(ProjectName::try_from("other")?).await?;
 

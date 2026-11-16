@@ -107,12 +107,10 @@ mod tests {
     use td_objects::dxo::function::FunctionParam;
     use td_objects::dxo::function::{FunctionDB, FunctionRegister, FunctionUpdate};
     use td_objects::dxo::logical::{LogicalFunctionRunDB, LogicalFunctionRunStatusUpdateDB};
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionIdName, CollectionName, Decorator, ExecutionId,
-        ExecutionName, ExternalUid, FunctionIdName, FunctionName, FunctionOnly,
-        FunctionRuntimeValues, LogicalFunctionRunStatus, ProjectId, SkipIfRunning, TableNameDto,
-        TransactionKey, UserId,
+        AccessTokenId, CollectionIdName, CollectionName, ExecutionId, ExecutionName, ExternalUid,
+        FunctionIdName, FunctionName, FunctionOnly, LogicalFunctionRunStatus, ProjectId,
+        SkipIfRunning, TableNameDto, TransactionKey, UserId,
     };
     use td_objects::types::basic::{FunctionVersionId, TriggerType};
     use td_queries::Queries;
@@ -270,26 +268,7 @@ mod tests {
             .await?;
         let function_0 = FunctionName::try_from("function_0")?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: function_0.clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer(function_0.clone(), &["table_0"]);
         let function = db
             .scoped(project_id)
             .seed()
@@ -355,26 +334,7 @@ mod tests {
             .await?;
         let function_0 = FunctionName::try_from("function_0")?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: function_0.clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer(function_0.clone(), &["table_0"]);
         let function = db
             .scoped(p.project_id)
             .seed()
@@ -439,26 +399,7 @@ mod tests {
             .seed()
             .collection(&CollectionName::try_from("dedup_coll")?, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FunctionName::try_from("dedup_fn")?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("dedup_fn", &["t0"]);
         db.scoped(project_id)
             .seed()
             .function(&collection, &create)
@@ -652,24 +593,8 @@ mod tests {
             .await?;
         let register = |name: &str, table: &str| -> Result<FunctionRegister, TdError> {
             Ok(FunctionRegister {
-                child_functions: None,
-                name: FunctionName::try_from(name)?,
-                description: "foo description".try_into()?,
-                bundle_id: BundleId::default(),
-                snippet: "foo snippet".try_into()?,
-                decorator: Decorator::Transformer,
-                connector: None,
-                connection: None,
-                base_path: None,
-                dependencies: None,
-                triggers: None,
                 tables: vec![TableNameDto::try_from(table)?].into(),
-                table_types: None,
-                parent_tables: None,
-                runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-                reuse_frozen_tables: ReuseFrozen::FALSE,
-                enabled: None,
-                workers: None,
+                ..FunctionRegister::transformer(name, &[])
             })
         };
         let parent = db

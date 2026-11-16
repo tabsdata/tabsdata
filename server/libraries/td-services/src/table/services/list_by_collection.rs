@@ -50,12 +50,12 @@ mod tests {
     use td_objects::dxo::function::FunctionRegister;
     use td_objects::dxo::table::TableParam;
     use td_objects::dxo::tag::TagSet;
+    use td_objects::types::basic::CollectionIdName;
     use td_objects::types::basic::ProjectId;
     use td_objects::types::basic::{
-        AccessTokenId, AtTime, BundleId, CollectionName, Decorator, TableIdName, TableName,
-        TableNameDto, TagValue, UserId, UserTagKey,
+        AccessTokenId, AtTime, CollectionName, TableIdName, TableName, TableNameDto, TagValue,
+        UserId, UserTagKey,
     };
-    use td_objects::types::basic::{CollectionIdName, ReuseFrozen};
     use td_queries::test_utils::SeedEntry;
 
     #[td_test::test(db)]
@@ -72,24 +72,8 @@ mod tests {
             TableNameDto::try_from("table_2")?,
         ];
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
             tables: Some(tables),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin", &[])
         };
         let _ = db
             .scoped(p.project_id)
@@ -185,29 +169,7 @@ mod tests {
         let service = Services::with_defaults(db.clone());
 
         let before = AtTime::now();
-        let register = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![
-                TableNameDto::try_from("table_1")?,
-                TableNameDto::try_from("table_2")?,
-            ]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let register = FunctionRegister::transformer("joaquin", &["table_1", "table_2"]);
         db.scoped(project)
             .seed()
             .function(&collection, &register)

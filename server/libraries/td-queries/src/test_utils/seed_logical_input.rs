@@ -74,10 +74,8 @@ mod tests {
     use td_database::pool::TdPool;
     use td_objects::dxo::function::FunctionRegister;
     use td_objects::dxo::table::TableDB;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        BundleId, CollectionName, Decorator, DependencyPos, LogicalFunctionRunStatus, TableNameDto,
-        TransactionKey, UserId, VersionPos,
+        CollectionName, DependencyPos, LogicalFunctionRunStatus, TransactionKey, UserId, VersionPos,
     };
     use td_security::ENCODED_ID_SYSTEM;
 
@@ -94,26 +92,7 @@ mod tests {
             .await
             .unwrap();
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into().unwrap(),
-            description: "function_foo description".try_into().unwrap(),
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into().unwrap(),
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_1").unwrap()].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into().unwrap(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("joaquin", &["table_1"]);
 
         let function = db
             .scoped(p.project_id)
@@ -165,26 +144,7 @@ mod tests {
             .await
             .unwrap();
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_2".try_into().unwrap(),
-            description: "function_foo description".try_into().unwrap(),
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into().unwrap(),
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into().unwrap(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("joaquin_2", &[]);
 
         let function = db
             .scoped(p.project_id)

@@ -392,7 +392,7 @@ async fn test_function_update_stops_a_trigger_the_tick_is_claiming(
     Ok(())
 }
 
-/// A cron publisher `cron_f`, enabled or not, whose trigger was never started.
+/// A cron transformer `cron_f`, enabled or not, whose trigger was never started.
 async fn unstarted_cron(db: &TdPool, enabled: Enabled) -> Result<(ProjectId, WorkerDB), TdError> {
     let p = db.seed().test_project().await?;
     db.scoped(p.project_id)

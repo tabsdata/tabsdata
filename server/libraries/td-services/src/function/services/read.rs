@@ -164,10 +164,9 @@ mod tests {
     use td_objects::dxo::topology::ProjectTopologyDB;
     use td_objects::types::basic::CollectionLabel;
     use td_objects::types::basic::FunctionStatus;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, FunctionRuntimeValues, TableNameDto,
-        UserId, UserLabel, UserName, WorkerConfig,
+        AccessTokenId, CollectionName, Decorator, TableNameDto, UserId, UserLabel, UserName,
+        WorkerConfig,
     };
     use td_objects::types::basic::{AtTime, CollectionIdName, FunctionIdName};
     use td_objects::types::composed::{TableDependencyDto, TableTriggerDto};
@@ -187,27 +186,14 @@ mod tests {
         let tables = Some(vec![TableNameDto::try_from("table")?]);
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin_workout".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
             workers: Some(HashMap::from([(
                 WorkerTypeDto::CronTrigger,
                 WorkerConfig::default(),
             )])),
+            ..FunctionRegister::transformer("joaquin_workout", &[])
         };
 
         let function = db
@@ -303,26 +289,7 @@ mod tests {
             .seed()
             .collection(&collection_name, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "publisher".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t0")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("publisher", &["t0"]);
         let function = db
             .scoped(p.project_id)
             .seed()
@@ -450,29 +417,10 @@ mod tests {
             .seed()
             .collection(&upstream_name, &UserId::admin())
             .await?;
-        let publisher = FunctionRegister {
-            child_functions: None,
-            name: "publisher".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t0")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let transformer = FunctionRegister::transformer("publisher", &["t0"]);
         db.scoped(p.project_id)
             .seed()
-            .function(&upstream, &publisher)
+            .function(&upstream, &transformer)
             .await?;
         let downstream = db
             .scoped(p.project_id)
@@ -485,7 +433,7 @@ mod tests {
             dependencies: Some(vec![TableDependencyDto::try_from("upstream/t0@HEAD~1")?]),
             triggers: Some(vec![TableTriggerDto::try_from("upstream/t0")?]),
             tables: Some(vec![TableNameDto::try_from("t1")?]),
-            ..publisher
+            ..transformer
         };
         let function = db
             .scoped(p.project_id)

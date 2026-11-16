@@ -119,15 +119,13 @@ pub(crate) mod tests {
     use td_objects::types::basic::AtTime;
     use td_objects::types::basic::CollectionLabel;
     use td_objects::types::basic::FunctionType;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::TableType;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, Description, Enabled, ExecutionName,
-        ExecutionStatus, FunctionName, FunctionOnly, FunctionRuntimeValues, GroupName, InputIdx,
-        LogicalFunctionRunStatus, LogicalTableDataVersionId, OverrideDisabledTrigger,
-        PhysicalFunctionRunId, PhysicalTableDataVersionId, ProjectId, ProjectName, SkipIfRunning,
-        TableName, TableNameDto, TransactionKey, TransactionStatus, TriggeredOn, UserId,
-        VersionPos,
+        AccessTokenId, BundleId, CollectionName, Description, Enabled, ExecutionName,
+        ExecutionStatus, FunctionName, FunctionOnly, GroupName, InputIdx, LogicalFunctionRunStatus,
+        LogicalTableDataVersionId, OverrideDisabledTrigger, PhysicalFunctionRunId,
+        PhysicalTableDataVersionId, ProjectId, ProjectName, SkipIfRunning, TableName, TableNameDto,
+        TransactionKey, TransactionStatus, TriggeredOn, UserId, VersionPos,
     };
     use td_objects::types::basic::{CollectionIdName, ExternalUid, FunctionIdName, TableIdName};
     use td_objects::types::composed::{TableDependencyDto, TableTriggerDto};
@@ -207,26 +205,7 @@ pub(crate) mod tests {
         );
 
         // Every run-level row must inherit the project's group.
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FunctionName::try_from("grp_fn")?,
-            description: "grp fn".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "grp snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("grp_table")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rt")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("grp_fn", &["grp_table"]);
         let p = &project.project_id;
         let function = db.scoped(p).seed().function(&collection, &create).await?;
         let execution = db.scoped(p).seed().execution(&function).await?;
@@ -259,7 +238,7 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// Seed a publisher with the given output tables and `versions`
+    /// Seed a transformer with the given output tables and `versions`
     /// committed data versions of the first table. Returns the collection,
     /// the producer and its seeded executions (oldest first).
     async fn seed_producer_with_versions(
@@ -275,29 +254,14 @@ pub(crate) mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FunctionName::try_from("producer")?,
             description: "producer".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "producer snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
             tables: Some(
                 tables
                     .iter()
                     .map(|t| TableNameDto::try_from(*t))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rt")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("producer", &[])
         };
         let producer = db.scoped(p).seed().function(&collection, &create).await?;
         let table: TableDB = db
@@ -353,15 +317,7 @@ pub(crate) mod tests {
         trigger: Option<&str>,
     ) -> Result<ExecutionResponse, TdError> {
         let create = FunctionRegister {
-            child_functions: None,
-            name: FunctionName::try_from("consumer")?,
             description: "consumer".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "consumer snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(
                 dependencies
                     .iter()
@@ -371,13 +327,7 @@ pub(crate) mod tests {
             triggers: trigger
                 .map(|t| Ok::<_, TdError>(vec![TableTriggerDto::try_from(t)?]))
                 .transpose()?,
-            tables: vec![TableNameDto::try_from("table_c")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rt")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("consumer", &["table_c"])
         };
         let _ = db.scoped(p).seed().function(collection, &create).await?;
         execute_named(db, p, collection, "consumer").await
@@ -560,24 +510,8 @@ pub(crate) mod tests {
 
     fn register_named(name: &str) -> Result<FunctionRegister, TdError> {
         Ok(FunctionRegister {
-            child_functions: None,
-            name: FunctionName::try_from(name)?,
             description: name.try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rt")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(name, &[])
         })
     }
 
@@ -722,27 +656,8 @@ pub(crate) mod tests {
         let p = db.seed().test_project().await?.project_id;
         let (collection, _, _) = seed_producer_with_versions(&db, p, &["table_p"], 1).await?;
 
-        // `table_q` belongs to a publisher that never ran: no LTDV timeline.
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FunctionName::try_from("producer_q")?,
-            description: "producer_q".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "producer_q snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_q")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rt")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        // `table_q` belongs to a transformer that never ran: no LTDV timeline.
+        let create = FunctionRegister::transformer("producer_q", &["table_q"]);
         let _ = db.scoped(p).seed().function(&collection, &create).await?;
 
         let response = execute_consumer(
@@ -979,26 +894,7 @@ pub(crate) mod tests {
 
         // collection_0/function_0 triggers function_1 and function_2, which
         // may trigger function_3 depending on the test.
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[0].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer(FUNCTION_NAMES[0].clone(), &["table_0"]);
 
         let _ = db
             .scoped(project_id)
@@ -1007,32 +903,12 @@ pub(crate) mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[1].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
             triggers: vec![TableTriggerDto::try_from(format!(
                 "{}/table_0",
                 COLLECTION_NAMES[0],
             ))?]
             .into(),
-            tables: vec![
-                TableNameDto::try_from("table_1")?,
-                TableNameDto::try_from("table_2")?,
-            ]
-            .into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[1].clone(), &["table_1", "table_2"])
         };
 
         let _ = db
@@ -1043,31 +919,13 @@ pub(crate) mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[2].clone(),
-            description: "function_3 description".try_into()?,
             bundle_id,
-            snippet: "function_3 snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
             triggers: vec![TableTriggerDto::try_from(format!(
                 "{}/table_0",
                 COLLECTION_NAMES[0],
             ))?]
             .into(),
-            tables: Some(vec![
-                TableNameDto::try_from("table_1")?,
-                TableNameDto::try_from("table_2")?,
-            ]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[2].clone(), &["table_1", "table_2"])
         };
 
         let _ = db
@@ -1088,15 +946,6 @@ pub(crate) mod tests {
         };
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[3].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: vec![
                 TableDependencyDto::try_from(format!("{deps_collection}/table_1"))?,
                 TableDependencyDto::try_from(format!("{deps_collection}/table_2"))?,
@@ -1107,17 +956,7 @@ pub(crate) mod tests {
                 "{triggers_collection}/table_1"
             ))?]
             .into(),
-            tables: vec![
-                TableNameDto::try_from("table_3")?,
-                TableNameDto::try_from("table_4")?,
-            ]
-            .into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[3].clone(), &["table_3", "table_4"])
         };
 
         let _ = db
@@ -1321,26 +1160,7 @@ pub(crate) mod tests {
             .collection(&COLLECTION_NAMES[0], &UserId::admin())
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[0].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer(FUNCTION_NAMES[0].clone(), &["table_0"]);
 
         let function_0 = db
             .scoped(project_id)
@@ -1348,26 +1168,7 @@ pub(crate) mod tests {
             .function(&collection, &create)
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[1].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_1")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer(FUNCTION_NAMES[1].clone(), &["table_1"]);
 
         let function_1 = db
             .scoped(project_id)
@@ -1376,15 +1177,6 @@ pub(crate) mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[2].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: vec![
                 TableDependencyDto::try_from("table_0")?,
                 TableDependencyDto::try_from("table_1")?,
@@ -1395,13 +1187,7 @@ pub(crate) mod tests {
                 TableTriggerDto::try_from("table_1")?,
             ]
             .into(),
-            tables: vec![TableNameDto::try_from("table_2")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[2].clone(), &["table_2"])
         };
 
         let _function_2 = db
@@ -1591,24 +1377,8 @@ pub(crate) mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[0].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
             enabled: Some(Enabled::FALSE),
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[0].clone(), &["table_0"])
         };
         let _function_0 = db
             .scoped(project_id)
@@ -1617,24 +1387,9 @@ pub(crate) mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[1].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: vec![TableDependencyDto::try_from("table_0")?].into(),
             triggers: vec![TableTriggerDto::try_from("table_0")?].into(),
-            tables: vec![TableNameDto::try_from("table_1")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[1].clone(), &["table_1"])
         };
         let _function_1 = db
             .scoped(project_id)
@@ -1678,26 +1433,7 @@ pub(crate) mod tests {
             .seed()
             .collection(&COLLECTION_NAMES[0], &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[0].clone(),
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer(FUNCTION_NAMES[0].clone(), &["table_0"]);
         let _function = db.scoped(p).seed().function(&collection, &create).await?;
 
         let trigger = |external_uid: Option<ExternalUid>| {
@@ -1739,6 +1475,10 @@ pub(crate) mod tests {
 
     fn parent_with_child() -> Result<FunctionRegister, TdError> {
         Ok(FunctionRegister {
+            parent_tables: Some(HashMap::from([(
+                TableNameDto::try_from("child_table")?,
+                TableNameDto::try_from("parent_table")?,
+            )])),
             child_functions: Some(vec![ChildFunction {
                 name: FunctionName::try_from("child_fn")?,
                 function_type: FunctionType::default(),
@@ -1751,26 +1491,7 @@ pub(crate) mod tests {
                     TableType::DQSummaryTrends,
                 )])),
             }]),
-            name: FunctionName::try_from("parent_fn")?,
-            description: "parent".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "parent snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("parent_table")?].into(),
-            table_types: None,
-            parent_tables: Some(HashMap::from([(
-                TableNameDto::try_from("child_table")?,
-                TableNameDto::try_from("parent_table")?,
-            )])),
-            runtime_values: FunctionRuntimeValues::try_from("rt")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("parent_fn", &["parent_table"])
         })
     }
 

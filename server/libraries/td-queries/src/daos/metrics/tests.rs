@@ -31,12 +31,11 @@ use td_objects::dxo::query_filters::{DimensionFilter, TimeWindow};
 use td_objects::dxo::table::TableDB;
 use td_objects::test_utils::transitions::path;
 use td_objects::types::basic::{
-    AtTime, BasePath, BundleId, ByteCount, CollectionId, CollectionLabel, CollectionName,
-    Decorator, DependencyPos, Description, EdgeKind, EpochMs, FactSide, GroupName, HasData,
-    IncludePrivate, IncludeReplaced, InputIdx, LogicalFunctionRunInputId, LogicalFunctionRunStatus,
-    MetricsFactId, PhysicalFunctionRunId, PhysicalFunctionRunStatus, PhysicalTableDataVersionId,
-    ProjectId, ReuseFrozen, RowCount, TableFunctionParamPos, TableId, TableNameDto, TransactionKey,
-    UserId, VersionPos,
+    AtTime, BasePath, ByteCount, CollectionId, CollectionLabel, CollectionName, Decorator,
+    DependencyPos, Description, EdgeKind, EpochMs, FactSide, GroupName, HasData, IncludePrivate,
+    IncludeReplaced, InputIdx, LogicalFunctionRunInputId, LogicalFunctionRunStatus, MetricsFactId,
+    PhysicalFunctionRunId, PhysicalFunctionRunStatus, PhysicalTableDataVersionId, ProjectId,
+    RowCount, TableFunctionParamPos, TableId, TableNameDto, TransactionKey, UserId, VersionPos,
 };
 use td_objects::types::label::Label;
 use td_objects::types::visible_projects::VisibleProjects;
@@ -94,24 +93,9 @@ async fn make_function(
         .map(|t| TableNameDto::try_from(*t))
         .collect::<Result<Vec<_>, _>>()?;
     let create = FunctionRegister {
-        child_functions: None,
-        name: name.try_into()?,
-        description: "test fn".try_into()?,
-        bundle_id: BundleId::default(),
-        snippet: "snippet".try_into()?,
         decorator,
-        connector: None,
-        connection: None,
-        base_path: None,
-        dependencies: None,
-        triggers: None,
         tables: Some(tables),
-        table_types: None,
-        parent_tables: None,
-        runtime_values: "rv".try_into()?,
-        reuse_frozen_tables: ReuseFrozen::FALSE,
-        enabled: None,
-        workers: None,
+        ..FunctionRegister::transformer(name, &[])
     };
     db.scoped(collection.project_id)
         .seed()

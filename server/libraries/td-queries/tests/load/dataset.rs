@@ -20,12 +20,12 @@ use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionInsert
 use td_objects::dxo::project::ProjectDB;
 use td_objects::dxo::table::TableDB;
 use td_objects::types::basic::{
-    AtTime, BasePath, BundleId, ByteCount, CollectionName, Decorator, DependencyPos, Ended,
-    FunctionId, FunctionVersionId, HasData, InputIdx, LogicalFunctionRunId,
-    LogicalFunctionRunInputId, LogicalFunctionRunStatus, LogicalTableDataVersionId,
-    PhysicalFunctionRunId, PhysicalFunctionRunStatus, PhysicalTableDataVersionId, Private,
-    ProjectId, ProjectName, ReuseFrozen, RowCount, TableFunctionParamPos, TableId, TableNameDto,
-    TransactionKey, Trigger, TriggeredOn, UserId, VersionPos,
+    AtTime, BasePath, ByteCount, CollectionName, DependencyPos, Ended, FunctionId,
+    FunctionVersionId, HasData, InputIdx, LogicalFunctionRunId, LogicalFunctionRunInputId,
+    LogicalFunctionRunStatus, LogicalTableDataVersionId, PhysicalFunctionRunId,
+    PhysicalFunctionRunStatus, PhysicalTableDataVersionId, Private, ProjectId, ProjectName,
+    RowCount, TableFunctionParamPos, TableId, TransactionKey, Trigger, TriggeredOn, UserId,
+    VersionPos,
 };
 use td_objects::types::composed::TableDependencyDto;
 use td_queries::Queries;
@@ -176,24 +176,8 @@ async fn make_function(
         )
     };
     let create = FunctionRegister {
-        child_functions: None,
-        name: name.try_into()?,
-        description: "load fn".try_into()?,
-        bundle_id: BundleId::default(),
-        snippet: "snippet".try_into()?,
-        decorator: Decorator::Publisher,
-        connector: None,
-        connection: None,
-        base_path: None,
         dependencies,
-        triggers: None,
-        tables: Some(vec![TableNameDto::try_from(out_table)?]),
-        table_types: None,
-        parent_tables: None,
-        runtime_values: "rv".try_into()?,
-        reuse_frozen_tables: ReuseFrozen::FALSE,
-        enabled: None,
-        workers: None,
+        ..FunctionRegister::transformer(name, &[out_table])
     };
     db.scoped(collection.project_id)
         .seed()

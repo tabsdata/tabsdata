@@ -63,10 +63,8 @@ mod tests {
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::function::FunctionRegister;
     use td_objects::dxo::graph::GraphEdge;
-    use td_objects::types::basic::ReuseFrozen;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, FunctionName, FunctionRuntimeValues,
-        TableName, TableNameDto, UserId,
+        AccessTokenId, CollectionName, FunctionName, TableName, UserId,
     };
     use td_objects::types::basic::{AtTime, CollectionIdName, TableIdName};
     use td_objects::types::composed::{TableDependencyDto, TableTriggerDto};
@@ -92,30 +90,8 @@ mod tests {
             .collection(&collection_name, &UserId::admin())
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[0].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![
-                TableNameDto::try_from("table_0")?,
-                TableNameDto::try_from("table_1")?,
-            ]
-            .into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create =
+            FunctionRegister::transformer(FUNCTION_NAMES[0].clone(), &["table_0", "table_1"]);
 
         let function_0 = db
             .scoped(p.project_id)
@@ -210,24 +186,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[0].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("table_0")?]),
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[0].clone(), &["table_0"])
         };
 
         let function_0 = db
@@ -237,28 +197,9 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[1].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("table_0")?]),
             triggers: vec![TableTriggerDto::try_from("table_0")?].into(),
-            tables: vec![
-                TableNameDto::try_from("table_1")?,
-                TableNameDto::try_from("table_2")?,
-            ]
-            .into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[1].clone(), &["table_1", "table_2"])
         };
 
         let function_1 = db
@@ -268,24 +209,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[2].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("table_0")?]),
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_3")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[2].clone(), &["table_3"])
         };
 
         let function_2 = db
@@ -402,24 +327,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[0].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("table_0")?]),
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[0].clone(), &["table_0"])
         };
 
         let function_0 = db
@@ -429,28 +338,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[1].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("table_0")?]),
-            triggers: None,
-            tables: vec![
-                TableNameDto::try_from("table_1")?,
-                TableNameDto::try_from("table_2")?,
-            ]
-            .into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[1].clone(), &["table_1", "table_2"])
         };
 
         let _function_1 = db
@@ -460,24 +349,8 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[2].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("table_0")?]),
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_3")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION_NAMES[2].clone(), &["table_3"])
         };
 
         let function_2 = db
@@ -577,26 +450,7 @@ mod tests {
             .seed()
             .collection(&collection_name, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION_NAMES[0].clone(),
-            description: "foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("table_0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("foo runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer(FUNCTION_NAMES[0].clone(), &["table_0"]);
         let function = db
             .scoped(p.project_id)
             .seed()

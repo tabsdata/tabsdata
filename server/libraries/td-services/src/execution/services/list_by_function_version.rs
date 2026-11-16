@@ -56,11 +56,11 @@ mod tests {
     use td_objects::dxo::physical_function_run::PhysicalFunctionRunDBIden;
     use td_objects::dxo::table::{TableDB, TableDBWithNames};
     use td_objects::types::basic::{
-        AccessTokenId, AtTime, BundleId, CollectionName, Decorator, Description,
-        FunctionRuntimeValues, FunctionStatus, LogicalFunctionRunStatus, Snippet, TableNameDto,
-        TransactionKey, UserId, VersionPos,
+        AccessTokenId, AtTime, BundleId, CollectionName, Description, FunctionRuntimeValues,
+        FunctionStatus, LogicalFunctionRunStatus, Snippet, TableNameDto, TransactionKey, UserId,
+        VersionPos,
     };
-    use td_objects::types::basic::{FunctionVersionId, ReuseFrozen, TableIdName, TableName};
+    use td_objects::types::basic::{FunctionVersionId, TableIdName, TableName};
     use td_objects::{SeaValue, and};
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
@@ -76,24 +76,8 @@ mod tests {
 
         let tables = vec![TableNameDto::try_from("output_table")?];
         let create = FunctionRegister {
-            child_functions: None,
-            name: "fn_a".try_into()?,
-            description: "function A".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
             tables: Some(tables.clone()),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("fn_a", &[])
         };
         let function_version_a = db
             .scoped(p.project_id)
@@ -161,26 +145,7 @@ mod tests {
             .await?;
 
         // Create a second function and execution that does NOT use function_version_a.
-        let create_b = FunctionRegister {
-            child_functions: None,
-            name: "fn_b".try_into()?,
-            description: "function B".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create_b = FunctionRegister::transformer("fn_b", &[]);
         let function_version_b = db
             .scoped(p.project_id)
             .seed()
@@ -315,26 +280,7 @@ mod tests {
             .collection(&CollectionName::try_from("collection")?, &UserId::admin())
             .await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "some_fn".try_into()?,
-            description: "description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("some_fn", &[]);
         let function_version = db
             .scoped(p.project_id)
             .seed()

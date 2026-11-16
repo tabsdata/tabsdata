@@ -124,12 +124,11 @@ mod tests {
     use td_objects::dxo::function::FunctionRegister;
     use td_objects::dxo::table::{ExtraCols, ExtraColsParam, TableParam, UncommittedParam};
     use td_objects::dxo::table::{SchemaField, TableDB, TableDBWithNames};
+    use td_objects::types::basic::CollectionIdName;
     use td_objects::types::basic::{
-        AccessTokenId, AtTime, BundleId, CollectionName, Decorator, LogicalFunctionRunStatus,
-        ProjectId, StorageVersion, TableIdName, TableName, TableNameDto, TransactionKey,
-        UncommittedStatus, UserId,
+        AccessTokenId, AtTime, CollectionName, LogicalFunctionRunStatus, ProjectId, StorageVersion,
+        TableIdName, TableName, TableNameDto, TransactionKey, UncommittedStatus, UserId,
     };
-    use td_objects::types::basic::{CollectionIdName, ReuseFrozen};
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
     use td_storage::location::StorageLocation;
@@ -158,24 +157,10 @@ mod tests {
         let triggers = None;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "joaquin".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies,
             triggers,
             tables: Some(created_tables.clone()),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("joaquin", &[])
         };
         let function_version = db
             .scoped(p.project_id)

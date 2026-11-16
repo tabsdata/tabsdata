@@ -8,8 +8,9 @@
 
 use super::fetch_run;
 use crate::Services;
+use crate::collection::services::connection::test_support::create_collection;
 use crate::function_run::landing::landing_file;
-use crate::tests::fixtures::{register, seed_dispatched_run, set_collection_base_path};
+use crate::tests::fixtures::{register, set_collection_base_path};
 use bytes::Bytes;
 use futures::StreamExt;
 use std::str::FromStr;
@@ -18,12 +19,14 @@ use td_database::pool::scoped::ScopedExt;
 use td_error::TdError;
 use td_objects::dxo::collection::{CollectionDB, CollectionParam};
 use td_objects::dxo::crudl::{AtTimeParam, RequestContext};
+use td_objects::dxo::function::FunctionRegister;
 use td_objects::dxo::physical_function_run::{FunctionRunParam, InputIdxParam};
 use td_objects::dxo::project::ProjectDB;
 use td_objects::dxo::table::{TableDB, TableParam, UncommittedParam};
 use td_objects::types::basic::{
-    AccessTokenId, BasePath, CollectionIdName, CollectionName, InputIdx, LogicalFunctionRunStatus,
-    PhysicalFunctionRunId, StorageVersion, TableIdName, TransactionKey, UncommittedStatus, UserId,
+    AccessTokenId, BasePath, CollectionIdName, CollectionName, ConnectionKind, Decorator,
+    GroupName, InputIdx, LogicalFunctionRunStatus, PhysicalFunctionRunId, StorageVersion,
+    TableIdName, TransactionKey, UncommittedStatus, UserId,
 };
 use td_objects::types::stream::BoxedSyncStream;
 use td_queries::Queries;
@@ -100,15 +103,42 @@ async fn get_table_download(
 async fn test_landing_data_survives_collection_move(db: TdPool) -> Result<(), TdError> {
     let p = db.seed().test_project().await?;
     let services = Services::with_defaults(db.clone());
-    let coll = db
+    create_collection(&db, p.project_id, "c0", Some(GroupName::source())).await;
+    let coll: CollectionDB = db
         .scoped(p.project_id)
-        .seed()
-        .collection(&CollectionName::try_from("c0")?, &UserId::admin())
+        .scd2()
+        .fetch_one(&CollectionName::try_from("c0")?)
         .await?;
     let old = BasePath::try_from("/old")?;
     let coll = set_collection_base_path(&db, p.project_id, &coll, Some(&old)).await?;
 
-    let pfr = seed_dispatched_run(&db, p.project_id, &coll, "fa", None).await?;
+    let publisher = FunctionRegister {
+        decorator: Decorator::Publisher,
+        connection: Some(ConnectionKind::try_from("mysqlSrcConn")?),
+        ..register("fa", None)
+    };
+    let func = db
+        .scoped(p.project_id)
+        .seed()
+        .function(&coll, &publisher)
+        .await?;
+    let exec = db.scoped(p.project_id).seed().execution(&func).await?;
+    let trx = db
+        .scoped(p.project_id)
+        .seed()
+        .transaction(&exec, &TransactionKey::try_from("ANY")?)
+        .await?;
+    let pfr = db
+        .scoped(p.project_id)
+        .seed()
+        .physical_function_run(
+            &coll,
+            &func,
+            &exec,
+            &trx,
+            &LogicalFunctionRunStatus::Scheduled,
+        )
+        .await?;
     assert_eq!(pfr.base_path, old);
     let idx = InputIdx::try_from(0)?;
     let run = fetch_run(&db, &pfr.id).await?;

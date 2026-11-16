@@ -67,13 +67,12 @@ mod tests {
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::function::{FunctionDB, FunctionRegister};
     use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
+    use td_objects::types::basic::AtTime;
     use td_objects::types::basic::CollectionLabel;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, Enabled, FunctionName,
-        LogicalFunctionRunStatus, PhysicalFunctionRunStatus, ProjectId, TableNameDto,
-        TransactionKey, UserId, UserLabel, UserName,
+        AccessTokenId, CollectionName, Enabled, FunctionName, LogicalFunctionRunStatus,
+        PhysicalFunctionRunStatus, ProjectId, TransactionKey, UserId, UserLabel, UserName,
     };
-    use td_objects::types::basic::{AtTime, ReuseFrozen};
     use td_objects::types::basic::{CollectionIdName, FunctionIdName};
     use td_objects::types::label::Label;
     use td_queries::test_utils::SeedEntry;
@@ -99,24 +98,8 @@ mod tests {
             .collection(&CollectionName::try_from(COLLECTION)?, &UserId::admin())
             .await?;
         let create = FunctionRegister {
-            child_functions: None,
-            name: FUNCTION.try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("table_version")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: "mock runtime values".try_into()?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
             enabled,
-            workers: None,
+            ..FunctionRegister::transformer(FUNCTION, &["table_version"])
         };
         let function = db
             .scoped(project)

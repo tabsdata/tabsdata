@@ -88,12 +88,11 @@ mod tests {
     use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDB;
     use td_objects::dxo::table::TableDB;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Decorator, Description, FunctionRuntimeValues,
+        AccessTokenId, BundleId, CollectionName, Description, FunctionRuntimeValues,
         FunctionStatus, FunctionVersionId, LogicalFunctionRunStatus, PhysicalFunctionRunId,
-        PhysicalFunctionRunStatus, ProjectId, RawSnippet, Snippet, TableNameDto, TransactionKey,
-        UserId,
+        PhysicalFunctionRunStatus, ProjectId, RawSnippet, Snippet, TransactionKey, UserId,
     };
-    use td_objects::types::basic::{AtTime, LogicalFunctionRunId, Patch, ReuseFrozen};
+    use td_objects::types::basic::{AtTime, LogicalFunctionRunId, Patch};
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
 
@@ -126,26 +125,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let create = FunctionRegister {
-            child_functions: None,
-            name: fn_name.try_into().unwrap(),
-            description: "d".try_into().unwrap(),
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into().unwrap(),
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t0").unwrap()]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv").unwrap(),
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer(fn_name, &["t0"]);
         let func = db
             .scoped(project_id)
             .seed()
@@ -345,26 +325,7 @@ mod tests {
             .seed()
             .collection(&CollectionName::try_from("c0")?, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "f0".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t0")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("f0", &["t0"]);
         let head = db
             .scoped(p.project_id)
             .seed()
@@ -440,26 +401,7 @@ mod tests {
             .seed()
             .collection(&CollectionName::try_from("c0")?, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "f0".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("t0")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("f0", &["t0"]);
         let head = db
             .scoped(p.project_id)
             .seed()

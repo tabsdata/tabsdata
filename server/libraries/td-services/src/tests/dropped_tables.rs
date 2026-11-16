@@ -25,9 +25,9 @@ use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDB;
 use td_objects::dxo::table::TableDB;
 use td_objects::types::basic::{
-    AccessTokenId, BundleId, CollectionIdName, CollectionName, Decorator, FunctionIdName,
-    FunctionOnly, FunctionRuntimeValues, OverrideDisabledTrigger, PhysicalFunctionRunStatus,
-    ProjectId, ReuseFrozen, SkipIfRunning, TableNameDto, TableStatus, UserId,
+    AccessTokenId, CollectionIdName, CollectionName, FunctionIdName, FunctionOnly,
+    OverrideDisabledTrigger, PhysicalFunctionRunStatus, ProjectId, SkipIfRunning, TableStatus,
+    UserId,
 };
 use td_queries::Queries;
 use td_queries::test_utils::SeedEntry;
@@ -66,26 +66,7 @@ async fn setup(db: &TdPool) -> Result<ProjectId, TdError> {
         .seed()
         .collection(&CollectionName::try_from(COLLECTION)?, &UserId::admin())
         .await?;
-    let register = FunctionRegister {
-        child_functions: None,
-        name: FUNCTION.try_into()?,
-        description: "d".try_into()?,
-        bundle_id: BundleId::default(),
-        snippet: "s".try_into()?,
-        decorator: Decorator::Publisher,
-        connector: None,
-        connection: None,
-        base_path: None,
-        dependencies: None,
-        triggers: None,
-        tables: Some(vec![TableNameDto::try_from("t0")?]),
-        table_types: None,
-        parent_tables: None,
-        runtime_values: FunctionRuntimeValues::try_from("rv")?,
-        reuse_frozen_tables: ReuseFrozen::FALSE,
-        enabled: None,
-        workers: None,
-    };
+    let register = FunctionRegister::transformer(FUNCTION, &["t0"]);
     let request = context()
         .create(params()?.0, register)
         .in_project(p.project_id);

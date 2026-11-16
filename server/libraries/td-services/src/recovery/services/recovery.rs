@@ -271,10 +271,10 @@ mod tests {
     };
     use td_objects::dxo::worker::{WorkerDB, WorkerRetryUpdateDB};
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionIdName, CollectionName, Decorator, ExecutionStatus,
-        FunctionIdName, FunctionOnly, FunctionRuntimeValues, FunctionVersionId,
-        LogicalFunctionRunStatus, OverrideDisabledTrigger, PhysicalFunctionRunStatus, ProjectId,
-        Retry, ReuseFrozen, SkipIfRunning, TableNameDto, UserId, WorkerStatus, WorkerType,
+        AccessTokenId, CollectionIdName, CollectionName, ExecutionStatus, FunctionIdName,
+        FunctionOnly, FunctionVersionId, LogicalFunctionRunStatus, OverrideDisabledTrigger,
+        PhysicalFunctionRunStatus, ProjectId, Retry, SkipIfRunning, UserId, WorkerStatus,
+        WorkerType,
     };
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
@@ -324,26 +324,7 @@ mod tests {
             .seed()
             .collection(&CollectionName::try_from("c_stuck")?, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "f_stuck".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("f_stuck", &["t0"]);
         let _ = db
             .scoped(p.project_id)
             .seed()
@@ -445,26 +426,7 @@ mod tests {
             .seed()
             .collection(&CollectionName::try_from("c_stuck_rp")?, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "f_stuck_rp".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("f_stuck_rp", &["t0"]);
         let function = db
             .scoped(p.project_id)
             .seed()
@@ -553,26 +515,7 @@ mod tests {
                 &UserId::admin(),
             )
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("function_1", &["t0"]);
         let function = db
             .scoped(project_id)
             .seed()
@@ -677,26 +620,7 @@ mod tests {
                 &UserId::admin(),
             )
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "f_run_missing".try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("f_run_missing", &["t0"]);
         let _ = db
             .scoped(p.project_id)
             .seed()
@@ -800,7 +724,7 @@ mod tests {
         Ok(())
     }
 
-    /// Dispatches one run of a fresh publisher, then ends its attempt as
+    /// Dispatches one run of a fresh transformer, then ends its attempt as
     /// `Failed` at `ended_on` without touching its worker, as a release that
     /// abandoned attempts without failing their workers did. Returns the
     /// worker left live.
@@ -815,26 +739,7 @@ mod tests {
             .seed()
             .collection(&CollectionName::try_from(name)?, &UserId::admin())
             .await?;
-        let create = FunctionRegister {
-            child_functions: None,
-            name: name.try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
-            decorator: Decorator::Publisher,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: vec![TableNameDto::try_from("t0")?].into(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("rv")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer(name, &["t0"]);
         let _ = db
             .scoped(p.project_id)
             .seed()

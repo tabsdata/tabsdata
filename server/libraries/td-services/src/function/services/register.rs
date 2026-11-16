@@ -105,9 +105,9 @@ mod tests {
     use td_objects::errors::SqlError;
     use td_objects::types::basic::{
         AccessTokenId, BasePath, BundleStatus, CollectionType, ConnectionKind, Decorator, Enabled,
-        FunctionIdName, FunctionName, FunctionRuntimeValues, FunctionStatus, FunctionType,
-        GroupName, ProjectId, SNIPPET_MAX_LEN, TableName, TableStatus, TableType, TriggerStatus,
-        UserId, WorkerStatus, WorkerType,
+        FunctionIdName, FunctionName, FunctionStatus, FunctionType, GroupName, ProjectId,
+        SNIPPET_MAX_LEN, TableName, TableStatus, TableType, TriggerStatus, UserId, WorkerStatus,
+        WorkerType,
     };
     use td_objects::types::basic::{
         BundleId, CollectionIdName, CollectionName, ReuseFrozen, TableNameDto, WorkerConfig,
@@ -171,24 +171,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_foo".try_into()?,
-            description: "function_foo description".try_into()?,
             bundle_id,
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_foo", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -222,24 +209,8 @@ mod tests {
             "# padding\n".repeat(2000)
         );
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_foo".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: module.as_str().try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_foo", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -281,24 +252,8 @@ mod tests {
         assert!(module.len() > SNIPPET_MAX_LEN);
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_foo".try_into()?,
-            description: "function_foo description".try_into()?,
-            bundle_id: BundleId::default(),
             snippet: module.as_str().try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_foo", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -337,24 +292,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_foo".try_into()?,
-            description: "function_foo description".try_into()?,
             bundle_id,
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_foo", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -389,24 +331,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_foo".try_into()?,
-            description: "function_foo description".try_into()?,
             bundle_id,
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_foo", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -437,50 +366,16 @@ mod tests {
             .collection(&collection_name, &UserId::admin())
             .await?;
 
-        let producer = FunctionRegister {
-            child_functions: None,
-            name: "producer".try_into()?,
-            description: "producer description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "producer snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: Some(vec![TableNameDto::try_from("table_foo")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let producer = FunctionRegister::transformer("producer", &["table_foo"]);
         db.scoped(p.project_id)
             .seed()
             .function(&collection, &producer)
             .await?;
 
         let consumer = FunctionRegister {
-            child_functions: None,
-            name: "consumer".try_into()?,
-            description: "consumer description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "consumer snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("table_foo")?]),
             triggers: Some(vec![TableTriggerDto::try_from("table_foo")?]),
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("consumer", &[])
         };
         let consumer_function = db
             .scoped(p.project_id)
@@ -588,24 +483,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_foo".try_into()?,
-            description: "function_foo description".try_into()?,
             bundle_id,
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_foo", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -649,24 +531,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_foo".try_into()?,
-            description: "function_foo description".try_into()?,
             bundle_id,
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_foo", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -726,24 +595,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
-            description: "function_1 description".try_into()?,
             bundle_id,
-            snippet: "function_1 snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_1", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -769,24 +625,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_2".try_into()?,
-            description: "function_2 description".try_into()?,
             bundle_id,
-            snippet: "function_2 snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: test_triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_2", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -824,24 +667,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
-            description: "function_1 description".try_into()?,
             bundle_id,
-            snippet: "function_1 snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_1", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -871,24 +701,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_2".try_into()?,
-            description: "function_2 description".try_into()?,
             bundle_id,
-            snippet: "function_2 snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_2", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -953,24 +770,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_1".try_into()?,
-            description: "function_1 description".try_into()?,
             bundle_id,
-            snippet: "function_1 snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_1", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -994,24 +798,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_3".try_into()?,
-            description: "function_3 description".try_into()?,
             bundle_id,
-            snippet: "function_3 snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_3", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -1054,24 +845,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_2".try_into()?,
-            description: "function_2 description".try_into()?,
             bundle_id,
-            snippet: "function_2 snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_2", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -1106,24 +884,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_foo".try_into()?,
-            description: "function_foo description".try_into()?,
             bundle_id,
-            snippet: "function_foo snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: dependencies.clone(),
             triggers: triggers.clone(),
             tables: tables.clone(),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_foo", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -1196,24 +961,11 @@ mod tests {
 
             let bundle_id = BundleId::default();
             let create = FunctionRegister {
-                child_functions: None,
-                name: "function_1".try_into()?,
-                description: "function_1 description".try_into()?,
                 bundle_id,
-                snippet: "function_1 snippet".try_into()?,
-                decorator: Decorator::Transformer,
-                connector: None,
-                connection: None,
-                base_path: None,
                 dependencies: dependencies.clone(),
                 triggers: triggers.clone(),
                 tables: tables.clone(),
-                table_types: None,
-                parent_tables: None,
-                runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-                reuse_frozen_tables: ReuseFrozen::FALSE,
-                enabled: None,
-                workers: None,
+                ..FunctionRegister::transformer("function_1", &[])
             };
             db.scoped(p.project_id)
                 .seed()
@@ -1244,24 +996,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function_2".try_into()?,
-            description: "function_2 description".try_into()?,
             bundle_id,
-            snippet: "function_2 snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies,
             triggers,
             tables,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function_2", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -1301,24 +1040,11 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function".try_into()?,
-            description: "description".try_into()?,
             bundle_id,
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![]),
             triggers: Some(vec![]),
             tables,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -1358,26 +1084,12 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function".try_into()?,
-            description: "description".try_into()?,
             bundle_id,
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from(
                 "table_0@dv20260101-9999999999",
             )?]),
             triggers: Some(vec![]),
-            tables: Some(vec![TableNameDto::try_from("table_0")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function", &["table_0"])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -1401,26 +1113,12 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function".try_into()?,
-            description: "description".try_into()?,
             bundle_id,
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from(
                 "table_0@dv20260101-9999999999..dv20260101-9999999999",
             )?]),
             triggers: Some(vec![]),
-            tables: Some(vec![TableNameDto::try_from("table_0")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function", &["table_0"])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -1456,24 +1154,10 @@ mod tests {
 
         let bundle_id = BundleId::default();
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function".try_into()?,
-            description: "description".try_into()?,
             bundle_id,
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
             dependencies: Some(vec![TableDependencyDto::try_from("table_0@HEAD..HEAD~2")?]),
             triggers: Some(vec![]),
-            tables: Some(vec![TableNameDto::try_from("table_0")?]),
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("function", &["table_0"])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -1506,27 +1190,11 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function".try_into()?,
-            description: "description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
             workers: Some(HashMap::from([(
                 WorkerTypeDto::CronTrigger,
                 WorkerConfig::default(),
             )])),
+            ..FunctionRegister::transformer("function", &[])
         };
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
@@ -1565,27 +1233,11 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function".try_into()?,
-            description: "description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
             workers: Some(HashMap::from([
                 (WorkerTypeDto::CronTrigger, WorkerConfig::default()),
                 (WorkerTypeDto::StageTrigger, WorkerConfig::default()),
             ])),
+            ..FunctionRegister::transformer("function", &[])
         };
 
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -1615,27 +1267,11 @@ mod tests {
             .await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "function".try_into()?,
-            description: "description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
             workers: Some(HashMap::from([(
                 WorkerTypeDto::CronTrigger,
                 WorkerConfig::default(),
             )])),
+            ..FunctionRegister::transformer("function", &[])
         };
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
@@ -1682,26 +1318,7 @@ mod tests {
 
         let prod = set_collection_base_path(&db, p.project_id, &collection_name, "/prod").await?;
 
-        let create = FunctionRegister {
-            child_functions: None,
-            name: "stamped_fn".try_into()?,
-            description: "description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
+        let create = FunctionRegister::transformer("stamped_fn", &[]);
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
                 CollectionParam {
@@ -1758,24 +1375,8 @@ mod tests {
         );
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "flip_fn".try_into()?,
-            description: "description".try_into()?,
             bundle_id: bundle.id,
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("flip_fn", &[])
         };
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
@@ -1809,24 +1410,8 @@ mod tests {
         let prod = set_collection_base_path(&db, p.project_id, &collection_name, "/prod").await?;
 
         let create = FunctionRegister {
-            child_functions: None,
-            name: "override_fn".try_into()?,
-            description: "description".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "snippet".try_into()?,
-            decorator: Decorator::Transformer,
-            connector: None,
-            connection: None,
             base_path: Some(BasePath::try_from("/fn")?),
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
+            ..FunctionRegister::transformer("override_fn", &[])
         };
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .create(
@@ -1857,30 +1442,11 @@ mod tests {
         decorator: Decorator,
         connection: Option<&str>,
     ) -> Result<FunctionRegister, TdError> {
-        let mut create = FunctionRegister {
-            child_functions: None,
-            name: name.try_into()?,
-            description: "d".try_into()?,
-            bundle_id: BundleId::default(),
-            snippet: "s".try_into()?,
+        Ok(FunctionRegister {
             decorator,
-            connector: None,
-            connection: None,
-            base_path: None,
-            dependencies: None,
-            triggers: None,
-            tables: None,
-            table_types: None,
-            parent_tables: None,
-            runtime_values: FunctionRuntimeValues::try_from("mock runtime values")?,
-            reuse_frozen_tables: ReuseFrozen::FALSE,
-            enabled: None,
-            workers: None,
-        };
-        if let Some(connection) = connection {
-            create.connection = Some(ConnectionKind::try_from(connection)?);
-        }
-        Ok(create)
+            connection: connection.map(ConnectionKind::try_from).transpose()?,
+            ..FunctionRegister::transformer(name, &[])
+        })
     }
 
     async fn register_in(
@@ -1903,44 +1469,12 @@ mod tests {
             .map(|response| response.data)
     }
 
-    /// Like [`register_in`] but runs the service under the Kubernetes
-    /// orchestrator (where a publisher/subscriber connection kind is
-    /// mandatory) rather than the default local Supervisor.
-    async fn register_in_kubernetes(
-        db: &TdPool,
-        project_id: ProjectId,
-        collection: &str,
-        create: FunctionRegister,
-    ) -> Result<Function, TdError> {
-        use std::sync::Arc;
-        use td_bridge::test::TestBridgeProvider;
-        use td_bridge::{BridgeProviderHandle, Orchestrator};
-
-        let mut context = Services::with_defaults(db.clone());
-        context.bridge = Ctx::new(BridgeProviderHandle::new(Arc::new(
-            TestBridgeProvider::default().with_orchestrator(Orchestrator::Kubernetes),
-        )));
-        let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
-            .create(
-                CollectionParam {
-                    collection: CollectionIdName::from_str(collection)?,
-                },
-                create,
-            )
-            .in_project(project_id);
-        context
-            .clone()
-            .register_function(request)
-            .await
-            .map(|response| response.data)
-    }
-
     #[td_test::test(db)]
     async fn test_register_publisher_matching_connector_ok(db: TdPool) -> Result<(), TdError> {
         let p = db.seed().test_project().await?;
         create_collection(&db, p.project_id, "src_pub", Some(GroupName::source())).await;
         let create = pubsub_register("pub_fn", Decorator::Publisher, Some("mysqlSrcConn"))?;
-        register_in_kubernetes(&db, p.project_id, "src_pub", create).await?;
+        register_in(&db, p.project_id, "src_pub", create).await?;
 
         let function = active_function(&db, &FunctionName::try_from("pub_fn")?).await?;
         assert_eq!(function.decorator, Decorator::Publisher);
@@ -1956,7 +1490,7 @@ mod tests {
         let p = db.seed().test_project().await?;
         create_collection(&db, p.project_id, "dst_sub", Some(GroupName::destination())).await;
         let create = pubsub_register("sub_fn", Decorator::Subscriber, Some("mysqlDestConn"))?;
-        register_in_kubernetes(&db, p.project_id, "dst_sub", create).await?;
+        register_in(&db, p.project_id, "dst_sub", create).await?;
 
         let function = active_function(&db, &FunctionName::try_from("sub_fn")?).await?;
         assert_eq!(function.decorator, Decorator::Subscriber);
@@ -1972,7 +1506,7 @@ mod tests {
         let p = db.seed().test_project().await?;
         create_collection(&db, p.project_id, "src_mm", Some(GroupName::source())).await;
         let create = pubsub_register("mm_fn", Decorator::Publisher, Some("postgresSrcConn"))?;
-        let err = register_in_kubernetes(&db, p.project_id, "src_mm", create)
+        let err = register_in(&db, p.project_id, "src_mm", create)
             .await
             .unwrap_err();
         let err = err.domain_err::<RegisterFunctionError>();
@@ -1988,7 +1522,7 @@ mod tests {
         let p = db.seed().test_project().await?;
         create_collection(&db, p.project_id, "src_req", Some(GroupName::source())).await;
         let create = pubsub_register("req_fn", Decorator::Publisher, None)?;
-        let err = register_in_kubernetes(&db, p.project_id, "src_req", create)
+        let err = register_in(&db, p.project_id, "src_req", create)
             .await
             .unwrap_err();
         let err = err.domain_err::<RegisterFunctionError>();
@@ -2009,7 +1543,7 @@ mod tests {
             .collection(&collection_name, &UserId::admin())
             .await?;
         let create = pubsub_register("facpub_fn", Decorator::Publisher, Some("mysqlSrcConn"))?;
-        let err = register_in_kubernetes(&db, p.project_id, "fac_pub", create)
+        let err = register_in(&db, p.project_id, "fac_pub", create)
             .await
             .unwrap_err();
         let err = err.domain_err::<RegisterFunctionError>();
@@ -2017,30 +1551,6 @@ mod tests {
             err,
             RegisterFunctionError::CollectionHasNoConnection(_)
         ));
-        Ok(())
-    }
-
-    // TODO FOR 2.0: remove together with the Supervisor exemption in
-    // `ensure_connection_kind_matches`. Pins the 1.x behaviour: under the
-    // local Supervisor a publisher registers with no connection kind (the
-    // legacy `tabsdata` client never sends one); under Kubernetes the same
-    // registration is rejected -- see
-    // `test_register_publisher_requires_connector_err`.
-    #[td_test::test(db)]
-    async fn test_register_publisher_legacy_no_connection_ok(db: TdPool) -> Result<(), TdError> {
-        let p = db.seed().test_project().await?;
-        // A plain (DataFactory) collection carries no connection.
-        let collection_name = CollectionName::try_from("fac_legacy_pub")?;
-        db.scoped(p.project_id)
-            .seed()
-            .collection(&collection_name, &UserId::admin())
-            .await?;
-        let create = pubsub_register("legacy_pub_fn", Decorator::Publisher, None)?;
-        register_in(&db, p.project_id, "fac_legacy_pub", create).await?;
-
-        let function = active_function(&db, &FunctionName::try_from("legacy_pub_fn")?).await?;
-        assert_eq!(function.decorator, Decorator::Publisher);
-        assert_eq!(function.connection, None);
         Ok(())
     }
 
@@ -2053,7 +1563,7 @@ mod tests {
             .collection(&collection_name, &UserId::admin())
             .await?;
         let create = pubsub_register("tf_fn", Decorator::Transformer, Some("mysqlSrcConn"))?;
-        let err = register_in_kubernetes(&db, p.project_id, "fac_tf", create)
+        let err = register_in(&db, p.project_id, "fac_tf", create)
             .await
             .unwrap_err();
         let err = err.domain_err::<RegisterFunctionError>();
@@ -2069,7 +1579,7 @@ mod tests {
         let p = db.seed().test_project().await?;
         create_collection(&db, p.project_id, "src_tf", Some(GroupName::source())).await;
         let create = pubsub_register("src_tf_fn", Decorator::Transformer, None)?;
-        let err = register_in_kubernetes(&db, p.project_id, "src_tf", create)
+        let err = register_in(&db, p.project_id, "src_tf", create)
             .await
             .unwrap_err();
         let err = err.domain_err::<RegisterFunctionError>();
@@ -2087,7 +1597,7 @@ mod tests {
         let p = db.seed().test_project().await?;
         create_collection(&db, p.project_id, "dst_tf", Some(GroupName::destination())).await;
         let create = pubsub_register("dst_tf_fn", Decorator::Transformer, None)?;
-        let err = register_in_kubernetes(&db, p.project_id, "dst_tf", create)
+        let err = register_in(&db, p.project_id, "dst_tf", create)
             .await
             .unwrap_err();
         let err = err.domain_err::<RegisterFunctionError>();
@@ -2112,7 +1622,7 @@ mod tests {
         let mut create = pubsub_register(OWNER, decorator, connection)?;
         create.tables = Some(vec![TableNameDto::try_from("owned")?]);
         create.child_functions = Some(vec![child("child_fn")?]);
-        register_in_kubernetes(db, project, collection, create).await
+        register_in(db, project, collection, create).await
     }
 
     #[td_test::test(db)]
@@ -2183,7 +1693,7 @@ mod tests {
         let mut create = pubsub_register("plain_tfr", Decorator::Transformer, None)?;
         create.tables = Some(vec![TableNameDto::try_from("plain")?]);
 
-        let err = register_in_kubernetes(&db, p.project_id, "src_regular", create)
+        let err = register_in(&db, p.project_id, "src_regular", create)
             .await
             .unwrap_err();
 
