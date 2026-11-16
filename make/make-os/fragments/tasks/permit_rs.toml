@@ -130,6 +130,11 @@ script = [
         debug "♻️️ Installing the Rust targets clippy lints for: ${cross_targets}"
         exec --fail-on-error rustup target add %{cross_targets}
 
+        package_targets = get_env PACKAGE_TARGETS
+        package_targets = replace ${package_targets} ";" " "
+        debug "♻️️ Installing the Rust targets packages and images are cross-built for: ${package_targets}"
+        exec --fail-on-error rustup target add %{package_targets}
+
         debug "♻️️ Checking if zig is installed, the C compiler for linting other platforms..."
         zig = which zig
         if equals ${zig} ""
