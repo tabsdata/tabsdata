@@ -4,7 +4,7 @@
 
 use std::future::Future;
 use td_common::task_group::TaskGroup;
-use td_database::components::ServingPools;
+use td_database::domain::DomainPools;
 use td_error::TdError;
 
 /// The edition's service state; the open-source edition carries none.
@@ -18,7 +18,7 @@ pub struct ExtendedServices {}
 pub trait ContextExt<Extended> {
     fn extend(
         &self,
-        serving_pools: &ServingPools,
+        pools: &DomainPools,
         extended: &Extended,
     ) -> impl Future<Output = Result<ExtendedServices, TdError>>;
 }
@@ -26,7 +26,7 @@ pub trait ContextExt<Extended> {
 impl<Base, Extended> ContextExt<Extended> for Base {
     async fn extend(
         &self,
-        _serving_pools: &ServingPools,
+        _pools: &DomainPools,
         _extended: &Extended,
     ) -> Result<ExtendedServices, TdError> {
         Ok(ExtendedServices::default())

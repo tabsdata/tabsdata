@@ -13,7 +13,7 @@ use crate::base::error::upgrade::UpgradeError;
 use crate::core::system::exit::CommandResult;
 use crate::runtime::gateway::resolver::schema::Schema;
 use crate::runtime::instance::profile::bundle::parse_filename;
-use crate::runtime::instance::upgrade::apply::modify;
+use crate::runtime::instance::upgrade::apply::{Sources, modify};
 use crate::runtime::instance::upgrade::catalog::load_spec;
 use crate::runtime::instance::upgrade::offline::steps_of;
 use crate::runtime::instance::upgrade::plan::Step;
@@ -65,7 +65,7 @@ fn step_problems(
             .map(|path| problem(version, &entry, path, "rewrites the whole file around"))
             .collect(),
         Action::Modify { changes } => {
-            let (upgraded, _) = modify(version, &entry, previous, changes)?;
+            let (upgraded, _) = modify(version, &entry, previous, changes, &Sources::new())?;
             let after = open_mappings_of(version, &entry, &upgraded, schemas)?;
             changed_mappings(&before, &after)
                 .into_iter()

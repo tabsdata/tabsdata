@@ -44,7 +44,7 @@ async fn v13_to_v14_keys_facts_at_their_instant_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(13))
         .await
         .expect("installing archive v13");
@@ -52,7 +52,7 @@ async fn v13_to_v14_keys_facts_at_their_instant_postgres(
     execute(&db.serving, fact("2026-01-01 08:00:00.123+00")).await;
     execute(&db.serving, fact("2026-01-01 09:00:00+00")).await;
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v13 -> current");
@@ -86,12 +86,12 @@ async fn td_mint_id_mints_application_ids_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("installing current");
     sqlx::query(generated(mint_id_function()))
-        .execute(&db.admin.pool)
+        .execute(&db.owner.pool)
         .await
         .expect("creating td_mint_id");
 

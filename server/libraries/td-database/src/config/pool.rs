@@ -5,6 +5,7 @@
 //! [`PoolsConfig`] — one full [`PoolConfig`] per pool (the serving
 //! `regular`, plus the privileged `admin`). Times are bare integer seconds.
 
+use crate::error::DbError;
 use crate::pool::PoolKind;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
@@ -54,6 +55,13 @@ pub struct PoolsConfig {
 }
 
 impl PoolsConfig {
+    pub(crate) fn validate(&self) -> Result<(), DbError> {
+        [&self.regular, &self.system, &self.admin]
+            .into_iter()
+            .flatten()
+            .try_for_each(PoolConfig::validate)
+    }
+
     pub fn get(&self, kind: PoolKind) -> &Option<PoolConfig> {
         match kind {
             PoolKind::Regular => &self.regular,
@@ -99,6 +107,21 @@ pub struct PoolConfig {
     #[serde(default = "acquire_slow_threshold")]
     #[serde_as(as = "DurationSeconds<u64>")]
     pub acquire_slow_threshold: Duration,
+}
+
+impl PoolConfig {
+    pub(crate) fn validate(&self) -> Result<(), DbError> {
+        if self.max_connections == 0 {
+            return Err(DbError::InvalidMaxConnections(self.max_connections));
+        }
+        if self.min_connections > self.max_connections {
+            return Err(DbError::InvalidConnections(
+                self.max_connections,
+                self.min_connections,
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Default for PoolConfig {

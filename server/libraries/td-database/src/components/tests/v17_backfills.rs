@@ -66,7 +66,7 @@ async fn v17_to_v18_backfills_the_entity_timelines_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(17))
         .await
         .expect("installing archive v17");
@@ -74,7 +74,7 @@ async fn v17_to_v18_backfills_the_entity_timelines_postgres(
         execute(&db.serving, *stmt).await;
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v17 -> current");

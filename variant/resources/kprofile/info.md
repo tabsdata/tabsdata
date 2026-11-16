@@ -57,15 +57,18 @@ configs/apiserver.storage.yaml:
 configs/apiserver.database.yaml:
   database:
     help: >
-      These are the database connections used by the registry components. The
-      privileged server connection lives in dbmanager.database.yaml and is
-      mounted only where it is needed.
+      These are the database connections used by the registry components:
+      each one says where its component lives and how it logs in. The
+      privileged server connection lives in dbmanager.database.yaml, which
+      only the database and dbmanager pods are given.
 
 configs/dbmanager.database.yaml:
   database_server:
     help: >
-      This is the privileged server connection and boot target. Only
-      td_dbmanager reads it.
+      This is the privileged server connection and boot target: one entry
+      for every component, or one per component, keyed like `database:`. An
+      entry administers the database its component names. Only td_dbmanager
+      reads it.
 
 pods/apiserver_kminus.yaml:
   spec.volumes.resources:

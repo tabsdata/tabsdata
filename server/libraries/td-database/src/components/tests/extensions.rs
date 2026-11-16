@@ -9,8 +9,8 @@
 //! database-wide, so the lifecycle is one sequential test that leaves the
 //! database as it found it. PostgreSQL only.
 
-use crate::components::{AdminPool, ExtensionPools, ExtensionState, OptionalExtension};
-use crate::config::{DatabaseConfig, PoolConfig, PoolsConfig, PostgresConnect};
+use crate::components::{ExtensionPools, ExtensionState, OptionalExtension, ServerAdmin};
+use crate::config::{PoolConfig, PostgresConnect, ServerTarget};
 use crate::error::DbError;
 use crate::generated_sql::generated;
 use crate::test_utils::domain::PostgresDomain;
@@ -39,25 +39,20 @@ fn trgm() -> &'static OptionalExtension {
     &TRGM
 }
 
-fn server_config(conn: PostgresConnect) -> DatabaseConfig {
-    DatabaseConfig {
+fn server_config(conn: PostgresConnect) -> ServerTarget {
+    ServerTarget {
         conn,
-        schema: None,
-        roles: None,
-        pool: PoolsConfig {
-            admin: Some(PoolConfig {
-                min_connections: 1,
-                max_connections: 2,
-                acquire_timeout: Duration::from_secs(10),
-                ..Default::default()
-            }),
+        pool: Some(PoolConfig {
+            min_connections: 1,
+            max_connections: 2,
+            acquire_timeout: Duration::from_secs(10),
             ..Default::default()
-        },
+        }),
     }
 }
 
-async fn server(internals: &PostgresDomain) -> AdminPool {
-    AdminPool::connect(&server_config(domain::admin_base(internals)))
+async fn server(internals: &PostgresDomain) -> ServerAdmin {
+    ServerAdmin::connect(&server_config(domain::admin_base(internals)))
         .await
         .unwrap()
 }
@@ -96,7 +91,7 @@ async fn refused_to_a_plain_role(internals: &PostgresDomain, su: &PgPool, db: &T
         format!("CREATE ROLE \"{role}\" LOGIN PASSWORD 'ext_pw'"),
     )
     .await;
-    let plain = AdminPool::connect(&server_config(PostgresConnect {
+    let plain = ServerAdmin::connect(&server_config(PostgresConnect {
         options: domain::admin_base(internals).options,
         username: role.clone(),
         password: "ext_pw".to_owned(),
@@ -104,8 +99,8 @@ async fn refused_to_a_plain_role(internals: &PostgresDomain, su: &PgPool, db: &T
     .await
     .unwrap();
     let pools = ExtensionPools {
-        server: &plain,
-        owner: &db.admin,
+        admin: &plain,
+        owner: &db.owner,
     };
     let report = pools.inspect(trgm()).await.unwrap();
     assert_eq!(report.state, ExtensionState::Refused);
@@ -130,7 +125,7 @@ async fn upgraded(internals: &PostgresDomain) -> TestDb {
     let db = crate::test_utils::postgres::pool(internals).await;
     db.upgrade().await.unwrap();
     run(
-        &db.admin.pool,
+        &db.owner.pool,
         format!("CREATE TABLE {TRGM_TABLE} (t text)"),
     )
     .await;
@@ -149,8 +144,8 @@ async fn an_offered_extension_is_added_marked_and_removed_only_when_ours_postgre
         let db = upgraded(internals).await;
         let server = server(internals).await;
         let pools = ExtensionPools {
-            server: &server,
-            owner: &db.admin,
+            admin: &server,
+            owner: &db.owner,
         };
         let report = pools.inspect(trgm()).await.unwrap();
         assert_eq!(report.state, ExtensionState::Enabled);
@@ -163,8 +158,8 @@ async fn an_offered_extension_is_added_marked_and_removed_only_when_ours_postgre
     let db = upgraded(internals).await;
     let server = server(internals).await;
     let pools = ExtensionPools {
-        server: &server,
-        owner: &db.admin,
+        admin: &server,
+        owner: &db.owner,
     };
 
     let before = pools.inspect(trgm()).await.unwrap();
@@ -184,14 +179,14 @@ async fn an_offered_extension_is_added_marked_and_removed_only_when_ours_postgre
     assert_eq!(pools.add(trgm()).await.unwrap(), added, "add is idempotent");
 
     run(
-        &db.admin.pool,
+        &db.owner.pool,
         format!("DROP INDEX {TRGM_INDEX}; INSERT INTO {TRGM_TABLE} VALUES ('a'), ('a')"),
     )
     .await;
     let failed = sqlx::raw_sql(generated(format!(
         "CREATE UNIQUE INDEX CONCURRENTLY {TRGM_INDEX} ON {TRGM_TABLE} (t)"
     )))
-    .execute(&db.admin.pool)
+    .execute(&db.owner.pool)
     .await;
     assert!(failed.is_err(), "the duplicate fails the concurrent build");
     let broken = pools.inspect(trgm()).await.unwrap();

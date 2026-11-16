@@ -3,13 +3,12 @@
 //
 
 //! [`ComponentConfig`] — one named database connection — and
-//! [`DatabaseComponents`], the `database:` section. The privileged
-//! `database_server:` section reuses the same shape (see [`crate::server`]).
+//! [`DatabaseComponents`], the `database:` section.
 
 use super::Schema;
-use super::connection::RlsRoles;
 use super::pool::PoolsConfig;
 use super::postgres::PostgresConfig;
+use super::target::RlsRoles;
 use crate::error::DbError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -39,21 +38,16 @@ pub const EMBEDDED_CREDENTIAL: &str = "${embedded}";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentConfig {
-    /// Connection target.
     pub postgres: PostgresConfig,
-    /// Schema (and owner-role) override; defaults to `<database>_<key>` — see
-    /// [`Self::schema`]. Not allowed on the `database_server:` entry.
+    /// Defaults to `<database>_<key>`.
     #[serde(default)]
     pub schema: Option<Schema>,
-    /// Tenant RLS role override; defaults to `<database>_in_project` — see
-    /// [`Self::in_project_role`].
+    /// Defaults to `<schema>_ip`.
     #[serde(default)]
     pub in_project_role: Option<String>,
-    /// Cross-project RLS role override; defaults to
-    /// `<database>_across_projects` — see [`Self::across_projects_role`].
+    /// Defaults to `<schema>_ap`.
     #[serde(default)]
     pub across_projects_role: Option<String>,
-    /// Connection pool settings.
     #[serde(default)]
     pub pool: PoolsConfig,
 }
@@ -62,8 +56,13 @@ pub struct ComponentConfig {
 /// created role/schema would not match the configured name.
 const POSTGRES_IDENTIFIER_BYTES: usize = 63;
 
-const IN_PROJECT_SUFFIX: &str = "in_project";
-const ACROSS_PROJECTS_SUFFIX: &str = "across_projects";
+/// Short, so a role name leaves the database name the room the schema name
+/// does.
+const IN_PROJECT_SUFFIX: &str = "ip";
+const ACROSS_PROJECTS_SUFFIX: &str = "ap";
+
+const LEGACY_IN_PROJECT_SUFFIX: &str = "in_project";
+const LEGACY_ACROSS_PROJECTS_SUFFIX: &str = "across_projects";
 
 fn checked_identifier(name: String) -> Result<String, DbError> {
     if name.len() > POSTGRES_IDENTIFIER_BYTES {
@@ -73,48 +72,61 @@ fn checked_identifier(name: String) -> Result<String, DbError> {
 }
 
 impl ComponentConfig {
-    /// The entry's schema (and owner-role) name: the explicit `schema:`, else
-    /// `<database>_<key>` — cluster-global role names derived from the
-    /// database name keep instances sharing a PostgreSQL cluster from
-    /// colliding — else the component's static default (no database name).
-    pub fn schema(&self, key: &str, default_schema: &str) -> Result<String, DbError> {
-        checked_identifier(match (&self.schema, self.postgres.database.as_deref()) {
-            (Some(schema), _) => schema.to_string(),
-            (None, Some(database)) => format!("{database}_{key}"),
-            (None, None) => default_schema.to_owned(),
-        })
+    /// Every derived name starts with it: the roles are cluster-global, so
+    /// instances sharing a PostgreSQL cluster must not collide.
+    pub fn database(&self, key: &str) -> Result<&str, DbError> {
+        self.postgres
+            .database
+            .as_deref()
+            .ok_or_else(|| DbError::MissingComponentDatabase(key.to_owned()))
     }
 
-    /// The entry's tenant RLS role: the explicit `in_project_role:`, else
-    /// `<database>_in_project` (see [`Self::schema`]).
-    pub(crate) fn in_project_role(&self) -> Result<String, DbError> {
-        self.rls_role(&self.in_project_role, IN_PROJECT_SUFFIX)
+    /// Also the owner role's name.
+    pub fn schema(&self, key: &str) -> Result<Schema, DbError> {
+        let name = match &self.schema {
+            Some(schema) => schema.to_string(),
+            None => format!("{}_{key}", self.database(key)?),
+        };
+        checked_identifier(name).map(Schema::from)
     }
 
-    /// The entry's cross-project RLS role: the explicit
-    /// `across_projects_role:`, else `<database>_across_projects`. Provisioned
-    /// with the tenant role's privileges plus membership in
-    /// [`ACROSS_PROJECTS_ROLE`], which is what the `across_projects` policy
-    /// admits.
-    pub(crate) fn across_projects_role(&self) -> Result<String, DbError> {
-        self.rls_role(&self.across_projects_role, ACROSS_PROJECTS_SUFFIX)
-    }
-
-    /// Both RLS roles, resolved together — provisioning and serving take the
-    /// pair, never one of the two.
-    pub(crate) fn rls_roles(&self) -> Result<RlsRoles, DbError> {
-        Ok(RlsRoles {
-            in_project: self.in_project_role()?,
-            across_projects: self.across_projects_role()?,
-        })
-    }
-
-    fn rls_role(&self, explicit: &Option<String>, suffix: &str) -> Result<String, DbError> {
-        match (explicit, self.postgres.database.as_deref()) {
-            (Some(role), _) => checked_identifier(role.clone()),
-            (None, Some(database)) => checked_identifier(format!("{database}_{suffix}")),
-            (None, None) => Err(DbError::MissingRlsRoleName),
+    /// The explicit `username`, else the owner role.
+    pub fn username(&self, key: &str) -> Result<String, DbError> {
+        match self.postgres.username.as_deref() {
+            Some(EMBEDDED_CREDENTIAL) => Err(DbError::EmbeddedUsernameNotAllowed),
+            Some(username) => Ok(username.to_owned()),
+            None => self.schema(key).map(|schema| schema.to_string()),
         }
+    }
+
+    /// Named after the schema, so no two components share a role and none
+    /// reaches another's tables.
+    pub(crate) fn rls_roles(&self, schema: &Schema) -> Result<RlsRoles, DbError> {
+        let role = |explicit: &Option<String>, suffix: &str| {
+            checked_identifier(
+                explicit
+                    .clone()
+                    .unwrap_or_else(|| format!("{schema}_{suffix}")),
+            )
+        };
+        Ok(RlsRoles {
+            in_project: role(&self.in_project_role, IN_PROJECT_SUFFIX)?,
+            across_projects: role(&self.across_projects_role, ACROSS_PROJECTS_SUFFIX)?,
+        })
+    }
+
+    /// The roles earlier releases derived from the database, which every
+    /// component on it shared. An explicit role never changed name.
+    pub(crate) fn legacy_rls_roles(&self, key: &str) -> Result<Vec<String>, DbError> {
+        let database = self.database(key)?;
+        Ok([
+            (&self.in_project_role, LEGACY_IN_PROJECT_SUFFIX),
+            (&self.across_projects_role, LEGACY_ACROSS_PROJECTS_SUFFIX),
+        ]
+        .into_iter()
+        .filter(|(explicit, _)| explicit.is_none())
+        .map(|(_, suffix)| format!("{database}_{suffix}"))
+        .collect())
     }
 }
 
@@ -192,9 +204,6 @@ pool:
         assert_eq!(entry, restored);
     }
 
-    /// Names derive from the database (`<db>_<key>`, `<db>_in_project`) so instances
-    /// sharing a cluster never collide on cluster-global role names; explicit
-    /// config wins; an entry with no database name has no role default at all.
     #[test]
     fn component_config_derived_names() {
         let entry: ComponentConfig = serde_yaml::from_str(
@@ -205,14 +214,14 @@ postgres:
 ",
         )
         .unwrap();
+        let schema = entry.schema("apiserver").unwrap();
+        assert_eq!(schema.as_str(), "d_tenant_apiserver");
+        let roles = entry.rls_roles(&schema).unwrap();
+        assert_eq!(roles.in_project, "d_tenant_apiserver_ip");
+        assert_eq!(roles.across_projects, "d_tenant_apiserver_ap");
         assert_eq!(
-            entry.schema("apiserver", "td_apiserver").unwrap(),
-            "d_tenant_apiserver"
-        );
-        assert_eq!(entry.in_project_role().unwrap(), "d_tenant_in_project");
-        assert_eq!(
-            entry.across_projects_role().unwrap(),
-            "d_tenant_across_projects"
+            entry.legacy_rls_roles("apiserver").unwrap(),
+            ["d_tenant_in_project", "d_tenant_across_projects"]
         );
 
         let explicit: ComponentConfig = serde_yaml::from_str(
@@ -226,12 +235,12 @@ across_projects_role: my_ap
 ",
         )
         .unwrap();
-        assert_eq!(
-            explicit.schema("apiserver", "td_apiserver").unwrap(),
-            "my_schema"
-        );
-        assert_eq!(explicit.in_project_role().unwrap(), "my_ip");
-        assert_eq!(explicit.across_projects_role().unwrap(), "my_ap");
+        let schema = explicit.schema("apiserver").unwrap();
+        assert_eq!(schema.as_str(), "my_schema");
+        let roles = explicit.rls_roles(&schema).unwrap();
+        assert_eq!(roles.in_project, "my_ip");
+        assert_eq!(roles.across_projects, "my_ap");
+        assert!(explicit.legacy_rls_roles("apiserver").unwrap().is_empty());
 
         let no_database: ComponentConfig = serde_yaml::from_str(
             "
@@ -240,13 +249,13 @@ postgres:
 ",
         )
         .unwrap();
-        assert_eq!(
-            no_database.schema("apiserver", "td_apiserver").unwrap(),
-            "td_apiserver"
-        );
         assert!(matches!(
-            no_database.in_project_role(),
-            Err(DbError::MissingRlsRoleName)
+            no_database.schema("apiserver"),
+            Err(DbError::MissingComponentDatabase(key)) if key == "apiserver"
+        ));
+        assert!(matches!(
+            no_database.legacy_rls_roles("apiserver"),
+            Err(DbError::MissingComponentDatabase(key)) if key == "apiserver"
         ));
 
         let long: ComponentConfig = serde_yaml::from_str(&format!(
@@ -255,13 +264,25 @@ postgres:
   host: localhost
   database: {}
 ",
-            "d".repeat(60)
+            "d".repeat(54)
         ))
         .unwrap();
         assert!(matches!(
-            long.schema("apiserver", "td_apiserver"),
+            long.schema("apiserver"),
             Err(DbError::IdentifierTooLong(_))
         ));
+
+        let longest_legacy = "d".repeat(47);
+        let entry: ComponentConfig = serde_yaml::from_str(&format!(
+            "
+postgres:
+  host: localhost
+  database: {longest_legacy}
+"
+        ))
+        .unwrap();
+        let schema = entry.schema("apiserver").unwrap();
+        entry.rls_roles(&schema).unwrap();
     }
 
     /// The placeholder must survive yaml as a plain string.

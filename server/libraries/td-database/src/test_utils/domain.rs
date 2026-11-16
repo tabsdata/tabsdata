@@ -25,7 +25,7 @@ pub use td_test::domain::PostgresDomain;
 use crate::config::{PostgresConfig, PostgresConnect};
 
 /// Superuser connect target into `domain`'s database, for building per-schema
-/// admin and serving connectables.
+/// owner and serving targets.
 pub fn admin_base(domain: &PostgresDomain) -> PostgresConnect {
     PostgresConnect {
         options: PostgresConfig {

@@ -6,9 +6,8 @@
 //! `db_version`, Tabsdata major version, edition, and the PostgreSQL server floor
 //! — from the `tabsdata_system` table.
 //!
-//! Plain reads against a pool already pinned to the schema, needing no privilege:
-//! the serving [`TdPool`](crate::pool::TdPool) runs them as its runtime check, and
-//! [`AdminPool`](crate::components::AdminPool) reuses them to decide what to upgrade.
+//! Plain reads on any executor pinned to the schema, needing no privilege: a
+//! serving pool's startup check and the owner's upgrade decision alike.
 
 use crate::components::sql::is_undefined_table_error;
 use crate::error::DbError;
@@ -17,7 +16,6 @@ use crate::sea_query::catalog::current_setting;
 use crate::sea_query::executor::SeaExecutor;
 use sea_query::{Alias, Expr, ExprTrait, Iden, Query};
 use sqlx::Error;
-use sqlx::PgPool;
 use std::cmp::Ordering;
 use td_schema::SchemaSource;
 use td_schema::{
@@ -63,7 +61,7 @@ async fn read_system_value(exec: impl SeaExecutor, name: &str) -> Result<Option<
 /// either the `tabsdata_system` table is absent **or** its `db_version` row is.
 /// The pool creates the (empty) ledger before build, so a missing row is the
 /// fresh-install signal, not corruption; the pool writes the row after build/delta.
-pub(crate) async fn db_version(exec: impl SeaExecutor) -> Result<Option<usize>, DbError> {
+pub async fn db_version(exec: impl SeaExecutor) -> Result<Option<usize>, DbError> {
     let raw = match read_system_value(exec, DB_VERSION_NAME).await {
         Ok(value) => value,
         Err(DbError::DatabaseSchemaDoesNotExist) => return Ok(None),
@@ -79,11 +77,14 @@ pub(crate) async fn db_version(exec: impl SeaExecutor) -> Result<Option<usize>, 
     }
 }
 
-pub async fn check_db_version(pool: &PgPool, source: &dyn SchemaSource) -> Result<(), DbError> {
+pub async fn check_db_version(
+    exec: impl SeaExecutor,
+    source: &dyn SchemaSource,
+) -> Result<(), DbError> {
     let current = source.current_version();
     // An installed schema must carry the row; absence here is corruption — unlike
     // the lenient `db_version`, which reads absence as not-yet-installed.
-    let version = db_version(pool).await?.ok_or_else(|| {
+    let version = db_version(exec).await?.ok_or_else(|| {
         DbError::DatabaseCorrupted(format!(
             "Missing '{DB_VERSION_NAME}' row in '{}'",
             TabsdataSystem::Table.to_string()
@@ -98,7 +99,7 @@ pub async fn check_db_version(pool: &PgPool, source: &dyn SchemaSource) -> Resul
     }
 }
 
-pub(crate) async fn instance_id(exec: impl SeaExecutor) -> Result<String, DbError> {
+pub async fn instance_id(exec: impl SeaExecutor) -> Result<String, DbError> {
     read_system_value(exec, INSTANCE_ID_NAME)
         .await?
         .ok_or_else(|| {
@@ -111,8 +112,8 @@ pub(crate) async fn instance_id(exec: impl SeaExecutor) -> Result<String, DbErro
 
 /// Read the major Tabsdata version. Pre-2.0 databases lack this row; a missing
 /// row maps to `1` so the startup gate can refuse them with a clear message.
-async fn read_tabsdata_version(pool: &PgPool) -> Result<usize, DbError> {
-    match read_system_value(pool, TABSDATA_VERSION_NAME).await? {
+async fn read_tabsdata_version(exec: impl SeaExecutor) -> Result<usize, DbError> {
+    match read_system_value(exec, TABSDATA_VERSION_NAME).await? {
         None => Ok(1),
         Some(raw) => raw.parse::<usize>().map_err(|_| {
             DbError::DatabaseCorrupted(format!(
@@ -122,8 +123,8 @@ async fn read_tabsdata_version(pool: &PgPool) -> Result<usize, DbError> {
     }
 }
 
-pub async fn check_tabsdata_version(pool: &PgPool) -> Result<(), DbError> {
-    let version = read_tabsdata_version(pool).await?;
+pub async fn check_tabsdata_version(exec: impl SeaExecutor) -> Result<(), DbError> {
+    let version = read_tabsdata_version(exec).await?;
     if version == CURRENT_TABSDATA_VERSION {
         Ok(())
     } else {
@@ -139,8 +140,8 @@ pub(crate) async fn edition(exec: impl SeaExecutor) -> Result<Option<String>, Db
     read_system_value(exec, DB_EDITION_NAME).await
 }
 
-pub async fn check_tabsdata_edition(pool: &PgPool) -> Result<(), DbError> {
-    let instance_edition = edition(pool).await?;
+pub async fn check_tabsdata_edition(exec: impl SeaExecutor) -> Result<(), DbError> {
+    let instance_edition = edition(exec).await?;
     let runtime_edition = TabsdataEdition;
     match instance_edition {
         None => Err(DbError::DatabaseNeedsUpgrade(format!(
@@ -168,11 +169,11 @@ pub async fn check_tabsdata_edition(pool: &PgPool) -> Result<(), DbError> {
 /// Refuse to run on a PostgreSQL server older than [`MIN_PG_VERSION_NUM`]. A
 /// plain read of `server_version_num`; relevant both at upgrade time (the build
 /// needs 15+) and at runtime (the floor must still hold).
-pub async fn check_pg_min_version(pool: &PgPool) -> Result<(), DbError> {
+pub async fn check_pg_min_version(exec: impl SeaExecutor) -> Result<(), DbError> {
     let version: Option<i32> = Query::select()
         .expr(current_setting("server_version_num").cast_as(Alias::new("int")))
         .build_query_scalar()
-        .fetch_optional(pool)
+        .fetch_optional(exec)
         .await
         .map_err(DbError::SqlError)?;
     let version = version.unwrap_or(0);

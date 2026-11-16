@@ -9,7 +9,8 @@
 
 use crate::components::{ApiserverComponent, SchemaComponent};
 use crate::config::{PostgresConnect, RlsRoles};
-use crate::connection::{PgConnectionExt, scope_in_project};
+use crate::connection::scope as scope_unit;
+use crate::connection::{ACROSS_PROJECTS_ROLE_GUC, IN_PROJECT_ROLE_GUC};
 use crate::error::DbError;
 use crate::generated_sql::generated;
 use crate::pool::TdPool;
@@ -213,7 +214,7 @@ async fn test_rls_project_isolation(domain_apiserver_postgres_internals: Postgre
 async fn test_check_rejects_bypassing_serving_role(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
-    use crate::config::DatabaseConfig;
+    use crate::config::ComponentTarget;
 
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
     db.upgrade().await.unwrap();
@@ -240,13 +241,13 @@ async fn test_check_rejects_bypassing_serving_role(
 
     // Pin the bypassing role so the pool's connections `SET ROLE` it (the
     // superuser may switch to any role).
-    let cfg = DatabaseConfig {
+    let cfg = ComponentTarget {
         conn: (domain::admin_base(&domain_apiserver_postgres_internals)),
-        schema: Some(db.schema().clone()),
-        roles: Some(RlsRoles {
+        schema: db.schema().clone(),
+        roles: RlsRoles {
             in_project: bypassing.clone(),
             across_projects: bypassing.clone(),
-        }),
+        },
         pool: crate::test_utils::test_pool_config(),
     };
     let other = TdPool::connect(&cfg).await.unwrap();
@@ -277,7 +278,9 @@ async fn test_rls_scd2_close_out_trigger_under_role(
 
     let mut c = db.begin().await.unwrap();
     {
-        scope_in_project(&mut c, "A").await.unwrap();
+        scope_unit(&mut c, IN_PROJECT_ROLE_GUC, Some("A"))
+            .await
+            .unwrap();
         // project_id defaults to the scope GUC ('A'), satisfying RLS WITH CHECK.
         sqlx::query(
             "INSERT INTO collections (id, collection_id, name, description, group_id, \
@@ -322,7 +325,9 @@ async fn test_rls_scd2_close_out_trigger_under_role(
 
     let mut c = db.begin().await.unwrap();
     {
-        scope_in_project(&mut c, "B").await.unwrap();
+        scope_unit(&mut c, IN_PROJECT_ROLE_GUC, Some("B"))
+            .await
+            .unwrap();
         let f: i64 = sqlx::query_scalar("SELECT count(*) FROM functions")
             .fetch_one(&mut *c)
             .await
@@ -332,9 +337,9 @@ async fn test_rls_scd2_close_out_trigger_under_role(
     c.rollback().await.unwrap();
 }
 
-/// The scope primitives switch the transaction's role, `scope_in_project`
-/// switches back from a prior cross-project scope, and `scope_global` is the
-/// tenant role with no project.
+/// The scope switches the transaction's role: into a project it switches
+/// back from a prior cross-project scope, and with no project it is the
+/// tenant role with none set.
 #[td_test::domain("apiserver_postgres_internals")]
 #[tokio::test]
 async fn test_set_rls_scope_primitive(domain_apiserver_postgres_internals: PostgresDomain) {
@@ -344,8 +349,12 @@ async fn test_set_rls_scope_primitive(domain_apiserver_postgres_internals: Postg
 
     {
         let mut conn = db.begin().await.unwrap();
-        conn.scope_across_projects().await.unwrap();
-        scope_in_project(&mut conn, "PROJ_X").await.unwrap();
+        scope_unit(&mut conn, ACROSS_PROJECTS_ROLE_GUC, None)
+            .await
+            .unwrap();
+        scope_unit(&mut conn, IN_PROJECT_ROLE_GUC, Some("PROJ_X"))
+            .await
+            .unwrap();
         let (role, project): (String, String) =
             sqlx::query_as("SELECT current_user::text, current_setting('app.project_id', true)")
                 .fetch_one(&mut *conn)
@@ -354,13 +363,15 @@ async fn test_set_rls_scope_primitive(domain_apiserver_postgres_internals: Postg
         assert_eq!(project, "PROJ_X");
         assert_eq!(
             role, roles.in_project,
-            "scope_in_project must switch back from the bypass role"
+            "entering a project switches back from the bypass role"
         );
     }
 
     {
         let mut conn = db.begin().await.unwrap();
-        conn.scope_across_projects().await.unwrap();
+        scope_unit(&mut conn, ACROSS_PROJECTS_ROLE_GUC, None)
+            .await
+            .unwrap();
         let role: String = sqlx::query_scalar("SELECT current_user::text")
             .fetch_one(&mut *conn)
             .await
@@ -370,20 +381,21 @@ async fn test_set_rls_scope_primitive(domain_apiserver_postgres_internals: Postg
 
     {
         let mut conn = db.begin().await.unwrap();
-        conn.scope_across_projects().await.unwrap();
-        conn.scope_global().await.unwrap();
+        scope_unit(&mut conn, ACROSS_PROJECTS_ROLE_GUC, None)
+            .await
+            .unwrap();
+        scope_unit(&mut conn, IN_PROJECT_ROLE_GUC, None)
+            .await
+            .unwrap();
         let (role, project): (String, Option<String>) =
             sqlx::query_as("SELECT current_user::text, current_setting('app.project_id', true)")
                 .fetch_one(&mut *conn)
                 .await
                 .unwrap();
-        assert_eq!(
-            role, roles.in_project,
-            "scope_global runs as the tenant role"
-        );
+        assert_eq!(role, roles.in_project, "no project runs as the tenant role");
         assert!(
             project.as_deref().unwrap_or("").is_empty(),
-            "scope_global leaves no project set"
+            "no project leaves none set"
         );
     }
 }

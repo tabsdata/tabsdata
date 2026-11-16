@@ -3,19 +3,15 @@
 //
 
 use serde_yaml::{Mapping, Value};
-use td_database::components::{resolved_schema_of, resolved_username_of};
-use td_database::config::DatabaseComponents;
+use td_database::config::ComponentConfig;
 
 use crate::base::error::gateway::ResolverError;
 
 const PATH_SEPARATOR: &str = ".";
 const APISERVER_DATABASE_CONFIG: &str = "apiserver.database.yaml";
-pub const DBMANAGER_DATABASE_CONFIG: &str = "dbmanager.database.yaml";
-const SERVER_SECTION: &str = "database_server";
 const DATABASE_SECTION: &str = "database";
 const BACKEND_PROPERTY: &str = "postgres";
 const DATABASE_PROPERTY: &str = "database";
-const DEFAULT_SCHEMA_PREFIX: &str = "td_";
 const SCHEMA_PROPERTY: &str = "schema";
 const USERNAME_PROPERTY: &str = "username";
 
@@ -66,7 +62,7 @@ pub fn derived_properties(file: &str) -> &'static [DerivedProperty] {
         .unwrap_or_default()
 }
 
-pub fn amend(file: &str, rendered: &str, server: Option<&str>) -> Result<String, ResolverError> {
+pub fn amend(file: &str, rendered: &str) -> Result<String, ResolverError> {
     let properties = derived_properties(file);
     if properties.is_empty() {
         return Ok(rendered.to_owned());
@@ -79,10 +75,9 @@ pub fn amend(file: &str, rendered: &str, server: Option<&str>) -> Result<String,
         return Ok(rendered.to_owned());
     }
 
-    let database = server.and_then(server_database);
     for property in properties {
         for component in components_in(&value, property.section) {
-            if let Some(text) = resolve(property, &value, &component, database.as_deref()) {
+            if let Some(text) = resolve(property, &value, &component) {
                 insert(&mut value, property, &component, &text);
             }
         }
@@ -102,47 +97,21 @@ fn components_in(value: &Value, section: &str) -> Vec<String> {
         .collect()
 }
 
-fn server_database(server: &str) -> Option<String> {
-    let value: Value = serde_yaml::from_str(server).ok()?;
-    node_at(&value, SERVER_SECTION)?
-        .get(BACKEND_PROPERTY)?
-        .get(DATABASE_PROPERTY)?
-        .as_str()
-        .map(str::to_owned)
-}
-
-fn resolve(
-    property: &DerivedProperty,
-    value: &Value,
-    component: &str,
-    database: Option<&str>,
-) -> Option<String> {
+fn resolve(property: &DerivedProperty, value: &Value, component: &str) -> Option<String> {
     let anchor = node_at(value, &anchor_of(property.section, component))?;
     let holder = holder(anchor, property)?;
     if holder.get(property.property).is_some() {
         return None;
     }
-    let mut components: DatabaseComponents =
-        serde_yaml::from_value(node_at(value, property.section)?.clone()).ok()?;
-    if let Some(database) = database {
-        for entry in components.values_mut() {
-            if entry.postgres.database.is_none() {
-                entry.postgres.database = Some(database.to_owned());
-            }
-        }
-    }
-    let default = default_schema(component);
+    let entry: ComponentConfig = serde_yaml::from_value(anchor.clone()).ok()?;
     match property.rule {
-        DerivedRule::ComponentSchema => resolved_schema_of(&components, component, &default).ok(),
-        DerivedRule::ComponentUsername => {
-            resolved_username_of(&components, component, &default).ok()
-        }
+        DerivedRule::ComponentSchema => entry
+            .schema(component)
+            .ok()
+            .map(|schema| schema.to_string()),
+        DerivedRule::ComponentUsername => entry.username(component).ok(),
         DerivedRule::SameAs { .. } => None,
     }
-}
-
-fn default_schema(component: &str) -> String {
-    format!("{DEFAULT_SCHEMA_PREFIX}{component}")
 }
 
 fn anchor_of(section: &str, component: &str) -> String {

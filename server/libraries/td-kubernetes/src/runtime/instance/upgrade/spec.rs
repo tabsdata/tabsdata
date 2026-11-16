@@ -89,6 +89,7 @@ pub enum Operation {
     DeriveItemIfMissing(DeriveItemIfMissing),
     DeriveSiblingIfExisting(DeriveSiblingIfExisting),
     RemoveLeafIf(RemoveLeafIf),
+    CopyChildIfMissing(CopyChildIfMissing),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -180,6 +181,25 @@ pub struct DeriveSiblingIfExisting {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemoveLeafIf {
+    pub leaf: String,
+}
+
+/// Gives the mapping at `leaf` the child `child`, holding what another file
+/// of the same family holds at `from.leaf`. For a value an instance settled
+/// when it was created: the template's placeholder for it can no longer be
+/// resolved, but the instance still holds its value where `from` says.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyChildIfMissing {
+    pub leaf: String,
+    pub child: String,
+    pub from: LeafSource,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LeafSource {
+    pub file: String,
     pub leaf: String,
 }
 

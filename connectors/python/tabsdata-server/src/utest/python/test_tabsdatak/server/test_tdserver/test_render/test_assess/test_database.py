@@ -48,6 +48,37 @@ def test_a_filled_config_yields_a_server(prepared):
     assert found.username == "probe"
 
 
+PER_COMPONENT = """
+database_server:
+  apiserver:
+    postgres:
+      host: db.example
+      port: 5432
+      database: probe
+      username: probe
+      password: secret
+  catalog:
+    postgres:
+      host: catalog.example
+      port: 6432
+      database: catalog
+      username: catalog
+      password: secret
+"""
+
+
+def test_a_server_per_component_yields_the_core_component_s(prepared):
+    prepared("probe", configs={"dbmanager.database.yaml": PER_COMPONENT})
+    found = server_of("probe")
+    assert found.host == "db.example"
+    assert found.database == "probe"
+
+
+def test_a_config_that_is_not_yaml_yields_nothing(prepared):
+    prepared("probe", configs={"dbmanager.database.yaml": "database_server: ["})
+    assert server_of("probe") is None
+
+
 def test_a_config_still_holding_placeholders_yields_nothing(prepared):
     prepared("probe", configs={"dbmanager.database.yaml": PENDING})
     assert server_of("probe") is None

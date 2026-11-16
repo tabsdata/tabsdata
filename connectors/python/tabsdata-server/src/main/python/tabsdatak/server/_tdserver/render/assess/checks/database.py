@@ -43,6 +43,9 @@ CODE_CERTIFICATE = "assess::database::certificate"
 CODE_SCHEMA = "assess::database::schema"
 
 CONFIG_FILE = "dbmanager.database.yaml"
+SERVER_SECTION = "database_server"
+BACKEND = "postgres"
+CORE_COMPONENT = "apiserver"
 
 SUPPORTED_MAJOR = 18
 TESTED_VERSION = 180_004
@@ -100,16 +103,21 @@ def settled(value) -> str:
     return "" if PLACEHOLDER.search(text) else text
 
 
-def server_of(instance: str) -> Server | None:
+def postgres_of(instance: str) -> dict:
     path = config_of(instance)
     if not path.is_file():
-        return None
+        return {}
     try:
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError:
-        return None
+        return {}
+    section = document.get(SERVER_SECTION) or {}
+    entry = section if BACKEND in section else section.get(CORE_COMPONENT) or {}
+    return entry.get(BACKEND) or {}
 
-    postgres = (document.get("database_server") or {}).get("postgres") or {}
+
+def server_of(instance: str) -> Server | None:
+    postgres = postgres_of(instance)
     host = settled(postgres.get("host"))
     port = settled(postgres.get("port"))
     database = settled(postgres.get("database"))
@@ -357,13 +365,7 @@ def assess_certificate(target: Target) -> Check:
     if not path.is_file():
         return unknown(DATABASE_CERTIFICATE, started, target.instance)
 
-    inline = ""
-    try:
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        postgres = (document.get("database_server") or {}).get("postgres") or {}
-        inline = settled(postgres.get("ssl_root_cert_pem"))
-    except yaml.YAMLError:
-        pass
+    inline = settled(postgres_of(target.instance).get("ssl_root_cert_pem"))
 
     if not inline:
         url = CA_URL.get(provider) if provider else None

@@ -5,8 +5,7 @@
 //! [`BootConfig`] — the managed server's boot knobs — and the env-resolved
 //! [`database_dir`] it stores its data in.
 
-use super::entry::{bootable_server, validate_server};
-use crate::config::{ComponentConfig, EMBEDDED_CREDENTIAL};
+use crate::config::{EMBEDDED_CREDENTIAL, ServerConfig};
 use crate::error::DbError;
 use postgresql_embedded::Settings;
 use std::path::PathBuf;
@@ -47,12 +46,10 @@ pub fn database_dir() -> Result<PathBuf, DbError> {
     Err(DbError::MissingDatabaseDir)
 }
 
-/// Boot knobs from the ([`bootable_server`]-gated) `database_server:` entry:
-/// its configured port on the env-resolved [`database_dir`]; `${embedded}`
-/// (and absence) map to the first-boot generated password.
-pub fn boot_config(server: &ComponentConfig) -> Result<BootConfig, DbError> {
-    let server = bootable_server(Some(server))?;
-    let pg = validate_server(server)?;
+/// `server` is the section's [`boot_entry`](super::boot_entry). `${embedded}`
+/// and an absent password both mean the one generated at first boot.
+pub fn boot_config(server: &ServerConfig) -> Result<BootConfig, DbError> {
+    let pg = &server.postgres;
     let password = pg
         .password
         .as_deref()
@@ -78,7 +75,7 @@ mod tests {
     #[serial]
     fn boot_config_from_server_entry() {
         unsafe { std::env::set_var(DATABASE_DIR_ENV, "/tmp/td-boot-config-test") };
-        let server: ComponentConfig = serde_yaml::from_str(
+        let server: ServerConfig = serde_yaml::from_str(
             "
 postgres:
   host: localhost
@@ -93,22 +90,7 @@ postgres:
         assert!(boot.persistent);
         assert_eq!(boot.password.as_deref(), Some("secret"));
 
-        let server: ComponentConfig = serde_yaml::from_str(
-            "
-postgres:
-  host: localhost
-  port: 7432
-  username: admin
-  password: secret
-",
-        )
-        .unwrap();
-        assert!(matches!(
-            boot_config(&server),
-            Err(DbError::ServerUsernameNotBootable(name)) if name == "admin"
-        ));
-
-        let server: ComponentConfig = serde_yaml::from_str(
+        let server: ServerConfig = serde_yaml::from_str(
             "
 postgres:
   username: ${embedded}
@@ -119,18 +101,6 @@ postgres:
         let boot = boot_config(&server).unwrap();
         assert_eq!(boot.port, Some(5432));
         assert!(boot.password.is_none());
-
-        let server: ComponentConfig = serde_yaml::from_str(
-            "
-postgres:
-  host: db.example.com
-",
-        )
-        .unwrap();
-        assert!(matches!(
-            boot_config(&server),
-            Err(DbError::NonLocalServerHost(host)) if host == "db.example.com"
-        ));
         unsafe { std::env::remove_var(DATABASE_DIR_ENV) };
     }
 

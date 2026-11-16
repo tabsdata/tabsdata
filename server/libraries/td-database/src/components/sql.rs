@@ -3,7 +3,8 @@
 //
 
 //! Privileged provisioning DDL — session/DDL statements sea_query does not
-//! model — run on [`super::AdminPool`].
+//! model — run on [`super::ServerAdmin`] and [`super::SchemaOwner`].
+use crate::config::RlsRoles;
 use crate::connection::PgConnectionExt;
 use crate::error::DbError;
 use sqlx::PgPool;
@@ -107,6 +108,7 @@ pub(super) fn grant_across_projects_membership_sql(role: &str) -> String {
 /// like anyone else and whose data deltas must reach every project. Warned
 /// rather than fatal: an externally wired role may not be grantable here, and
 /// the ladder reports the real problem if it cannot see its rows.
+#[cfg(any(test, feature = "test-utils"))]
 pub(super) fn grant_across_projects_self_membership_sql() -> String {
     format!(
         "DO $$ BEGIN \
@@ -142,6 +144,17 @@ pub(super) fn create_rls_role_sql(role: &str) -> String {
     )
 }
 
+/// The roles and the one membership a component's policies need, whoever
+/// its owner is.
+pub(super) fn rls_roles_sql(roles: &RlsRoles) -> [String; 4] {
+    [
+        create_across_projects_marker_sql(),
+        create_rls_role_sql(&roles.in_project),
+        create_rls_role_sql(&roles.across_projects),
+        grant_across_projects_membership_sql(&roles.across_projects),
+    ]
+}
+
 /// Skipped when the membership already holds: granting a role requires `ADMIN`
 /// on it (PostgreSQL 16+), which a deployment sharing a cluster-global RLS role
 /// it did not create never has. Re-provisioning such a database then works
@@ -162,8 +175,8 @@ pub(super) fn grant_rls_role_membership_sql(owner: &str, role: &str) -> String {
     )
 }
 
-/// [`grant_rls_role_membership_sql`] for the connected role itself (the
-/// upgrade path runs as the serving login; test schemas have no owner role).
+/// [`grant_rls_role_membership_sql`] for the connected role itself: test
+/// schemas have no owner role.
 /// The guard probes the capability (`SET LOCAL ROLE`), not membership —
 /// PostgreSQL 16 records the creator's implicit grant `WITH SET FALSE`, which
 /// a membership check would wrongly accept. Superusers always pass the probe.
@@ -171,6 +184,7 @@ pub(super) fn grant_rls_role_membership_sql(owner: &str, role: &str) -> String {
 /// on an RLS role a DBA wired externally, and `db upgrade` must not regress
 /// on shapes that served fine; the serving probe reports the real problem if
 /// `SET` is genuinely required and absent.
+#[cfg(any(test, feature = "test-utils"))]
 pub(super) fn grant_rls_role_self_membership_sql(role: &str) -> String {
     format!(
         "DO $$ BEGIN \
@@ -188,12 +202,12 @@ pub(super) fn grant_rls_role_self_membership_sql(role: &str) -> String {
     )
 }
 
-/// Drop a per-deployment RLS role at `db drop`, tolerantly: it is instance-scoped under
-/// derived naming, so leaving it would wedge a later re-provision of the same
-/// database name under a different admin (no `ADMIN` on the leftover role).
+/// Drop a component's RLS role at `db drop`, tolerantly: leaving it would
+/// wedge a later re-provision of the same schema name under a different admin
+/// (no `ADMIN` on the leftover role). The role is the component's alone, so
 /// `DROP OWNED` clears its grants in this database first; a role that cannot
-/// be dropped (shared, or still referenced elsewhere) is warned and kept —
-/// teardown must not block on it.
+/// be dropped (still referenced elsewhere) is warned and kept — teardown must
+/// not block on it.
 pub(super) fn drop_rls_role_sql(role: &str) -> String {
     format!(
         "DO $$ BEGIN \
@@ -208,6 +222,55 @@ pub(super) fn drop_rls_role_sql(role: &str) -> String {
                EXECUTE format('DROP ROLE %I', '{role}'); \
              EXCEPTION WHEN OTHERS THEN \
                RAISE WARNING 'could not drop RLS role %: %; leaving it', '{role}', SQLERRM; \
+             END; \
+           END IF; \
+         END $$"
+    )
+}
+
+/// Takes back what `schema`'s owner granted `role`; whatever another schema
+/// granted it stays.
+pub(super) fn revoke_schema_privileges_sql(schema: &str, role: &str) -> String {
+    format!(
+        "DO $$ BEGIN \
+           IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') THEN \
+             EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM %I', '{schema}', '{role}'); \
+             EXECUTE format('REVOKE ALL ON SCHEMA %I FROM %I', '{schema}', '{role}'); \
+             EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I REVOKE ALL ON TABLES FROM %I', '{schema}', '{role}'); \
+           END IF; \
+         END $$"
+    )
+}
+
+/// Warned rather than fatal: revoking needs `ADMIN` on the role, which a
+/// role another admin created never grants.
+pub(super) fn revoke_membership_sql(role: &str, member: &str) -> String {
+    format!(
+        "DO $$ BEGIN \
+           IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') \
+              AND EXISTS (SELECT FROM pg_roles WHERE rolname = '{member}') THEN \
+             IF pg_has_role('{member}', '{role}', 'MEMBER') THEN \
+               BEGIN \
+                 EXECUTE format('REVOKE %I FROM %I', '{role}', '{member}'); \
+               EXCEPTION WHEN insufficient_privilege THEN \
+                 RAISE WARNING 'cannot revoke % from %: %; leaving the membership', '{role}', '{member}', SQLERRM; \
+               END; \
+             END IF; \
+           END IF; \
+         END $$"
+    )
+}
+
+/// Unlike [`drop_rls_role_sql`], no `DROP OWNED`: a role another deployment
+/// still grants privileges to cannot be dropped, and is kept with a warning.
+pub(super) fn drop_unused_role_sql(role: &str) -> String {
+    format!(
+        "DO $$ BEGIN \
+           IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') THEN \
+             BEGIN \
+               EXECUTE format('DROP ROLE %I', '{role}'); \
+             EXCEPTION WHEN OTHERS THEN \
+               RAISE WARNING 'role % is still in use: %; leaving it', '{role}', SQLERRM; \
              END; \
            END IF; \
          END $$"

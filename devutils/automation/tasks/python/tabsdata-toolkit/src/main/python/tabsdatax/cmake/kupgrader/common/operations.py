@@ -16,6 +16,12 @@ USER_OWNED_MAPPINGS: dict[tuple[str, str], frozenset[tuple[str, ...]]] = {
     ("configs", "tabsdata.yaml"): frozenset({("pods", "global", "envs")}),
 }
 
+SETTLED = re.compile(r"^\$\{\{(?:literal|system):[^}]+\}\}$")
+
+Donors = dict[str, tuple[str, tuple[str, ...]]]
+
+NO_DONORS: Donors = {}
+
 
 @dataclass
 class Operation:
@@ -118,6 +124,24 @@ def sequence_gap(path: tuple[str, ...], previous: Any, current: Any) -> Gap:
     )
 
 
+def settled_leaves(
+    document: Any, path: tuple[str, ...] = ()
+) -> list[tuple[str, tuple[str, ...]]]:
+    if isinstance(document, str):
+        return [(document, path)] if SETTLED.match(document) else []
+    if not is_mapping(document):
+        return []
+    return [
+        leaf
+        for key, value in document.items()
+        for leaf in settled_leaves(value, (*path, str(key)))
+    ]
+
+
+def donor_of(donors: Donors, value: Any) -> tuple[str, tuple[str, ...]] | None:
+    return donors.get(value) if isinstance(value, str) else None
+
+
 def user_owned_mappings(family: str, bundle: str) -> frozenset[tuple[str, ...]]:
     return USER_OWNED_MAPPINGS.get((family, bundle), frozenset())
 
@@ -126,9 +150,10 @@ def synthesize(
     previous: Any,
     current: Any,
     user_owned: frozenset[tuple[str, ...]] = frozenset(),
+    donors: Donors = NO_DONORS,
 ) -> Synthesis:
     synthesis = Synthesis()
-    walk(synthesis, (), previous, current, user_owned)
+    walk(synthesis, (), previous, current, user_owned, donors)
     return synthesis
 
 
@@ -138,12 +163,13 @@ def walk(
     previous: Any,
     current: Any,
     user_owned: frozenset[tuple[str, ...]],
+    donors: Donors,
 ) -> None:
     if previous == current:
         return
 
     if is_mapping(previous) and is_mapping(current):
-        walk_mapping(synthesis, path, previous, current, user_owned)
+        walk_mapping(synthesis, path, previous, current, user_owned, donors)
         return
 
     if is_sequence(previous) or is_sequence(current):
@@ -292,6 +318,7 @@ def walk_mapping(
     previous: dict,
     current: dict,
     user_owned: frozenset[tuple[str, ...]],
+    donors: Donors,
 ) -> None:
     under = nested_under(previous, current)
     if under is not None:
@@ -308,7 +335,29 @@ def walk_mapping(
     keys = list(current)
     for position, key in enumerate(keys):
         if key in previous:
-            walk(synthesis, (*path, str(key)), previous[key], current[key], user_owned)
+            walk(
+                synthesis,
+                (*path, str(key)),
+                previous[key],
+                current[key],
+                user_owned,
+                donors,
+            )
+            continue
+
+        donor = donor_of(donors, current[key])
+        if donor is not None:
+            file, leaf = donor
+            synthesis.operations.append(
+                Operation(
+                    op="copy-child-if-missing",
+                    fields={
+                        "leaf": render_leaf(path),
+                        "child": str(key),
+                        "from": {"file": file, "leaf": render_leaf(leaf)},
+                    },
+                )
+            )
             continue
 
         source = moved_from(previous, removed, current[key])

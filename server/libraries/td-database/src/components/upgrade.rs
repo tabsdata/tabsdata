@@ -3,11 +3,11 @@
 //
 
 //! [`UpgradeTransaction`] — the single transaction a schema upgrade runs in, and the
-//! [`AdminPool`] entry points that open, drive and commit it.
+//! [`SchemaOwner`] entry points that open, drive and commit it.
 
 use crate::components::SchemaComponent;
-use crate::components::admin_pool::AdminPool;
 use crate::components::plan::{UpgradeAction, upgrade_action};
+use crate::components::schema_owner::SchemaOwner;
 use crate::components::sql::grant_rls_role_privileges_sql;
 use crate::connection::PgConnectionExt;
 use crate::error::DbError;
@@ -23,16 +23,15 @@ use td_schema::{DB_EDITION_NAME, DB_VERSION_NAME, TabsdataSystem, tabsdata_syste
 use te_system::edition::{Compatible, Edition, TabsdataEdition};
 use tracing::{debug, info, warn};
 
-impl AdminPool {
+impl SchemaOwner {
     /// Bring `component`'s schema to its current version as **one** transaction:
     /// the delta ladder, the derived-object drop and rebuild around it, the
     /// version and edition rows, and the RLS grants either all commit or
     /// all roll back. Read-only gates run first, outside it.
     ///
-    /// The cluster-global roles are not this pool's job: it connects as the
-    /// schema owner, which holds no `CREATEROLE`. `db upgrade` ensures them on
-    /// the privileged server entry first
-    /// ([`AdminPool::ensure_rls_roles_for`]); here they are only checked.
+    /// The cluster-global roles are not the owner's job: it holds no
+    /// `CREATEROLE`. `db upgrade` ensures them on the server first
+    /// (`ServerAdmin::ensure_rls_roles`); here they are only checked.
     /// The membership gate is keyed on the schema declaring any RLS rather
     /// than left to each component's `preflight`, so a component that grows
     /// policies cannot forget it and one without them is never asked for a
@@ -61,8 +60,8 @@ impl AdminPool {
     /// project-scoped table would match no rows and still report success.
     ///
     /// Two mechanisms, because a ladder spans both policy shapes: the
-    /// `across_projects` membership [`Self::ensure_rls_roles`] grants the
-    /// connected role covers v4 onwards, and the legacy GUC covers the
+    /// `across_projects` membership the owner is provisioned with covers v4
+    /// onwards, and the legacy GUC covers the
     /// archived rungs it starts from. The owner cannot switch roles instead —
     /// the DDL needs its own privileges.
     pub async fn begin_upgrade(&self) -> Result<UpgradeTransaction<'_>, DbError> {
@@ -75,7 +74,7 @@ impl AdminPool {
             .await
             .map_err(DbError::FailedToCreateOrUpgradeDatabaseSchema)?;
         Ok(UpgradeTransaction {
-            admin: self,
+            owner: self,
             conn,
             action: None,
         })
@@ -85,7 +84,7 @@ impl AdminPool {
     /// it — the archive-ladder and fixture-schema tests.
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn upgrade_source(&self, source: &dyn SchemaSource) -> Result<(), DbError> {
-        self.ensure_rls_roles().await?;
+        self.ensure_own_rls_roles().await?;
         let mut tx = self.begin_upgrade().await?;
         tx.upgrade_db_version(source).await?;
         tx.grant_rls_role_privileges().await?;
@@ -98,7 +97,7 @@ impl AdminPool {
 /// leaves the schema exactly as it was — version rows, seeds, and the derived
 /// objects the ladder had to drop included.
 pub struct UpgradeTransaction<'a> {
-    admin: &'a AdminPool,
+    owner: &'a SchemaOwner,
     conn: Transaction<'static, Postgres>,
     /// What [`Self::upgrade_db_version`] did, for the caller's report.
     action: Option<UpgradeAction>,
@@ -123,12 +122,12 @@ impl UpgradeTransaction<'_> {
     /// views block destructive deltas on PostgreSQL) and rebuilt after it, in
     /// this same transaction.
     pub async fn upgrade_db_version(&mut self, source: &dyn SchemaSource) -> Result<(), DbError> {
-        // The pool, not the schema's SQL, owns the `tabsdata_system` ledger
+        // The upgrade, not the schema's SQL, owns the `tabsdata_system` ledger
         // and its `db_version` row.
         self.lock_schema_upgrades().await?;
         self.ensure_system_table().await?;
 
-        let schema = self.admin.schema().to_string();
+        let schema = self.owner.schema.to_string();
         let current = source.current_version();
         let action = upgrade_action(db_version(self.conn()).await?, current);
         self.action = Some(action.clone());
@@ -264,19 +263,18 @@ impl UpgradeTransaction<'_> {
     /// exist. `ALTER DEFAULT PRIVILEGES` auto-grants future tables, so a later
     /// migration cannot silently leave a role without access. The roles
     /// themselves are created before the transaction
-    /// ([`AdminPool::ensure_rls_roles`]).
+    /// (`ServerAdmin::ensure_rls_roles`).
     pub async fn grant_rls_role_privileges(&mut self) -> Result<(), DbError> {
         let mut stmts: Vec<String> =
-            grant_rls_role_privileges_sql(self.admin.schema(), &self.admin.roles().in_project)
-                .into();
+            grant_rls_role_privileges_sql(&self.owner.schema, &self.owner.roles.in_project).into();
         stmts.extend(grant_rls_role_privileges_sql(
-            self.admin.schema(),
-            &self.admin.roles().across_projects,
+            &self.owner.schema,
+            &self.owner.roles.across_projects,
         ));
         self.execute_batch(&stmts).await?;
         debug!(
-            in_project = self.admin.roles().in_project,
-            across_projects = self.admin.roles().across_projects,
+            in_project = self.owner.roles.in_project,
+            across_projects = self.owner.roles.across_projects,
             "Granted RLS role privileges"
         );
         Ok(())
@@ -293,7 +291,7 @@ impl UpgradeTransaction<'_> {
     /// `tabsdata_system`: a fresh install has no ledger yet, and `CREATE TABLE
     /// IF NOT EXISTS` is not itself race-free.
     async fn lock_schema_upgrades(&mut self) -> Result<(), DbError> {
-        let schema = self.admin.schema().to_string();
+        let schema = self.owner.schema.to_string();
         let claimed = self
             .conn()
             .try_advisory_xact_lock_text(&format!("upgrade:schema:{schema}"))

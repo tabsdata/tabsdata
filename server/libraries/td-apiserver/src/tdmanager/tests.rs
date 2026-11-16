@@ -5,11 +5,14 @@
 use indoc::indoc;
 
 use super::*;
+use td_database::config::PostgresConfig;
 
 const APISERVER_DATABASE: &str = indoc! {"
     database:
       apiserver:
         postgres:
+          host: own.example.com
+          database: own
           password: apiserver_secret
 "};
 
@@ -35,27 +38,22 @@ fn loaded(files: &[&str]) -> TdManagerConfig {
         .expect("the configuration deserializes")
 }
 
+fn apiserver(config: &TdManagerConfig) -> PostgresConfig {
+    let components = config.components(&Registry::new(&[], &[])).unwrap();
+    components.get("apiserver").unwrap().entry.postgres.clone()
+}
+
 #[test]
-fn the_server_entry_supplies_the_target_of_every_component() {
-    let config = loaded(&[APISERVER_DATABASE, DBMANAGER_DATABASE]);
-    let components = config.components();
-    let postgres = &components
-        .get("apiserver")
-        .expect("the apiserver component is configured")
-        .postgres;
-    assert_eq!(postgres.host, "rds.example.com");
-    assert_eq!(postgres.port, 5433);
-    assert_eq!(postgres.database.as_deref(), Some("tabsdata"));
+fn a_component_connects_where_its_own_entry_says() {
+    let postgres = apiserver(&loaded(&[APISERVER_DATABASE]));
+    assert_eq!(postgres.host, "own.example.com");
+    assert_eq!(postgres.database.as_deref(), Some("own"));
     assert_eq!(postgres.password.as_deref(), Some("apiserver_secret"));
 }
 
 #[test]
-fn without_a_server_entry_the_components_keep_their_own_target() {
-    let config = loaded(&[APISERVER_DATABASE]);
-    let components = config.components();
-    let postgres = &components
-        .get("apiserver")
-        .expect("the apiserver component is configured")
-        .postgres;
-    assert_eq!(postgres.database, None);
+fn the_privileged_server_section_is_not_read() {
+    let postgres = apiserver(&loaded(&[APISERVER_DATABASE, DBMANAGER_DATABASE]));
+    assert_eq!(postgres.host, "own.example.com");
+    assert_eq!(postgres.port, 5432);
 }

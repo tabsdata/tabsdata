@@ -14,12 +14,15 @@
 //!   only).
 //! * [`rls`] — td-database's row-level-security machinery once the schema is
 //!   applied (postgres only).
-//! * [`provisioning`] — [`AdminPool::provision_schema`](crate::components::AdminPool)
+//! * [`provisioning`] — [`ServerAdmin::provision`](crate::components::ServerAdmin)
 //!   as a non-superuser `CREATEROLE` admin (postgres only).
 //! * [`create_preconditions`] — `create` refusing an already-provisioned
 //!   database (postgres only).
 //! * [`extensions`] — listing, adding and removing the optional extensions
 //!   (postgres only).
+//! * [`scoped_pools`] — every management pool is closed after its phase.
+//! * [`two_databases`] — two components, each in its own database.
+//! * [`legacy_roles`] — retiring the roles earlier releases shared.
 //!
 //! This module holds the shared query helpers; the submodules reach them via
 //! `super::`.
@@ -27,15 +30,18 @@
 mod create_preconditions;
 mod delta_data;
 mod extensions;
+mod legacy_roles;
 mod migration;
 mod provisioning;
 mod rls;
 mod scd2;
+mod scoped_pools;
 mod seeded;
 mod shared_schema;
 mod structure;
 mod topology_tables;
 mod trigger_repair;
+mod two_databases;
 mod v13_backfills;
 mod v14_backfills;
 mod v15_repairs;
@@ -135,88 +141,36 @@ async fn schema_db_version(db: &TestDb) -> String {
     .await
 }
 
-/// A declared pool without its `pool:` block is a config error; the full set
-/// validates; and a block for a pool no component has no longer parses.
-#[test]
-fn test_validate_component_pools_requires_declared_blocks() {
-    use crate::components::{Registry, validate_component_pools};
-    use crate::config::DatabaseComponents;
-    use crate::error::DbError;
-
-    let entry = |pool: &str| -> DatabaseComponents {
-        serde_yaml::from_str(&format!(
-            "
-apiserver:
-  postgres:
-    host: localhost
-{pool}"
-        ))
-        .unwrap()
-    };
-
-    let full = entry(
-        "  pool:
-    regular: {min_connections: 1, max_connections: 2}
-",
-    );
-    validate_component_pools(&Registry::new(&[], &[]), &full).unwrap();
-
-    let missing_regular = entry(
-        "  pool:
-    admin: {min_connections: 1, max_connections: 2}
-",
-    );
-    assert!(matches!(
-        validate_component_pools(&Registry::new(&[], &[]), &missing_regular),
-        Err(DbError::MissingComponentPoolConfig(_))
-    ));
-
-    // The pre-split spelling fails where it is written, not silently.
-    let err = serde_yaml::from_str::<DatabaseComponents>(
-        "
-apiserver:
-  postgres:
-    host: localhost
-  pool:
-    ro: {min_connections: 1, max_connections: 1}
-",
-    )
-    .unwrap_err();
-    assert!(err.to_string().contains("unknown field"), "{err}");
-}
-
-/// The schema a component is mounted on decouples from both its registry key and
-/// its default name: with no `schema:` on its entry it is the component's
-/// default, and an explicit `schema:` mounts the same content on any schema.
+/// The schema a component is mounted on decouples from its registry key:
+/// with no `schema:` on its entry it is `<database>_<key>`, and an explicit
+/// `schema:` mounts the same content on any schema.
 #[test]
 fn component_schema_override_resolves() {
-    use crate::components::{ApiserverComponent, resolved_schema};
-    use crate::config::DatabaseComponents;
+    use crate::config::ComponentConfig;
+
+    let schema = |yaml: &str| {
+        serde_yaml::from_str::<ComponentConfig>(yaml)
+            .unwrap()
+            .schema("apiserver")
+            .unwrap()
+    };
 
     let yaml = "
-apiserver:
-  postgres:
-    host: localhost
-    port: 7432
+postgres:
+  host: localhost
+  port: 7432
+  database: tenant_a
 ";
-    let components: DatabaseComponents = serde_yaml::from_str(yaml).unwrap();
-    assert_eq!(
-        resolved_schema(&components, &ApiserverComponent).unwrap(),
-        "td_apiserver"
-    );
+    assert_eq!(schema(yaml).as_str(), "tenant_a_apiserver");
 
     let yaml = "
-apiserver:
-  postgres:
-    host: localhost
-    port: 7432
-  schema: tenant_a_apiserver
+postgres:
+  host: localhost
+  port: 7432
+  database: tenant_a
+schema: tenant_a_main
 ";
-    let components: DatabaseComponents = serde_yaml::from_str(yaml).unwrap();
-    assert_eq!(
-        resolved_schema(&components, &ApiserverComponent).unwrap(),
-        "tenant_a_apiserver"
-    );
+    assert_eq!(schema(yaml).as_str(), "tenant_a_main");
 }
 
 /// Credential semantics of the serving config: explicit values pass through,
@@ -227,10 +181,15 @@ apiserver:
 #[cfg(feature = "embedded-postgres")]
 #[test]
 fn serving_config_credential_semantics() {
-    use crate::components::{ApiserverComponent, serving_config};
-    use crate::config::{DatabaseComponents, DatabaseConfig};
+    use crate::components::{Registry, ResolvedComponents};
+    use crate::config::{ComponentTarget, DatabaseComponents};
     use crate::error::DbError;
 
+    let serving_config = |database: DatabaseComponents| {
+        ResolvedComponents::resolve(&Registry::new(&[], &[]), &database)?
+            .get("apiserver")?
+            .target()
+    };
     let parse = |extra: &str| -> DatabaseComponents {
         serde_yaml::from_str(&format!(
             "
@@ -244,23 +203,20 @@ apiserver:
         .unwrap()
     };
     let postgres_connect =
-        |config: &DatabaseConfig| (config.conn.username.clone(), config.conn.password.clone());
+        |config: &ComponentTarget| (config.conn.username.clone(), config.conn.password.clone());
 
-    let config = serving_config(&parse("    password: owner_secret"), &ApiserverComponent).unwrap();
+    let config = serving_config(parse("    password: owner_secret")).unwrap();
     let (username, password) = postgres_connect(&config);
     assert_eq!(username, "postgres_apiserver");
     assert_eq!(password, "owner_secret");
 
     assert!(matches!(
-        serving_config(&parse(""), &ApiserverComponent),
+        serving_config(parse("")),
         Err(DbError::MissingCredentials)
     ));
 
     assert!(matches!(
-        serving_config(
-            &parse("    username: ${embedded}\n    password: x"),
-            &ApiserverComponent
-        ),
+        serving_config(parse("    username: ${embedded}\n    password: x")),
         Err(DbError::EmbeddedUsernameNotAllowed)
     ));
 
@@ -273,14 +229,14 @@ apiserver:
     )
     .unwrap();
     unsafe { std::env::set_var("TD_DATABASE_DIR", &data_dir) };
-    let config = serving_config(&parse("    password: ${embedded}"), &ApiserverComponent).unwrap();
+    let config = serving_config(parse("    password: ${embedded}")).unwrap();
     let (_, password) = postgres_connect(&config);
     assert_eq!(password, "from_file");
 
     unsafe { std::env::remove_var("TD_DATABASE_DIR") };
     unsafe { std::env::remove_var("TD_URI_REPOSITORY") };
     assert!(matches!(
-        serving_config(&parse("    password: ${embedded}"), &ApiserverComponent),
+        serving_config(parse("    password: ${embedded}")),
         Err(DbError::MissingDatabaseDir)
     ));
 

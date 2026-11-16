@@ -5,6 +5,8 @@
 //! What an upgrade is about to do, decided before it runs so it can be logged
 //! up front and reported once it is done.
 
+use crate::config::Schema;
+
 /// The version transition [`UpgradeTransaction::upgrade_db_version`](super::UpgradeTransaction::upgrade_db_version)
 /// takes on one schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +34,7 @@ pub enum UpgradeAction {
 #[derive(Debug, Clone)]
 pub struct ComponentUpgrade {
     pub key: &'static str,
-    pub schema: String,
+    pub schema: Schema,
     pub action: Option<UpgradeAction>,
 }
 

@@ -13,6 +13,7 @@ use crate::components::{ApiserverComponent, SchemaComponent};
 use crate::connection::PgConnectionExt;
 use crate::error::DbError;
 use crate::pool::TdPool;
+use crate::pool::state::db_version;
 use crate::sea_query::builder::SeaQueryExt;
 use crate::test_utils::TestDb;
 use crate::test_utils::domain::PostgresDomain;
@@ -195,19 +196,19 @@ async fn assert_ladder_matches_fresh_install(new_db: impl AsyncFn() -> TestDb) {
     for from in 1..CURRENT_VERSION {
         let migrated = new_db().await;
         migrated
-            .admin
+            .owner
             .upgrade_source(archive::source(from))
             .await
             .unwrap_or_else(|e| panic!("installing archive v{from}: {e:?}"));
-        assert_eq!(migrated.admin.db_version().await.unwrap(), Some(from));
+        assert_eq!(db_version(&migrated.owner.pool).await.unwrap(), Some(from));
 
         migrated
-            .admin
+            .owner
             .upgrade(&ApiserverComponent)
             .await
             .unwrap_or_else(|e| panic!("upgrading v{from} -> v{CURRENT_VERSION}: {e:?}"));
         assert_eq!(
-            migrated.admin.db_version().await.unwrap(),
+            db_version(&migrated.owner.pool).await.unwrap(),
             Some(CurrentSource.current_version())
         );
 
@@ -316,17 +317,17 @@ async fn assert_destructive_delta_clears_standing_views(new_db: impl AsyncFn() -
     let db = new_db().await;
     // `upgrade_source` also grants the app role: without the schema `USAGE`
     // grant, serving's `current_schema()` is NULL.
-    db.admin
+    db.owner
         .upgrade_source(&DestructiveFixture(1))
         .await
         .unwrap();
     assert_eq!(view_columns(&db.serving, "fixture_view").await, ["a", "b"]);
 
-    db.admin
+    db.owner
         .upgrade_source(&DestructiveFixture(2))
         .await
         .unwrap();
-    assert_eq!(db.admin.db_version().await.unwrap(), Some(2));
+    assert_eq!(db_version(&db.owner.pool).await.unwrap(), Some(2));
     assert_eq!(view_columns(&db.serving, "fixture_view").await, ["a"]);
 }
 
@@ -339,7 +340,7 @@ async fn concurrent_upgrades_never_race_the_ladder_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    let (a, b) = (db.admin.clone(), db.admin.clone());
+    let (a, b) = (db.owner.clone(), db.owner.clone());
     let (ra, rb) = tokio::join!(
         tokio::spawn(async move { a.upgrade_source(&DestructiveFixture(2)).await }),
         tokio::spawn(async move { b.upgrade_source(&DestructiveFixture(2)).await }),
@@ -353,15 +354,15 @@ async fn concurrent_upgrades_never_race_the_ladder_postgres(
         );
     }
 
-    assert_eq!(db.admin.db_version().await.unwrap(), Some(2));
+    assert_eq!(db_version(&db.owner.pool).await.unwrap(), Some(2));
     assert_eq!(view_columns(&db.serving, "fixture_view").await, ["a"]);
 
     // A retry after the winner commits must not conflict with itself.
-    db.admin
+    db.owner
         .upgrade_source(&DestructiveFixture(2))
         .await
         .unwrap();
-    assert_eq!(db.admin.db_version().await.unwrap(), Some(2));
+    assert_eq!(db_version(&db.owner.pool).await.unwrap(), Some(2));
 }
 
 /// The refusal, with the claim deliberately held: advisory locks are
@@ -373,11 +374,11 @@ async fn upgrade_refuses_a_held_claim_postgres(
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
     let mut holder = db.serving.begin().await.unwrap();
-    let key = format!("upgrade:schema:{}", db.admin.schema());
+    let key = format!("upgrade:schema:{}", db.owner.schema);
     assert!(holder.try_advisory_xact_lock_text(&key).await.unwrap());
 
     let refused = db
-        .admin
+        .owner
         .upgrade_source(&DestructiveFixture(2))
         .await
         .unwrap_err();
@@ -385,14 +386,14 @@ async fn upgrade_refuses_a_held_claim_postgres(
         matches!(refused, DbError::ConcurrentUpgradeInProgress(_)),
         "{refused:?}"
     );
-    assert_eq!(db.admin.db_version().await.unwrap(), None);
+    assert_eq!(db_version(&db.owner.pool).await.unwrap(), None);
 
     holder.rollback().await.unwrap();
-    db.admin
+    db.owner
         .upgrade_source(&DestructiveFixture(2))
         .await
         .unwrap();
-    assert_eq!(db.admin.db_version().await.unwrap(), Some(2));
+    assert_eq!(db_version(&db.owner.pool).await.unwrap(), Some(2));
 }
 
 /// A v1 -> v3 ladder whose second hop is invalid: the failure must undo the
@@ -432,18 +433,18 @@ impl SchemaSource for FailingFixture {
 
 async fn assert_failed_ladder_rolls_back(new_db: impl AsyncFn() -> TestDb) {
     let db = new_db().await;
-    db.admin
+    db.owner
         .upgrade_source(&DestructiveFixture(1))
         .await
         .unwrap();
     assert_eq!(view_columns(&db.serving, "fixture_view").await, ["a", "b"]);
 
-    db.admin
+    db.owner
         .upgrade_source(&FailingFixture)
         .await
         .expect_err("the second hop must fail");
 
-    assert_eq!(db.admin.db_version().await.unwrap(), Some(1));
+    assert_eq!(db_version(&db.owner.pool).await.unwrap(), Some(1));
     assert_eq!(view_columns(&db.serving, "fixture_view").await, ["a", "b"]);
 }
 
@@ -560,14 +561,14 @@ async fn retired_derived_objects_are_dropped_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin.upgrade_source(&RetiringFixture(1)).await.unwrap();
+    db.owner.upgrade_source(&RetiringFixture(1)).await.unwrap();
     assert_eq!(
         view_columns(&db.serving, RetiringFixture::VIEW).await,
         ["a", "b"]
     );
 
-    db.admin.upgrade_source(&RetiringFixture(2)).await.unwrap();
-    assert_eq!(db.admin.db_version().await.unwrap(), Some(2));
+    db.owner.upgrade_source(&RetiringFixture(2)).await.unwrap();
+    assert_eq!(db_version(&db.owner.pool).await.unwrap(), Some(2));
 
     let views = super::scalars(
         &db.serving,

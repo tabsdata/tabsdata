@@ -17,7 +17,9 @@
 //! with `CASCADE`, so an extension a DBA created, or one another application
 //! depends on, stays.
 
-use crate::components::admin_pool::AdminPool;
+use crate::components::resolved::AdministeredComponent;
+use crate::components::schema_owner::SchemaOwner;
+use crate::components::server_admin::ServerAdmin;
 use crate::components::{Registry, SchemaComponent};
 use crate::connection::PgConnectionExt;
 use crate::error::DbError;
@@ -123,6 +125,7 @@ const EXTENSION_OBJECTS_LOCK: &str = "extension_objects";
 enum PgCatalog {
     PgExtension,
     Extname,
+    Extversion,
     Extnamespace,
     PgNamespace,
     Oid,
@@ -223,18 +226,32 @@ pub struct ExtensionsDocument {
     pub removed: Option<RemoveOutcome>,
 }
 
-/// The two connections the extension steps need: the privileged server entry,
+/// The two pools the extension steps need: the privileged server entry,
 /// which creates and drops extensions, and the owner of the schema of the
 /// component using them, which owns the dependent objects and the marker.
 pub struct ExtensionPools<'a> {
-    pub server: &'a AdminPool,
-    pub owner: &'a AdminPool,
+    pub admin: &'a ServerAdmin,
+    pub owner: &'a SchemaOwner,
+}
+
+impl AdministeredComponent<'_> {
+    pub async fn with_extension_pools<T>(
+        &self,
+        op: impl AsyncFnOnce(&ExtensionPools<'_>) -> Result<T, DbError>,
+    ) -> Result<T, DbError> {
+        self.resolved
+            .with_owner(async |owner| {
+                self.with_admin(async |admin| op(&ExtensionPools { admin, owner }).await)
+                    .await
+            })
+            .await
+    }
 }
 
 impl ExtensionPools<'_> {
     pub async fn inspect(&self, extension: &OptionalExtension) -> Result<ExtensionReport, DbError> {
-        let installed_version = self.server.installed_version(extension).await?;
-        let offered_version = self.server.offered_version(extension).await?;
+        let installed_version = self.admin.installed_version(extension).await?;
+        let offered_version = self.admin.offered_version(extension).await?;
         let state = match (&installed_version, &offered_version) {
             (Some(_), _) => ExtensionState::Enabled,
             (None, None) => ExtensionState::NotAvailable,
@@ -255,7 +272,7 @@ impl ExtensionPools<'_> {
             created_by_tabsdata: self.created_by_tabsdata(extension).await?,
             dependents: self.present_objects(extension).await?,
             dba_sql: (state == ExtensionState::Refused)
-                .then(|| extension.dba_sql(self.owner.schema())),
+                .then(|| extension.dba_sql(&self.owner.schema)),
         })
     }
 
@@ -274,12 +291,12 @@ impl ExtensionPools<'_> {
     /// Tabsdata, then build its dependent objects. On an extension already
     /// installed (by Tabsdata or a DBA) it only builds what is missing.
     pub async fn add(&self, extension: &OptionalExtension) -> Result<ExtensionReport, DbError> {
-        if self.server.installed_version(extension).await?.is_none() {
-            let Some(offered) = self.server.offered_version(extension).await? else {
+        if self.admin.installed_version(extension).await?.is_none() {
+            let Some(offered) = self.admin.offered_version(extension).await? else {
                 return Err(DbError::ExtensionNotAvailable(extension.name.to_owned()));
             };
-            self.server
-                .create_extension(extension, self.owner.schema())
+            self.admin
+                .create_extension(extension, &self.owner.schema)
                 .await?;
             self.mark_created(extension, &offered).await?;
             info!(
@@ -288,7 +305,7 @@ impl ExtensionPools<'_> {
                 "Optional extension created"
             );
         }
-        self.reconcile(extension).await?;
+        self.owner.ensure_extension_objects(extension).await?;
         self.inspect(extension).await
     }
 
@@ -303,10 +320,10 @@ impl ExtensionPools<'_> {
                 dropped_objects.push(name);
             }
         }
-        let installed = self.server.installed_version(extension).await?.is_some();
+        let installed = self.admin.installed_version(extension).await?.is_some();
         let dropped_extension = installed && self.created_by_tabsdata(extension).await?;
         if dropped_extension {
-            self.server.drop_extension(extension).await?;
+            self.admin.drop_extension(extension).await?;
             self.unmark(extension).await?;
             info!(extension = extension.name, "Optional extension dropped");
         } else if !installed {
@@ -316,15 +333,6 @@ impl ExtensionPools<'_> {
             dropped_objects,
             dropped_extension,
         })
-    }
-
-    /// Build the objects of Tabsdata's schema that depend on `extension`, when
-    /// it is installed. Idempotent.
-    pub async fn reconcile(&self, extension: &OptionalExtension) -> Result<(), DbError> {
-        if self.server.installed_version(extension).await?.is_none() {
-            return Ok(());
-        }
-        self.owner.ensure_extension_objects(extension).await
     }
 
     async fn mark_created(
@@ -363,7 +371,7 @@ impl ExtensionPools<'_> {
         let ledger: Option<bool> = Query::select()
             .expr(Expr::cust_with_values(
                 "to_regclass(quote_ident($1) || '.tabsdata_system') IS NOT NULL",
-                [self.owner.schema().to_string()],
+                [self.owner.schema.to_string()],
             ))
             .build_query_scalar()
             .fetch_optional(&self.owner.pool)
@@ -405,12 +413,12 @@ impl ExtensionPools<'_> {
         &self,
         extension: &OptionalExtension,
     ) -> Result<Vec<(String, Option<bool>)>, DbError> {
-        let schema = self.owner.schema().to_string();
+        let schema = self.owner.schema.to_string();
         let mut states = Vec::new();
         for name in (extension.dependents)() {
             let validity: Option<Option<bool>> = index_validity_query(&schema, &name)
                 .build_query_scalar()
-                .fetch_optional(&self.server.pool)
+                .fetch_optional(&self.admin.pool)
                 .await
                 .map_err(DbError::SqlError)?;
             states.push((name, validity.flatten()));
@@ -434,14 +442,26 @@ impl ExtensionPools<'_> {
                 [extension.name],
             ))
             .build_query_scalar()
-            .fetch_optional(&self.server.pool)
+            .fetch_optional(&self.admin.pool)
             .await
             .map_err(DbError::SqlError)?;
         Ok(creatable.unwrap_or(false))
     }
 }
 
-impl AdminPool {
+impl SchemaOwner {
+    async fn drop_index(&self, name: &str) -> Result<(), DbError> {
+        let drop = Index::drop()
+            .name(name)
+            .if_exists()
+            .to_string(PostgresQueryBuilder);
+        sqlx::raw_sql(generated(drop))
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .map_err(DbError::SqlError)
+    }
+
     /// Build the objects of this schema that depend on `extension` when it is
     /// installed. Idempotent.
     ///
@@ -450,7 +470,7 @@ impl AdminPool {
     /// concurrent builders take turns. A failed concurrent build leaves an
     /// invalid index that `IF NOT EXISTS` would keep, so it is dropped first.
     async fn ensure_extension_objects(&self, extension: &OptionalExtension) -> Result<(), DbError> {
-        let schema = self.schema().to_string();
+        let schema = self.schema.to_string();
         let mut conn = self
             .pool
             .acquire()
@@ -509,15 +529,17 @@ impl AdminPool {
             .await
             .map_err(DbError::FailedToCreateOrUpgradeDatabaseSchema)
     }
+}
 
+impl ServerAdmin {
     async fn installed_version(
         &self,
         extension: &OptionalExtension,
     ) -> Result<Option<String>, DbError> {
         Query::select()
-            .expr(Expr::col("extversion"))
-            .from("pg_extension")
-            .and_where(Expr::col("extname").eq(extension.name))
+            .expr(Expr::col(PgCatalog::Extversion))
+            .from(PgCatalog::PgExtension)
+            .and_where(Expr::col(PgCatalog::Extname).eq(extension.name))
             .build_query_scalar()
             .fetch_optional(&self.pool)
             .await
@@ -578,18 +600,6 @@ impl AdminPool {
                 ),
                 _ => DbError::SqlError(error),
             })
-    }
-
-    async fn drop_index(&self, name: &str) -> Result<(), DbError> {
-        let drop = Index::drop()
-            .name(name)
-            .if_exists()
-            .to_string(PostgresQueryBuilder);
-        sqlx::raw_sql(generated(drop))
-            .execute(&self.pool)
-            .await
-            .map(|_| ())
-            .map_err(DbError::SqlError)
     }
 }
 

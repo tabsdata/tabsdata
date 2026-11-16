@@ -622,7 +622,7 @@ mod tests {
             })
             .await
             .unwrap();
-        db.close().await;
+        db.shutdown().await;
 
         let answered = status(
             &router,

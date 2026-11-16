@@ -640,25 +640,37 @@ fn environment_names(job: &Job) -> Vec<String> {
         .collect()
 }
 
+const COMPONENTS_DATABASE_CONFIG: &str = "apiserver.database.yaml";
+const SERVER_DATABASE_CONFIG: &str = "dbmanager.database.yaml";
+
+fn mounts(configmaps: &[String], file: &str) -> bool {
+    configmaps
+        .iter()
+        .any(|configmap| configmap.ends_with(&format!("-{file}")))
+}
+
 #[test]
-fn every_shipped_tdmanager_pod_reads_the_database_configuration_the_dbmanager_pod_reads() {
+fn every_shipped_tdmanager_pod_reads_the_components_and_never_the_privileged_server() {
     for provider in ClusterProvider::iter().map(ClusterProvider::as_str) {
         let dbmanager = shipped_job(DBMANAGER_COMPONENT, provider);
+        assert!(
+            config_files(&dbmanager).contains(&SERVER_DATABASE_CONFIG.to_owned()),
+            "dbmanager on {provider} is not given {SERVER_DATABASE_CONFIG}"
+        );
         let tdmanager = shipped_job(TDMANAGER_COMPONENT, provider);
         let files = config_files(&tdmanager);
         let configmaps = mounted_configmaps(&tdmanager);
-        for file in config_files(&dbmanager) {
-            assert!(
-                files.contains(&file),
-                "tdmanager on {provider} is not given {file}: {files:?}"
-            );
-            assert!(
-                configmaps
-                    .iter()
-                    .any(|configmap| configmap.ends_with(&format!("-{file}"))),
-                "tdmanager on {provider} does not mount {file}: {configmaps:?}"
-            );
-        }
+        assert!(
+            files.contains(&COMPONENTS_DATABASE_CONFIG.to_owned())
+                && mounts(&configmaps, COMPONENTS_DATABASE_CONFIG),
+            "tdmanager on {provider} is not given {COMPONENTS_DATABASE_CONFIG}: {files:?}"
+        );
+        assert!(
+            !files.contains(&SERVER_DATABASE_CONFIG.to_owned())
+                && !mounts(&configmaps, SERVER_DATABASE_CONFIG),
+            "tdmanager on {provider} is given {SERVER_DATABASE_CONFIG}, and with it the \
+             privileged credentials: {files:?} {configmaps:?}"
+        );
     }
 }
 
@@ -801,4 +813,22 @@ async fn every_shipped_pod_template_deserializes_as_its_kind() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn only_the_database_pods_are_given_the_privileged_server_configuration() {
+    for path in shipped_pod_templates() {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a pod template has a name");
+        let template = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{} is readable: {error}", path.display()));
+        let privileged = name.starts_with("dbmanager_") || name.starts_with("database_");
+        assert_eq!(
+            template.contains(SERVER_DATABASE_CONFIG),
+            privileged,
+            "{name}: a pod given {SERVER_DATABASE_CONFIG} receives the privileged credentials"
+        );
+    }
 }

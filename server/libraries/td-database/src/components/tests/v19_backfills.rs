@@ -75,7 +75,7 @@ async fn v18_to_v19_moves_parents_to_tags_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(18))
         .await
         .expect("installing archive v18");
@@ -83,7 +83,7 @@ async fn v18_to_v19_moves_parents_to_tags_postgres(
         execute(&db.serving, *stmt).await;
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v18 -> current");

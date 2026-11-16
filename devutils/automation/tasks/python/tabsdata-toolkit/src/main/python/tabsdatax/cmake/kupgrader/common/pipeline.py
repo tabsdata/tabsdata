@@ -93,7 +93,7 @@ def generate(context: Context) -> Generation | None:
 
     version = preparation.resolution.current
     renames = read_renames(context.renames_file, version)
-    changes = synthesize_plans(plans, renames)
+    changes = synthesize_plans(plans, bundles, renames)
     resolved = synthesize_resolved(bundles, renames)
     settle_forms(plans, changes)
     display_synthesis([*changes, *resolved])

@@ -53,7 +53,7 @@ async fn v15_to_v16_numbers_topology_history_and_executions_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(15))
         .await
         .expect("installing archive v15");
@@ -61,7 +61,7 @@ async fn v15_to_v16_numbers_topology_history_and_executions_postgres(
         execute(&db.serving, *stmt).await;
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v15 -> current");

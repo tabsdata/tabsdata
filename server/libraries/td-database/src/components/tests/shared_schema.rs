@@ -9,6 +9,7 @@
 //! or the version row, proving those are the pool's responsibility.
 
 use crate::generated_sql::generated;
+use crate::pool::state::db_version;
 use crate::test_utils::TestDb;
 use crate::test_utils::domain::PostgresDomain;
 use crate::test_utils::postgres::pool;
@@ -80,14 +81,14 @@ async fn ledger_and_version_created_by_shared_logic(
     );
 
     let db = pool(&domain_apiserver_postgres_internals).await;
-    let system = &db.admin;
+    let system = &db.owner;
     system
         .upgrade_source(&WidgetSource { version: 1 })
         .await
         .unwrap();
 
     // The pool created the ledger and wrote the version row...
-    assert_eq!(system.db_version().await.unwrap(), Some(1));
+    assert_eq!(db_version(&system.pool).await.unwrap(), Some(1));
     assert_eq!(
         scalar(
             &db,
@@ -107,20 +108,20 @@ async fn ledger_and_version_created_by_shared_logic(
 #[tokio::test]
 async fn upgrade_advances_version_via_delta(domain_apiserver_postgres_internals: PostgresDomain) {
     let db = pool(&domain_apiserver_postgres_internals).await;
-    let system = &db.admin;
+    let system = &db.owner;
 
     system
         .upgrade_source(&WidgetSource { version: 1 })
         .await
         .unwrap();
-    assert_eq!(system.db_version().await.unwrap(), Some(1));
+    assert_eq!(db_version(&system.pool).await.unwrap(), Some(1));
 
     // v1 → v2: shared logic runs the delta and bumps db_version.
     system
         .upgrade_source(&WidgetSource { version: 2 })
         .await
         .unwrap();
-    assert_eq!(system.db_version().await.unwrap(), Some(2));
+    assert_eq!(db_version(&system.pool).await.unwrap(), Some(2));
 
     // The delta actually ran: the column it adds now exists.
     assert_eq!(
@@ -140,5 +141,5 @@ async fn upgrade_advances_version_via_delta(domain_apiserver_postgres_internals:
         .upgrade_source(&WidgetSource { version: 2 })
         .await
         .unwrap();
-    assert_eq!(system.db_version().await.unwrap(), Some(2));
+    assert_eq!(db_version(&system.pool).await.unwrap(), Some(2));
 }

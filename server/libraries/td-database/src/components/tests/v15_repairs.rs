@@ -91,7 +91,7 @@ async fn v14_to_v15_settles_what_v13_left_unsettled_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(14))
         .await
         .expect("installing archive v14");
@@ -115,7 +115,7 @@ async fn v14_to_v15_settles_what_v13_left_unsettled_postgres(
         execute(&db.serving, stmt).await;
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v14 -> current");
@@ -206,7 +206,7 @@ async fn v14_to_v15_drops_rows_outliving_their_function_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(14))
         .await
         .expect("installing archive v14");
@@ -214,7 +214,7 @@ async fn v14_to_v15_drops_rows_outliving_their_function_postgres(
         execute(&db.serving, *stmt).await;
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v14 -> current");

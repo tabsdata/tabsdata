@@ -11,7 +11,7 @@ use crate::base::constants::{
 use crate::runtime::instance::profile::bundle::{
     Axis, ParsedFileName, parse_filename, pick_winner,
 };
-use crate::runtime::instance::upgrade::spec::{Action, Group, Spec};
+use crate::runtime::instance::upgrade::spec::{Action, Bare, Group, Spec};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
@@ -20,6 +20,27 @@ pub struct Step {
     pub file: String,
     pub variant: String,
     pub action: Action,
+}
+
+impl Step {
+    /// The step of `file`, another file of this one's family, in the variant
+    /// that carries this one's tokens, or in none when `plain`.
+    pub fn beside(&self, file: &str, plain: bool) -> Step {
+        let own = parse_filename(&self.variant);
+        let variant = match file.strip_suffix(own.extensions.as_str()) {
+            Some(stem) if !plain && !own.tokens.is_empty() => {
+                format!("{stem}_{}{}", own.tokens.join("_"), own.extensions)
+            }
+            _ => file.to_owned(),
+        };
+        Step {
+            entry: format!("{}/{file}", self.folder),
+            folder: self.folder,
+            file: file.to_owned(),
+            variant,
+            action: Action::Retain(Bare {}),
+        }
+    }
 }
 
 pub fn plan(spec: &Spec, axes: &[Axis], preferred: &[&'static str]) -> Vec<Step> {

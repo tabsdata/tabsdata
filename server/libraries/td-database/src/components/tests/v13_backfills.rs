@@ -100,7 +100,7 @@ fn materialization(id: u32, attempt: u32, has_data: &str, at: &str) -> String {
 
 async fn v12(internals: &PostgresDomain) -> TestDb {
     let db = crate::test_utils::postgres::pool(internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(12))
         .await
         .expect("installing archive v12");
@@ -137,7 +137,7 @@ async fn v12_to_v13_parks_unsettled_materializations_and_splices_the_rest_postgr
         execute(&db.serving, stmt).await;
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v12 -> current");
@@ -178,7 +178,7 @@ async fn v12_to_v13_pins_each_input_to_the_table_version_its_run_read_postgres(
         execute(&db.serving, stmt).await;
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v12 -> current");
@@ -212,7 +212,7 @@ async fn v12_to_v13_refuses_duplicate_live_names_postgres(
     }
 
     let failure = db
-        .admin
+        .owner
         .upgrade(&ApiserverComponent)
         .await
         .expect_err("two live functions named alike must stop the upgrade")

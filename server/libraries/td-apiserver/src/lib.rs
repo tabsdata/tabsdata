@@ -18,7 +18,9 @@ use td_bridge::{BridgeProviderFactory, BridgeProviderHandle};
 use td_common::signal::Signals;
 use td_common::status::ExitStatus;
 use td_common::task_group::TaskGroup;
-use td_database::access::{DbPool, Global};
+use td_database::access::{AcrossProjects, DbPool, Global, Grant};
+use td_database::domain::DomainPools;
+use td_database::pool::state::instance_id;
 use td_error::TdError;
 use td_objects::types::basic::InstanceId;
 use td_process::launcher::cli::Cli;
@@ -58,6 +60,12 @@ pub const CONFIG_NAME: &str = "apiserver";
 /// grace less the 12s sleep.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 
+async fn read_instance_id(pools: &DomainPools) -> Result<InstanceId, TdError> {
+    let mut unit = DbPool::<Global>::new(pools.clone(), Global).read().await?;
+    let id = instance_id(unit.get(Grant::asserted("instance identity at startup"))).await?;
+    InstanceId::try_from(id)
+}
+
 pub fn run(edition: Edition) {
     let registry = edition.database();
     let routes = Arc::new(edition.routes());
@@ -71,53 +79,35 @@ pub fn run(edition: Edition) {
                 ExitStatus::GeneralError
             })?;
 
-            let database_components = &config.database;
-            dbm::validate_components(registry, database_components).map_err(|e| {
-                error!("Invalid database configuration: {e:#?}");
+            let components =
+                dbm::ResolvedComponents::resolve(registry, &config.database).map_err(|e| {
+                    error!("Invalid database configuration: {e:#?}");
+                    ExitStatus::GeneralError
+                })?;
+
+            // Serving pools only: the server lifecycle and the schema belong
+            // to `td_dbmanager`, never to the apiserver.
+            let pools = DomainPools::connect(&components).await.map_err(|e| {
+                error!("Error connecting to database: {e:#?}");
                 ExitStatus::GeneralError
             })?;
-
-            // Connect the database, app-only: one serving pool per registered
-            // component so each context grabs the one it needs. The server
-            // lifecycle and schema management belong to `td_dbmanager`, never
-            // to the apiserver.
-            let serving_pools = dbm::connect_app_all(registry, database_components)
-                .await
-                .map_err(|e| {
-                    error!("Error connecting to database: {e:#?}");
-                    ExitStatus::GeneralError
-                })?;
-            // Runtime check runs on the serving pools themselves — no system access.
-            dbm::check_pools(registry, &serving_pools)
-                .await
-                .map_err(|e| {
-                    error!("Error checking if database is up to date: {e:#?}");
-                    ExitStatus::GeneralError
-                })?;
+            pools.check(&components).await.map_err(|e| {
+                error!("Error checking if database is up to date: {e:#?}");
+                ExitStatus::GeneralError
+            })?;
             info!("Database is up to date, starting apiserver");
 
-            let db = serving_pools
-                .get(dbm::APISERVER_COMPONENT_KEY)
-                .map_err(|e| {
-                    error!("Error resolving apiserver database pool: {e:#?}");
-                    ExitStatus::GeneralError
-                })?
-                .clone();
-
-            initialize_logical_ids(&db).await.map_err(|e| {
-                error!("Error initializing logical IDs: {e:#?}");
-                ExitStatus::GeneralError
-            })?;
-
-            let instance_id = db
-                .instance_id()
+            initialize_logical_ids(&DbPool::new(pools.clone(), AcrossProjects))
                 .await
-                .map_err(TdError::from)
-                .and_then(InstanceId::try_from)
                 .map_err(|e| {
-                    error!("Error reading the instance id: {e:#?}");
+                    error!("Error initializing logical IDs: {e:#?}");
                     ExitStatus::GeneralError
                 })?;
+
+            let instance_id = read_instance_id(&pools).await.map_err(|e| {
+                error!("Error reading the instance id: {e:#?}");
+                ExitStatus::GeneralError
+            })?;
             info!("Instance: {instance_id}");
             let instance_id = Ctx::new(instance_id);
 
@@ -157,7 +147,7 @@ pub fn run(edition: Edition) {
             // and EE builds each supply their own `te-authz` with this same
             // entry point.
             let authz_registry = te_authz::enable_extensions(
-                &DbPool::new(serving_pools.domain_pools(), Global),
+                &DbPool::new(pools.clone(), Global),
                 config.security_mode.is_simple(),
                 &config.password,
                 config.extended_config.seeded_tokens(),
@@ -183,7 +173,7 @@ pub fn run(edition: Edition) {
 
             let server_context = ApiServerCtx::new(
                 config.clone(),
-                serving_pools.clone(),
+                pools.clone(),
                 storage.clone(),
                 runtime_context.clone(),
                 instance_id,
@@ -225,7 +215,7 @@ pub fn run(edition: Edition) {
 
             // Close every serving pool's connections explicitly, rather than at the
             // mercy of Drop ordering during tokio runtime teardown.
-            serving_pools.shutdown().await;
+            pools.shutdown().await;
 
             outcome
         },

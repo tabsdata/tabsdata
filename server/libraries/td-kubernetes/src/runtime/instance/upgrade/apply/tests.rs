@@ -12,9 +12,10 @@ use crate::base::constants::{
     KPROFILE_CONFIGS_FAMILY, KPROFILE_PODS_FAMILY, TABSDATA_REQUIREMENTS_LOCK_ASSET,
 };
 use crate::runtime::instance::upgrade::spec::{
-    DeriveItemIfMissing, DeriveSiblingIfExisting, InsertChildIfMissing, NestChildrenIfFlat,
-    RemoveLeafIf,
+    CopyChildIfMissing, DeriveItemIfMissing, DeriveSiblingIfExisting, InsertChildIfMissing,
+    LeafSource, NestChildrenIfFlat, RemoveLeafIf,
 };
+use crate::runtime::instance::upgrade::store::FolderStore;
 use crate::runtime::instance::upgrade::store::family_of;
 
 fn operation(leaf: &str, from: serde_yaml::Value, to: serde_yaml::Value) -> Operation {
@@ -26,7 +27,7 @@ fn operation(leaf: &str, from: serde_yaml::Value, to: serde_yaml::Value) -> Oper
 }
 
 fn applied(current: &str, changes: &[Operation]) -> (String, bool) {
-    modify("2.0.1", "configs/a.yaml", current, changes).expect("modifies")
+    modify("2.0.1", "configs/a.yaml", current, changes, &Sources::new()).expect("modifies")
 }
 
 #[test]
@@ -189,13 +190,21 @@ fn an_unparseable_document_is_an_error() {
             from: serde_yaml::Value::from("before"),
             to: serde_yaml::Value::from("after"),
         })],
+        &Sources::new(),
     );
     assert!(outcome.is_err());
 }
 
 #[test]
 fn a_document_with_no_changes_is_left_untouched() {
-    let (rendered, touched) = modify("2.0.1", "configs/a.yaml", "a: [unclosed", &[]).expect("noop");
+    let (rendered, touched) = modify(
+        "2.0.1",
+        "configs/a.yaml",
+        "a: [unclosed",
+        &[],
+        &Sources::new(),
+    )
+    .expect("noop");
     assert_eq!(rendered, "a: [unclosed");
     assert!(!touched);
 }
@@ -371,6 +380,7 @@ fn an_invalid_pattern_is_an_error() {
         "pods/a.yaml",
         "a: 1\n",
         &[text("[unclosed", "x", None, None)],
+        &Sources::new(),
     );
     assert!(outcome.is_err());
 }
@@ -395,7 +405,8 @@ fn operations_apply_in_the_declared_order_across_types() {
             after: None,
         }),
     ];
-    let (rendered, touched) = modify("2.0.1", "pods/a.yaml", document, &changes).expect("modified");
+    let (rendered, touched) =
+        modify("2.0.1", "pods/a.yaml", document, &changes, &Sources::new()).expect("modified");
     assert!(touched);
     assert!(
         rendered.contains("settled"),
@@ -403,7 +414,8 @@ fn operations_apply_in_the_declared_order_across_types() {
     );
 
     let reversed = [changes[1].clone(), changes[0].clone()];
-    let (rendered, _) = modify("2.0.1", "pods/a.yaml", document, &reversed).expect("modified");
+    let (rendered, _) =
+        modify("2.0.1", "pods/a.yaml", document, &reversed, &Sources::new()).expect("modified");
     assert!(
         rendered.contains("staged") && !rendered.contains("settled"),
         "reversing the order must change the outcome: {rendered}"
@@ -437,7 +449,7 @@ fn the_shipped_agent_pin_bump_rewrites_the_previous_requirement() {
     .expect("the 2.0.1 requirement must be readable");
 
     let (rendered, touched) =
-        modify("2.0.2", entry, &previous, action.changes()).expect("modifies");
+        modify("2.0.2", entry, &previous, action.changes(), &Sources::new()).expect("modifies");
     assert!(touched, "the shipped pattern must match 2.0.1: {previous}");
     assert!(
         rendered.contains("tabsdata-agent==2.0.2"),
@@ -448,11 +460,18 @@ fn the_shipped_agent_pin_bump_rewrites_the_previous_requirement() {
         "no stale pin may survive: {rendered}"
     );
 
-    let (again, retouched) = modify("2.0.2", entry, &rendered, action.changes()).expect("modifies");
+    let (again, retouched) =
+        modify("2.0.2", entry, &rendered, action.changes(), &Sources::new()).expect("modifies");
     assert!(!retouched, "re-running the hop must be a no-op: {again}");
 
-    let (untouched, matched) =
-        modify("2.0.2", entry, "tabsdata-agent==2X0X1\n", action.changes()).expect("modifies");
+    let (untouched, matched) = modify(
+        "2.0.2",
+        entry,
+        "tabsdata-agent==2X0X1\n",
+        action.changes(),
+        &Sources::new(),
+    )
+    .expect("modifies");
     assert!(
         !matched,
         "the dots must be escaped, not wildcards: {untouched}"
@@ -789,16 +808,28 @@ fn the_shipped_ttl_bump_rewrites_the_previous_retention() {
           backoffLimit: 0
           ttlSecondsAfterFinished: 1800
     "};
-    let (after, touched) =
-        modify("2.0.2", "pods/pymanager.yaml", before, action.changes()).expect("modifies");
+    let (after, touched) = modify(
+        "2.0.2",
+        "pods/pymanager.yaml",
+        before,
+        action.changes(),
+        &Sources::new(),
+    )
+    .expect("modifies");
     assert!(touched, "a 1800 retention must be rewritten");
     assert!(
         after.contains("ttlSecondsAfterFinished: 3600"),
         "the retention must land on an hour: {after}"
     );
 
-    let (again, retouched) =
-        modify("2.0.2", "pods/pymanager.yaml", &after, action.changes()).expect("modifies");
+    let (again, retouched) = modify(
+        "2.0.2",
+        "pods/pymanager.yaml",
+        &after,
+        action.changes(),
+        &Sources::new(),
+    )
+    .expect("modifies");
     assert!(!retouched, "re-running the hop must be a no-op: {again}");
 }
 
@@ -926,18 +957,28 @@ fn shipped_changes(version: &str, group: &str, variant: &str) -> Vec<Operation> 
     spec.configs[group][variant].changes().to_vec()
 }
 
+const SHIPPED_APISERVER_DATABASE_HOPS: [(&str, &str); 3] = [
+    ("2.1.0", "apiserver.database_docker.yaml"),
+    ("2.3.0", "apiserver.database.yaml"),
+    ("2.5.0", "apiserver.database_docker.yaml"),
+];
+
 fn shipped_apiserver_database_hops() -> Vec<Operation> {
-    let mut hops = shipped_changes(
-        "2.1.0",
-        "apiserver.database.yaml",
-        "apiserver.database_docker.yaml",
-    );
-    hops.extend(shipped_changes(
-        "2.3.0",
-        "apiserver.database.yaml",
-        "apiserver.database.yaml",
-    ));
-    hops
+    SHIPPED_APISERVER_DATABASE_HOPS
+        .iter()
+        .flat_map(|(version, variant)| shipped_changes(version, "apiserver.database.yaml", variant))
+        .collect()
+}
+
+const SHIPPED_DBMANAGER_DATABASE: &str =
+    "variant/resources/kprofile/configs/dbmanager.database_docker.yaml";
+
+fn applied_beside_the_server(current: &str, changes: &[Operation]) -> (String, bool) {
+    let sources = Sources::from([(
+        "dbmanager.database.yaml".to_owned(),
+        shipped(SHIPPED_DBMANAGER_DATABASE),
+    )]);
+    modify("2.3.0", "configs/a.yaml", current, changes, &sources).expect("modifies")
 }
 
 fn parsed(yaml: &str) -> serde_yaml::Value {
@@ -1006,7 +1047,7 @@ database_server:
 #[test]
 fn the_shipped_specs_carry_a_2_0_2_apiserver_config_to_the_shipped_shape() {
     let changes = shipped_apiserver_database_hops();
-    let (rendered, touched) = applied(APISERVER_DATABASE_2_0_2, &changes);
+    let (rendered, touched) = applied_beside_the_server(APISERVER_DATABASE_2_0_2, &changes);
     assert!(touched);
     assert_eq!(
         parsed(&rendered),
@@ -1044,13 +1085,10 @@ fn the_shipped_spec_carries_a_2_0_2_dbmanager_config_to_the_2_1_0_shape() {
 #[test]
 fn each_shipped_hop_is_idempotent_over_the_config_it_upgraded() {
     let mut config = APISERVER_DATABASE_2_0_2.to_owned();
-    for (version, variant) in [
-        ("2.1.0", "apiserver.database_docker.yaml"),
-        ("2.3.0", "apiserver.database.yaml"),
-    ] {
+    for (version, variant) in SHIPPED_APISERVER_DATABASE_HOPS {
         let changes = shipped_changes(version, "apiserver.database.yaml", variant);
-        let (once, _) = applied(&config, &changes);
-        let (twice, touched) = applied(&once, &changes);
+        let (once, _) = applied_beside_the_server(&config, &changes);
+        let (twice, touched) = applied_beside_the_server(&once, &changes);
         assert!(!touched, "{version} touched an upgraded config");
         assert_eq!(once, twice);
         config = once;
@@ -1386,6 +1424,7 @@ fn an_invalid_derivation_pattern_is_an_error() {
         "configs/a.yaml",
         "addresses: []\n",
         &[derive_item("addresses", "(", "x")],
+        &Sources::new(),
     );
     assert!(outcome.is_err());
 }
@@ -1473,4 +1512,153 @@ fn every_item_of_a_missing_sequence_is_no_item() {
     );
     assert!(!touched);
     assert_eq!(rendered, "storage: {}\n");
+}
+
+const SERVER_FILE: &str = "dbmanager.database.yaml";
+
+const COMPONENTS: &str = indoc! {"
+    database:
+      apiserver:
+        postgres:
+          password: ${{secretAuto:postgres_apiserver_password}}
+"};
+
+fn copy(child: &str) -> Operation {
+    Operation::CopyChildIfMissing(CopyChildIfMissing {
+        leaf: "database.apiserver.postgres".to_owned(),
+        child: child.to_owned(),
+        from: LeafSource {
+            file: SERVER_FILE.to_owned(),
+            leaf: format!("database_server.postgres.{child}"),
+        },
+    })
+}
+
+fn copied(current: &str, server: &str, children: &[&str]) -> (serde_yaml::Value, bool) {
+    let changes: Vec<Operation> = children.iter().map(|child| copy(child)).collect();
+    let sources = Sources::from([(SERVER_FILE.to_owned(), server.to_owned())]);
+    let (rendered, touched) =
+        modify("2.3.0", "configs/a.yaml", current, &changes, &sources).expect("modifies");
+    let document: serde_yaml::Value = serde_yaml::from_str(&rendered).expect("parses");
+    (
+        document["database"]["apiserver"]["postgres"].clone(),
+        touched,
+    )
+}
+
+#[test]
+fn a_child_is_copied_from_another_file_with_its_type() {
+    let server = indoc! {"
+        database_server:
+          postgres:
+            host: db.internal
+            port: 5433
+            username: admin
+    "};
+    let (postgres, touched) = copied(COMPONENTS, server, &["host", "port"]);
+    assert!(touched);
+    assert_eq!(postgres["host"], "db.internal");
+    assert_eq!(postgres["port"], 5433);
+    assert_eq!(
+        postgres["password"],
+        "${{secretAuto:postgres_apiserver_password}}"
+    );
+    assert!(postgres.get("username").is_none());
+}
+
+#[test]
+fn a_placeholder_is_copied_as_it_stands() {
+    let server = indoc! {"
+        database_server:
+          postgres:
+            host: ${{literal:tdk_database_host}}
+    "};
+    let (postgres, _) = copied(COMPONENTS, server, &["host"]);
+    assert_eq!(postgres["host"], "${{literal:tdk_database_host}}");
+}
+
+#[test]
+fn a_child_already_there_is_left_alone() {
+    let current = indoc! {"
+        database:
+          apiserver:
+            postgres:
+              host: mine.internal
+    "};
+    let server = "database_server: {postgres: {host: db.internal}}";
+    let (postgres, touched) = copied(current, server, &["host"]);
+    assert!(!touched);
+    assert_eq!(postgres["host"], "mine.internal");
+}
+
+#[test]
+fn a_leaf_the_other_file_lacks_is_not_copied() {
+    let server = "database_server: {postgres: {host: db.internal}}";
+    let (postgres, touched) = copied(COMPONENTS, server, &["ssl_root_cert"]);
+    assert!(!touched);
+    assert!(postgres.get("ssl_root_cert").is_none());
+}
+
+#[test]
+fn a_copy_without_its_file_or_its_mapping_is_left_alone() {
+    let (rendered, touched) = modify(
+        "2.3.0",
+        "configs/a.yaml",
+        COMPONENTS,
+        &[copy("host")],
+        &Sources::new(),
+    )
+    .expect("modifies");
+    assert!(!touched);
+    assert_eq!(rendered, COMPONENTS);
+
+    let server = "database_server: {postgres: {host: db.internal}}";
+    let (_, touched) = copied("database: {}\n", server, &["host"]);
+    assert!(!touched);
+}
+
+fn step(variant: &str) -> Step {
+    Step {
+        entry: "configs/apiserver.database.yaml".to_owned(),
+        folder: KPROFILE_CONFIGS_FAMILY.folder,
+        file: "apiserver.database.yaml".to_owned(),
+        variant: variant.to_owned(),
+        action: Action::Modify {
+            changes: vec![copy("host")],
+        },
+    }
+}
+
+async fn stepped(target: &str, source: &str) -> String {
+    let work = tempfile::tempdir().expect("a temporary folder");
+    let configs = work.path().join(KPROFILE_CONFIGS_FAMILY.folder);
+    std::fs::create_dir_all(&configs).expect("the configs folder");
+    std::fs::write(configs.join(target), COMPONENTS).expect("the target");
+    std::fs::write(
+        configs.join(source),
+        "database_server: {postgres: {host: db.internal}}\n",
+    )
+    .expect("the source");
+    let store = FolderStore::new(work.path());
+    let applied = apply_step(&store, work.path(), "2.3.0", &step(target))
+        .await
+        .expect("applies");
+    assert_eq!(applied, Applied::Stamped(true));
+    std::fs::read_to_string(configs.join(target)).expect("the upgraded target")
+}
+
+#[tokio::test]
+async fn a_step_copies_from_the_variant_of_its_own_provider() {
+    let upgraded = stepped(
+        "apiserver.database_kminus.yaml",
+        "dbmanager.database_kminus.yaml",
+    )
+    .await;
+    assert!(upgraded.contains("host: db.internal"), "{upgraded}");
+}
+
+#[tokio::test]
+async fn a_step_copies_from_the_plain_file_when_its_provider_has_no_variant() {
+    let upgraded = stepped("apiserver.database_kminus.yaml", "dbmanager.database.yaml").await;
+    assert!(upgraded.contains("host: db.internal"), "{upgraded}");
 }

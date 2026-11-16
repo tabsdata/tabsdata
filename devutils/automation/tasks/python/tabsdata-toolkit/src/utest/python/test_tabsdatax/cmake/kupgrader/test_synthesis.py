@@ -9,6 +9,7 @@ import yaml
 from tabsdatax.cmake.kupgrader.common.actions import Action, Form, Plan
 from tabsdatax.cmake.kupgrader.common.changes import (
     Change,
+    donors_of,
     settle_forms,
     synthesize_resolved,
     synthesize_yaml,
@@ -326,3 +327,100 @@ def test_a_schema_whose_winner_moves_needs_no_resolved_change(tmp_path):
         ],
     )
     assert synthesize_resolved([bundle], {}) == []
+
+
+SERVER = dedent("""\
+    database_server:
+      postgres:
+        host: ${{literal:tdk_database_host}}
+        port: ${{system:tdk_database_port}}
+        username: ${{secret:postgres_system_user}}
+        ssl_mode: prefer
+    """)
+
+
+def donor_bundles(tmp_path, servers):
+    variants = []
+    for name, content in servers.items():
+        file = tmp_path / name
+        file.write_text(content, encoding="utf-8")
+        variants.append(
+            Variant(
+                family="configs",
+                bundle="dbmanager.database.yaml",
+                name=name,
+                state=State.UNCHANGED,
+                parsable=True,
+                previous=file,
+                current=file,
+            )
+        )
+    return [Bundle(family="configs", name="dbmanager.database.yaml", variants=variants)]
+
+
+def test_only_the_values_an_instance_settled_have_a_donor(tmp_path):
+    bundles = donor_bundles(tmp_path, {"dbmanager.database_eks.yaml": SERVER})
+    donors = donors_of(
+        bundles, "configs", "apiserver.database.yaml", "apiserver.database_eks.yaml"
+    )
+    file = "dbmanager.database.yaml"
+    assert donors == {
+        "${{literal:tdk_database_host}}": (file, ("database_server", "postgres", "host")),
+        "${{system:tdk_database_port}}": (file, ("database_server", "postgres", "port")),
+    }
+
+
+def test_a_donor_is_the_variant_of_the_same_provider(tmp_path):
+    bundles = donor_bundles(
+        tmp_path,
+        {
+            "dbmanager.database_eks.yaml": SERVER,
+            "dbmanager.database_kminus.yaml": "database_server: {}\n",
+        },
+    )
+    name = "apiserver.database_kminus.yaml"
+    assert donors_of(bundles, "configs", "apiserver.database.yaml", name) == {}
+    assert donors_of(bundles, "pods", "apiserver.yaml", "apiserver_eks.yaml") == {}
+    own = "dbmanager.database_eks.yaml"
+    assert donors_of(bundles, "configs", "dbmanager.database.yaml", own) == {}
+
+
+def test_a_settled_value_a_file_gains_is_copied_from_its_donor():
+    donors = {
+        "${{literal:tdk_database_host}}": (
+            "dbmanager.database.yaml",
+            ("database_server", "postgres", "host"),
+        )
+    }
+    previous = {"database": {"apiserver": {"postgres": {"password": "p"}}}}
+    current = {
+        "database": {
+            "apiserver": {
+                "postgres": {
+                    "host": "${{literal:tdk_database_host}}",
+                    "application_name": "${{literal:tdk_application}}",
+                    "password": "p",
+                }
+            }
+        }
+    }
+    synthesis = synthesize(previous, current, donors=donors)
+    assert synthesis.expressible
+    assert rendered(synthesis) == [
+        {
+            "op": "copy-child-if-missing",
+            "leaf": "database.apiserver.postgres",
+            "child": "host",
+            "from": {
+                "file": "dbmanager.database.yaml",
+                "leaf": "database_server.postgres.host",
+            },
+        },
+        {
+            "op": "insert-sibling-if-existing",
+            "leaf": "database.apiserver.postgres.password",
+            "sibling": "application_name",
+            "placement": "before",
+            "value": "${{literal:tdk_application}}",
+        },
+    ]

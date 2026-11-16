@@ -10,8 +10,11 @@ from tabsdatax.cmake.kupgrader.common.actions import Action, Form, Plan
 from tabsdatax.cmake.kupgrader.common.inventory import Bundle
 from tabsdatax.cmake.kupgrader.common.naming import is_schema, parse_name
 from tabsdatax.cmake.kupgrader.common.operations import (
+    NO_DONORS,
+    Donors,
     Gap,
     Synthesis,
+    settled_leaves,
     synthesize,
     user_owned_mappings,
 )
@@ -55,11 +58,13 @@ def synthesize_yaml(
     current: str,
     renames: dict[str, str],
     user_owned: frozenset[tuple[str, ...]] = frozenset(),
+    donors: Donors = NO_DONORS,
 ) -> Synthesis:
     synthesis = synthesize(
         yaml.safe_load(renamed(previous, renames)),
         yaml.safe_load(current),
         user_owned,
+        donors,
     )
     synthesis.operations = [
         *rename_operations(previous, renames),
@@ -68,7 +73,33 @@ def synthesize_yaml(
     return synthesis
 
 
-def synthesize_plans(plans: list[Plan], renames: dict[str, str]) -> list[Change]:
+def donors_of(bundles: list[Bundle], family: str, bundle: str, name: str) -> Donors:
+    """The values an instance settled when it was created, as the other files
+    of the family held them in the previous version: a file that gains one of
+    them copies it from there, since its placeholder is resolved no more."""
+    tokens = parse_name(name).tokens
+    donors: Donors = {}
+    for other in bundles:
+        if other.family != family or other.name == bundle or is_schema(other.name):
+            continue
+        held = {
+            parse_name(variant.name).tokens: variant.previous
+            for variant in other.variants
+            if variant.previous is not None and variant.parsable
+        }
+        source = held.get(tokens) or held.get(())
+        if source is None:
+            continue
+        for value, leaf in settled_leaves(
+            yaml.safe_load(source.read_text(encoding="utf-8"))
+        ):
+            donors.setdefault(value, (other.name, leaf))
+    return donors
+
+
+def synthesize_plans(
+    plans: list[Plan], bundles: list[Bundle], renames: dict[str, str]
+) -> list[Change]:
     changes = []
     for plan in plans:
         for decision in plan.decisions:
@@ -104,6 +135,7 @@ def synthesize_plans(plans: list[Plan], renames: dict[str, str]) -> list[Change]
                         variant.current.read_text(),
                         renames,
                         user_owned_mappings(plan.family, plan.name),
+                        donors_of(bundles, plan.family, plan.name, variant.name),
                     ),
                 )
             )

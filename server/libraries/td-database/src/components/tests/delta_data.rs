@@ -7,8 +7,8 @@
 //! right values, and that the upgrade seam leaves project scope open for them
 //! — a data delta that silently matches nothing still reports success.
 
-use crate::components::{AdminPool, ApiserverComponent};
-use crate::config::{DatabaseConfig, PostgresConnect, RlsRoles, Schema};
+use crate::components::{ApiserverComponent, SchemaOwner};
+use crate::config::{ComponentTarget, PostgresConnect, RlsRoles, Schema};
 use crate::error::DbError;
 use crate::generated_sql::generated;
 use crate::pool::TdPool;
@@ -145,13 +145,13 @@ async fn v2_to_v3_backfills_run_base_path_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(2))
         .await
         .expect("installing archive v2");
     seed_run_chain(&db.serving).await;
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v2 -> current");
@@ -224,13 +224,13 @@ async fn seed_function_versions(db: &TdPool) {
 #[tokio::test]
 async fn v3_to_v4_backfills_valid_to_postgres(domain_apiserver_postgres_internals: PostgresDomain) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(3))
         .await
         .expect("installing archive v3");
     seed_function_versions(&db.serving).await;
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v3 -> current");
@@ -336,7 +336,7 @@ async fn v3_to_v4_closes_the_leftovers_of_a_deleted_function_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(3))
         .await
         .expect("installing archive v3");
@@ -345,7 +345,7 @@ async fn v3_to_v4_closes_the_leftovers_of_a_deleted_function_postgres(
         execute(&db.serving, &stmt).await;
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v3 -> current");
@@ -551,7 +551,7 @@ async fn v3_materializations_of_one_attempt_collapse_into_the_settled_one_postgr
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(3))
         .await
         .expect("installing archive v3");
@@ -579,7 +579,7 @@ async fn v3_materializations_of_one_attempt_collapse_into_the_settled_one_postgr
         execute(&db.serving, &stmt).await;
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v3 -> current");
@@ -602,13 +602,13 @@ async fn v3_materializations_of_one_attempt_collapse_into_the_settled_one_postgr
 #[tokio::test]
 async fn v3_to_v4_backfills_attempts_postgres(domain_apiserver_postgres_internals: PostgresDomain) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(3))
         .await
         .expect("installing archive v3");
     seed_attempts(&db.serving).await;
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v3 -> current");
@@ -794,7 +794,7 @@ async fn v8_to_v9_remints_system_group_ids_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(8))
         .await
         .expect("installing archive v8");
@@ -805,7 +805,7 @@ async fn v8_to_v9_remints_system_group_ids_postgres(
     let seeded: Vec<&str> = projects.iter().map(String::as_str).collect();
     seed_shared_group_ids(&db.serving, &seeded).await;
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v8 -> current");
@@ -939,7 +939,7 @@ async fn v8_to_v9_refuses_projects_whose_ids_collide_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(8))
         .await
         .expect("installing archive v8");
@@ -954,7 +954,7 @@ async fn v8_to_v9_refuses_projects_whose_ids_collide_postgres(
     .await;
 
     let failure = db
-        .admin
+        .owner
         .upgrade(&ApiserverComponent)
         .await
         .expect_err("colliding project ids must fail the ladder")
@@ -974,7 +974,7 @@ async fn the_upgrade_transaction_is_not_project_scoped_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    let mut tx = db.admin.begin_upgrade().await.unwrap();
+    let mut tx = db.owner.begin_upgrade().await.unwrap();
     tx.execute_batch(&[format!(
         "DO $$ BEGIN \
            IF NOT pg_has_role(current_user, '{ACROSS_PROJECTS_ROLE}', 'USAGE') THEN \
@@ -1158,13 +1158,13 @@ async fn ladder_backfills_data_under_a_non_superuser_owner_postgres(
     let mut identity = domain::admin_base(&domain_apiserver_postgres_internals);
     identity.username = owner.clone();
     identity.password = "own_pw".to_owned();
-    let config = DatabaseConfig {
+    let config = ComponentTarget {
         conn: identity.clone(),
-        schema: Some(Schema::new(&schema)),
-        roles: Some(roles.clone()),
+        schema: Schema::new(&schema),
+        roles: roles.clone(),
         pool: crate::test_utils::test_pool_config(),
     };
-    let admin = AdminPool::connect(&config).await.expect("owner admin pool");
+    let admin = SchemaOwner::connect(&config).await.expect("owner pool");
     admin
         .upgrade_source(archive::source(3))
         .await
@@ -1272,14 +1272,14 @@ async fn upgrade_refuses_a_missing_across_projects_membership_postgres(
     let mut identity = domain::admin_base(&domain_apiserver_postgres_internals);
     identity.username = owner.clone();
     identity.password = "own_pw".to_owned();
-    let admin = AdminPool::connect(&DatabaseConfig {
+    let admin = SchemaOwner::connect(&ComponentTarget {
         conn: identity,
-        schema: Some(Schema::new(&schema)),
-        roles: Some(roles.clone()),
+        schema: Schema::new(&schema),
+        roles: roles.clone(),
         pool: crate::test_utils::test_pool_config(),
     })
     .await
-    .expect("owner admin pool");
+    .expect("owner pool");
 
     let error = admin
         .upgrade(&ApiserverComponent)

@@ -2,37 +2,17 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! Postgres test database factories.
+//! Every test isolates on its own uniquely named schema of a tdd-provisioned
+//! domain's database. The schema is owned by the superuser and the RLS roles
+//! are shared, so a test touches no cluster-global catalog and tests
+//! provision in parallel.
 //!
-//! Every test isolates on its **own uniquely-named schema** of a tdd-provisioned
-//! domain's database. The schema is **superuser-owned** and the only role is the
-//! cluster-global `td_app` (created once); the per-test path therefore touches no
-//! cluster-global catalog (`pg_database`/`pg_authid`) — it is all schema-local DDL,
-//! which PostgreSQL runs concurrently — so tests provision in parallel. Serving
-//! pools connect as the superuser and `SET ROLE td_app`. Each test's schema is
-//! dropped on teardown ([`TestDbCleanup`]). A test that needs an extra role creates
-//! (and drops) its own.
-//!
-//! - [`pools`] — the `#[td_test::test(db)]` macro path: one schema + serving pool
-//!   per requested component, brought to its current version. The caller supplies
-//!   the superuser connect, so the schemas land on whichever server it names — a
-//!   tdd-provisioned domain's database for the apiserver-logic tests; nothing
-//!   here starts a server.
-//! - [`pool`] — td-database's own `components`/RLS tests: one schema (left un-upgraded;
-//!   the caller applies it via [`TestDb::upgrade`]) plus the privileged handle and
-//!   superuser connect target those internal tests need, on the
-//!   `apiserver_postgres_internals` domain each of them declares (see
-//!   [`super::domain`]).
-//!
-//! # Project scope in tests
-//!
-//! In test builds the `td-test` feature is on, so the serving pool's
-//! `after_connect` makes the cross-project role the session role, so RLS is
-//! **not confining by default** in tests. Use `db.scoped(p)` (or a service)
-//! to re-enforce it for a query.
+//! Test builds make the cross-project role the session role of a serving
+//! pool, so RLS confines nothing by default: use `db.scoped(p)` or a service
+//! to enforce it for a query.
 
-use crate::components::{AdminPool, SchemaComponent};
-use crate::config::{DatabaseConfig, PostgresConnect, RlsRoles, Schema};
+use crate::components::{SchemaComponent, SchemaOwner};
+use crate::config::{ComponentTarget, PostgresConnect, RlsRoles, Schema, ServerTarget};
 use crate::pool::TdPool;
 #[cfg(test)]
 use crate::test_utils::TestDb;
@@ -41,17 +21,14 @@ use crate::test_utils::domain;
 use crate::test_utils::test_pool_config;
 use crate::test_utils::{MultiTestDb, TestDbCleanup};
 
-/// A schema name unique across all concurrent tests, processes and runs: a fresh
-/// UUIDv7 ([`td_common::id::id`]) per provisioned component. Globally unique ⇒ no
-/// collision even with leftovers from a crashed test. Well under PostgreSQL's
-/// 63-char identifier cap.
+/// Unique across tests, processes and runs, so a crashed test's leftover never
+/// collides.
 fn unique_schema(index: usize) -> String {
     format!("tdt_{}_{index}", td_common::id::id())
 }
 
-/// The RLS roles every test schema shares. Cluster-global like the schemas'
-/// roles in a deployment, but fixed rather than derived: a test's schema is
-/// unique, its roles need not be.
+/// Shared by every test schema: a test's schema is unique, its roles need not
+/// be.
 pub(crate) fn test_rls_roles() -> RlsRoles {
     RlsRoles {
         in_project: "tdt_in_project".to_string(),
@@ -59,84 +36,63 @@ pub(crate) fn test_rls_roles() -> RlsRoles {
     }
 }
 
-/// A superuser connectable pinned to `schema`. Used for both the privileged
-/// ([`AdminPool`]) and serving ([`TdPool`]) connects — the schema is
-/// superuser-owned, so there is no per-test owner role.
-pub(crate) fn schema_connectable(admin: &PostgresConnect, schema: &str) -> DatabaseConfig {
-    DatabaseConfig {
+/// The superuser owns the schema, so it is also the login of the owner and
+/// serving pools.
+pub(crate) fn schema_target(admin: &PostgresConnect, schema: &str) -> ComponentTarget {
+    ComponentTarget {
         conn: admin.clone(),
-        schema: Some(Schema::new(schema)),
-        roles: Some(test_rls_roles()),
+        schema: Schema::new(schema),
+        roles: test_rls_roles(),
         pool: test_pool_config(),
     }
 }
 
-/// A superuser connectable with no schema pin — for dropping a test's schemas on
-/// teardown.
-fn admin_connectable(admin: &PostgresConnect) -> DatabaseConfig {
-    DatabaseConfig {
+fn server_target(admin: &PostgresConnect) -> ServerTarget {
+    ServerTarget {
         conn: admin.clone(),
-        schema: None,
-        roles: Some(test_rls_roles()),
-        pool: test_pool_config(),
+        pool: test_pool_config().admin,
     }
 }
 
-/// Create this test's own unique, superuser-owned schema on the shared server and
-/// open the privileged [`AdminPool`] for it. Explicitly ensures the cluster-global
-/// `td_app` (connects never provision roles). Shared by [`pool`] and [`pools`];
-/// both then connect their serving pool(s) to the same `config` (returned to
-/// avoid rebuilding it).
 async fn provision_schema(
     admin_connect: &PostgresConnect,
     index: usize,
-) -> (String, DatabaseConfig, AdminPool) {
+) -> (String, ComponentTarget, SchemaOwner) {
     let schema = unique_schema(index);
-    let config = schema_connectable(admin_connect, &schema);
-    let admin = AdminPool::connect(&config).await.expect("privileged pool");
-    admin.ensure_rls_roles().await.expect("create RLS roles");
-    admin
-        .create_schema(&schema)
+    let config = schema_target(admin_connect, &schema);
+    let owner = SchemaOwner::connect(&config).await.expect("owner pool");
+    owner
+        .ensure_own_rls_roles()
         .await
-        .expect("create test schema");
-    admin
-        .grant_rls_role_schema_usage(&schema)
+        .expect("create RLS roles");
+    owner.create_own_schema().await.expect("create test schema");
+    owner
+        .grant_rls_roles_schema_usage()
         .await
         .expect("grant RLS roles schema usage");
-    (schema, config, admin)
+    (schema, config, owner)
 }
 
-/// A [`TestDb`] on its **own unique schema** of `internals`, the domain the calling
-/// test declared, for td-database's own `components`/RLS tests — which connect their
-/// own pools as arbitrary roles via [`domain::admin_base`] and create their own roles
-/// when they need to mutate role-level state. The schema is superuser-owned and left un-upgraded;
-/// the caller applies it via [`TestDb::upgrade`]. [`TestDb::drop`] drops the schema.
+/// Left un-upgraded: td-database's own tests apply the schema themselves.
 #[cfg(test)]
 pub(crate) async fn pool(internals: &domain::PostgresDomain) -> TestDb {
-    // Keep the privileged pool open in the `TestDb` — the caller drives `upgrade`.
     let admin_connect = domain::admin_base(internals);
-    let (schema, config, admin) = provision_schema(&admin_connect, 0).await;
+    let (schema, config, owner) = provision_schema(&admin_connect, 0).await;
     let serving = TdPool::connect(&config).await.expect("postgres test pool");
 
     TestDb {
         serving,
-        admin,
+        owner,
         schema: Schema::new(&schema),
         cleanup: TestDbCleanup::PostgresSchemas {
-            admin: Box::new(admin_connectable(&admin_connect)),
+            admin: Box::new(server_target(&admin_connect)),
             schemas: vec![schema],
         },
     }
 }
 
-/// Provision a test on its **own unique schema(s)** of the database `admin_connect`
-/// names, and return a serving pool per component (in request order), each brought
-/// to its current version. The schema is created superuser-owned and the build runs
-/// as the superuser; serving pools `SET ROLE td_app`. Everything is schema-local, so
-/// concurrent tests provision in parallel. [`TestDbCleanup`] drops the schemas.
-///
-/// The server is the caller's to choose and must already be running — this starts
-/// nothing.
+/// One upgraded schema and serving pool per component, in request order, on
+/// the server `admin_connect` names.
 pub async fn pools(
     admin_connect: PostgresConnect,
     components: &[&'static dyn SchemaComponent],
@@ -144,16 +100,13 @@ pub async fn pools(
     let mut serving = Vec::with_capacity(components.len());
     let mut schemas = Vec::with_capacity(components.len());
     for (index, component) in components.iter().enumerate() {
-        // Build the schema to its current version (tables + grant `td_app`) on the
-        // privileged pool, then drop it and connect the serving pool. All
-        // schema-local ⇒ runs concurrently with other tests.
-        let (schema, config, admin) = provision_schema(&admin_connect, index).await;
-        admin.upgrade(*component).await.expect("upgrade component");
-        admin
-            .grant_rls_role_maintain(&schema)
+        let (schema, config, owner) = provision_schema(&admin_connect, index).await;
+        owner.upgrade(*component).await.expect("upgrade component");
+        owner
+            .grant_rls_roles_maintain()
             .await
             .expect("grant app role MAINTAIN");
-        admin.close().await;
+        owner.close().await;
 
         serving.push(
             TdPool::connect(&config)
@@ -166,7 +119,7 @@ pub async fn pools(
     MultiTestDb {
         serving,
         cleanup: TestDbCleanup::PostgresSchemas {
-            admin: Box::new(admin_connectable(&admin_connect)),
+            admin: Box::new(server_target(&admin_connect)),
             schemas,
         },
     }
@@ -194,9 +147,6 @@ mod tests {
         fn key(&self) -> &'static str {
             "dummy"
         }
-        fn default_schema(&self) -> &'static str {
-            "td_dummy"
-        }
         fn schema_source(&self) -> &'static dyn SchemaSource {
             &DummySource
         }
@@ -221,7 +171,6 @@ mod tests {
         .await;
         assert_eq!(db.serving.len(), 2);
 
-        // apiserver pool: its schema is fully provisioned (seeded admin present).
         let admins = count(
             &db.serving[0],
             "SELECT count(*) FROM users WHERE name = 'admin'",
@@ -229,12 +178,9 @@ mod tests {
         .await;
         assert_eq!(admins, 1, "apiserver schema provisioned + seeded");
 
-        // dummy pool: its placeholder table exists in its own schema and the app
-        // role (the serving pool's SET ROLE target) can read it.
         let rows = count(&db.serving[1], "SELECT count(*) FROM dummy_kv").await;
         assert_eq!(rows, 0, "dummy schema provisioned with its table");
 
-        // Drop this test's schemas, as the harness does.
         let MultiTestDb { serving, cleanup } = db;
         drop(serving);
         cleanup.run().await;

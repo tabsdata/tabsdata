@@ -14,7 +14,7 @@ use super::{at_rest, execute};
 
 async fn prelude(internals: &PostgresDomain) -> TestDb {
     let db = pool(internals).await;
-    db.admin.upgrade(&ApiserverComponent).await.unwrap();
+    db.owner.upgrade(&ApiserverComponent).await.unwrap();
     for stmt in [
         "INSERT INTO projects (id, project_id, name, description, base_path, valid_from, \
            defined_by_id) \

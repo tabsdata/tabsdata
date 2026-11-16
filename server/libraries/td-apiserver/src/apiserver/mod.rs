@@ -11,7 +11,7 @@ use td_authz::AuthzContext;
 use td_authz::rbac::AuthzRegistry;
 use td_authz::token_provider::ServiceTokens;
 use td_bridge::BridgeProviderHandle;
-use td_database::components::ServingPools;
+use td_database::domain::DomainPools;
 use td_error::TdError;
 use td_execution::{DispatcherConfig, ProjectWakes, RecoveryConfig};
 use td_objects::types::addresses::InternalServerEndpoint;
@@ -69,7 +69,7 @@ impl ApiServerCtx {
     #[allow(clippy::too_many_arguments)]
     pub async fn new(
         config: Config,
-        serving_pools: ServingPools,
+        pools: DomainPools,
         storage: Ctx<Storage>,
         runtime_context: Ctx<RuntimeContext>,
         instance_id: Ctx<InstanceId>,
@@ -80,7 +80,7 @@ impl ApiServerCtx {
     ) -> Result<Self, TdError> {
         let jwt_config = Ctx::new(config.jwt.clone());
         let services = Services {
-            pools: serving_pools.domain_pools(),
+            pools: pools.clone(),
             server_addresses: Ctx::new(config.addresses.clone()),
             internal_api: Ctx::new(InternalApi::new(
                 internal_routes(),
@@ -125,9 +125,7 @@ impl ApiServerCtx {
             connection_catalog: Ctx::new(ConnectionCatalog::default()),
             catalog_config: Ctx::new(config.catalog.clone()),
         };
-        let extended_services = services
-            .extend(&serving_pools, &config.extended_config)
-            .await?;
+        let extended_services = services.extend(&pools, &config.extended_config).await?;
 
         Ok(Self {
             config,

@@ -2,20 +2,23 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! [`AdminPool::provision_schema`] as a **non-superuser** `CREATEROLE` admin —
+//! [`ServerAdmin::provision`] as a **non-superuser** `CREATEROLE` admin —
 //! the external-database identity (e.g. an RDS domain user). The failures this
 //! guards against (PostgreSQL 16 splitting `SET` out of role `ADMIN OPTION`,
 //! membership gating convergence) are invisible to a superuser. PostgreSQL
 //! only.
 
-use crate::components::{AdminPool, ApiserverComponent, ProvisionSpec, UpgradeAction};
-use crate::config::{DatabaseConfig, PoolConfig, PoolsConfig, PostgresConnect, RlsRoles, Schema};
+use crate::components::{ApiserverComponent, SchemaOwner, ServerAdmin, UpgradeAction};
+use crate::config::{
+    ComponentTarget, PoolConfig, PoolsConfig, PostgresConnect, RlsRoles, Schema, ServerTarget,
+};
 use crate::error::DbError;
 use crate::generated_sql::generated;
 use crate::pool::TdPool;
 use crate::pool::options::pg_connect_options;
 use crate::test_utils::domain;
 use crate::test_utils::domain::PostgresDomain;
+use crate::test_utils::test_pool_config;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::time::Duration;
@@ -36,11 +39,18 @@ fn login(internals: &PostgresDomain, username: &str, password: &str) -> Postgres
     }
 }
 
-fn config(conn: PostgresConnect, schema: &str, roles: &RlsRoles) -> DatabaseConfig {
-    DatabaseConfig {
+fn server(conn: PostgresConnect) -> ServerTarget {
+    ServerTarget {
         conn,
-        schema: Some(Schema::new(schema)),
-        roles: Some(roles.clone()),
+        pool: test_pool_config().admin,
+    }
+}
+
+fn config(conn: PostgresConnect, schema: &str, roles: &RlsRoles) -> ComponentTarget {
+    ComponentTarget {
+        conn,
+        schema: Schema::new(schema),
+        roles: roles.clone(),
         pool: {
             let pool = PoolConfig {
                 min_connections: 1,
@@ -110,7 +120,7 @@ async fn owner_login(
 ) -> Result<(), DbError> {
     let mut config = config(login(internals, owner, password), owner, roles);
     config.pool.regular.as_mut().unwrap().acquire_timeout = Duration::from_secs(3);
-    TdPool::connect(&config).await?.close().await;
+    TdPool::connect(&config).await?.shutdown().await;
     Ok(())
 }
 
@@ -123,34 +133,28 @@ async fn test_provision_as_non_superuser_admin(
     let su = su_pool(&domain_apiserver_postgres_internals).await;
     let uid = td_common::id::id();
     let admin_role = format!("adm_{uid}");
-    let owner = format!("own_{uid}");
+    let owner = Schema::new(format!("own_{uid}"));
     let roles = RlsRoles {
         in_project: format!("ip_{uid}"),
         across_projects: format!("ap_{uid}"),
     };
     create_admin(&su, &admin_role).await;
 
-    let admin = AdminPool::connect(&config(
-        login(&domain_apiserver_postgres_internals, &admin_role, "adm_pw"),
-        &owner,
-        &roles,
-    ))
+    let admin = ServerAdmin::connect(&server(login(
+        &domain_apiserver_postgres_internals,
+        &admin_role,
+        "adm_pw",
+    )))
     .await
     .unwrap();
-    let spec = ProvisionSpec {
-        schema: &owner,
-        owner: &owner,
-        password: "owner_pw1",
-        roles: &roles,
-    };
-    admin.provision_schema(&spec).await.unwrap();
+    admin.provision(&owner, "owner_pw1", &roles).await.unwrap();
 
     let schema_owner = scalar(
         &su,
         &format!("SELECT nspowner::regrole::text FROM pg_namespace WHERE nspname = '{owner}'"),
     )
     .await;
-    assert_eq!(schema_owner, owner);
+    assert_eq!(schema_owner, owner.as_str());
     let bypass = scalar(
         &su,
         &format!(
@@ -173,7 +177,7 @@ async fn test_provision_as_non_superuser_admin(
     // Auth-level idempotence: `ALTER ROLE ... PASSWORD` re-hashes with a
     // fresh salt even for an identical password, so hashes can't express
     // "unchanged".
-    admin.provision_schema(&spec).await.unwrap();
+    admin.provision(&owner, "owner_pw1", &roles).await.unwrap();
     owner_login(
         &domain_apiserver_postgres_internals,
         &owner,
@@ -186,11 +190,7 @@ async fn test_provision_as_non_superuser_admin(
     // Quote and backslash exercise the `format(%L)` quoting of the staged
     // password GUC.
     let hostile_pw = r#"own'er\pw2"#;
-    let drifted = ProvisionSpec {
-        password: hostile_pw,
-        ..spec
-    };
-    admin.provision_schema(&drifted).await.unwrap();
+    admin.provision(&owner, hostile_pw, &roles).await.unwrap();
     owner_login(
         &domain_apiserver_postgres_internals,
         &owner,
@@ -211,7 +211,7 @@ async fn test_provision_as_non_superuser_admin(
         "stale password must stop authenticating after convergence"
     );
 
-    admin.drop_schema(&owner, &owner).await.unwrap();
+    admin.drop_schema(&owner).await.unwrap();
     for stmt in [
         format!("DROP ROLE IF EXISTS \"{}\"", roles.in_project),
         format!("DROP ROLE IF EXISTS \"{}\"", roles.across_projects),
@@ -235,7 +235,7 @@ async fn test_upgrade_provisions_roles_on_the_privileged_entry(
 ) {
     let su = su_pool(&domain_apiserver_postgres_internals).await;
     let uid = td_common::id::id();
-    let owner = format!("own_{uid}");
+    let owner = Schema::new(format!("own_{uid}"));
     let roles = RlsRoles {
         in_project: format!("ip_{uid}"),
         across_projects: format!("ap_{uid}"),
@@ -249,7 +249,7 @@ async fn test_upgrade_provisions_roles_on_the_privileged_entry(
             .await
             .unwrap();
     }
-    let as_owner = AdminPool::connect(&config(
+    let as_owner = SchemaOwner::connect(&config(
         login(&domain_apiserver_postgres_internals, &owner, "own_pw"),
         &owner,
         &roles,
@@ -268,18 +268,12 @@ async fn test_upgrade_provisions_roles_on_the_privileged_entry(
         );
     }
 
-    let privileged = AdminPool::connect(&DatabaseConfig {
-        conn: domain::admin_base(&domain_apiserver_postgres_internals),
-        schema: None,
-        roles: None,
-        pool: crate::test_utils::test_pool_config(),
-    })
+    let privileged = ServerAdmin::connect(&server(domain::admin_base(
+        &domain_apiserver_postgres_internals,
+    )))
     .await
     .unwrap();
-    privileged
-        .ensure_rls_roles_for(&owner, &roles)
-        .await
-        .unwrap();
+    privileged.ensure_rls_roles(&owner, &roles).await.unwrap();
     privileged.close().await;
 
     let action = as_owner.upgrade(&ApiserverComponent).await.unwrap();
@@ -325,7 +319,7 @@ async fn test_provision_leaves_foreign_owner_role_untouched(
     let su = su_pool(&domain_apiserver_postgres_internals).await;
     let uid = td_common::id::id();
     let admin_role = format!("adm_{uid}");
-    let foreign = format!("own_{uid}");
+    let foreign = Schema::new(format!("own_{uid}"));
     let roles = RlsRoles {
         in_project: format!("ip_{uid}"),
         across_projects: format!("ap_{uid}"),
@@ -338,21 +332,15 @@ async fn test_provision_leaves_foreign_owner_role_untouched(
     .await;
     let hash = owner_password_hash(&su, &foreign).await;
 
-    let admin = AdminPool::connect(&config(
-        login(&domain_apiserver_postgres_internals, &admin_role, "adm_pw"),
-        &foreign,
-        &roles,
-    ))
+    let admin = ServerAdmin::connect(&server(login(
+        &domain_apiserver_postgres_internals,
+        &admin_role,
+        "adm_pw",
+    )))
     .await
     .unwrap();
-    let spec = ProvisionSpec {
-        schema: &foreign,
-        owner: &foreign,
-        password: "mine",
-        roles: &roles,
-    };
     for _ in 0..2 {
-        admin.provision_schema(&spec).await.unwrap_err();
+        admin.provision(&foreign, "mine", &roles).await.unwrap_err();
         assert_eq!(owner_password_hash(&su, &foreign).await, hash);
         let member = scalar(
             &su,
@@ -393,7 +381,7 @@ async fn test_superuser_provision_leaves_colliding_role_untouched(
 ) {
     let su = su_pool(&domain_apiserver_postgres_internals).await;
     let uid = td_common::id::id();
-    let foreign = format!("own_{uid}");
+    let foreign = Schema::new(format!("own_{uid}"));
     let roles = RlsRoles {
         in_project: format!("ip_{uid}"),
         across_projects: format!("ap_{uid}"),
@@ -405,20 +393,12 @@ async fn test_superuser_provision_leaves_colliding_role_untouched(
     .await;
     let hash = owner_password_hash(&su, &foreign).await;
 
-    let admin = AdminPool::connect(&config(
-        domain::admin_base(&domain_apiserver_postgres_internals),
-        &foreign,
-        &roles,
-    ))
+    let admin = ServerAdmin::connect(&server(domain::admin_base(
+        &domain_apiserver_postgres_internals,
+    )))
     .await
     .unwrap();
-    let spec = ProvisionSpec {
-        schema: &foreign,
-        owner: &foreign,
-        password: "mine",
-        roles: &roles,
-    };
-    admin.provision_schema(&spec).await.unwrap();
+    admin.provision(&foreign, "mine", &roles).await.unwrap();
 
     assert_eq!(owner_password_hash(&su, &foreign).await, hash);
     let can_login = scalar(
@@ -431,7 +411,7 @@ async fn test_superuser_provision_leaves_colliding_role_untouched(
         "NOLOGIN must survive a colliding provision"
     );
 
-    admin.drop_schema(&foreign, &foreign).await.unwrap();
+    admin.drop_schema(&foreign).await.unwrap();
     execute_retrying(
         &su,
         &format!("DROP ROLE IF EXISTS \"{}\"", roles.in_project),
@@ -461,25 +441,22 @@ async fn test_provision_without_create_privilege_fails(
     )
     .await;
 
-    let owner = format!("own_{uid}");
+    let owner = Schema::new(format!("own_{uid}"));
     let roles = RlsRoles {
         in_project: format!("ip_{uid}"),
         across_projects: format!("ap_{uid}"),
     };
-    let admin = AdminPool::connect(&config(
-        login(&domain_apiserver_postgres_internals, &admin_role, "adm_pw"),
-        &owner,
-        &roles,
-    ))
+    let admin = ServerAdmin::connect(&server(login(
+        &domain_apiserver_postgres_internals,
+        &admin_role,
+        "adm_pw",
+    )))
     .await
     .unwrap();
-    let spec = ProvisionSpec {
-        schema: &owner,
-        owner: &owner,
-        password: "owner_pw",
-        roles: &roles,
-    };
-    let error = admin.provision_schema(&spec).await.unwrap_err();
+    let error = admin
+        .provision(&owner, "owner_pw", &roles)
+        .await
+        .unwrap_err();
     assert!(
         matches!(error, DbError::FailedToCreateOrUpgradeDatabaseSchema(_)),
         "expected FailedToCreateOrUpgradeDatabaseSchema, got: {error:?}"

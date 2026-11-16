@@ -13,8 +13,10 @@ use std::sync::Arc;
 use ta_edition::Edition;
 use td_common::status::ExitStatus;
 use td_database::access::{DbPool, Global};
-use td_database::components::{Registry, propagate_server_target};
-use td_database::config::{ComponentConfig, DatabaseComponents};
+use td_database::components::{Registry, ResolvedComponents};
+use td_database::config::DatabaseComponents;
+use td_database::domain::DomainPools;
+use td_database::error::DbError;
 use td_error::TdError;
 use td_kubernetes::client::session::pod::PodContext;
 use td_kubernetes::kube::api::support::client::build_pod_kube_client;
@@ -26,17 +28,11 @@ use tracing::{debug, error, info};
 struct TdManagerConfig {
     #[serde(default)]
     database: DatabaseComponents,
-    #[serde(default)]
-    database_server: Option<ComponentConfig>,
 }
 
 impl TdManagerConfig {
-    fn components(&self) -> DatabaseComponents {
-        let mut components = self.database.clone();
-        if let Some(server) = &self.database_server {
-            propagate_server_target(&mut components, server);
-        }
-        components
+    fn components(&self, registry: &Registry) -> Result<ResolvedComponents, DbError> {
+        ResolvedComponents::resolve(registry, &self.database)
     }
 }
 
@@ -68,9 +64,7 @@ pub fn run(edition: Edition) {
                 return ExitStatus::GeneralError;
             };
             let outcome = match command {
-                Command::Upgrade { rules } => {
-                    upgrade(&registry, &config.components(), &rules).await
-                }
+                Command::Upgrade { rules } => upgrade(&registry, &config, &rules).await,
             };
             match outcome {
                 Ok(()) => ExitStatus::Success,
@@ -88,7 +82,7 @@ pub fn run(edition: Edition) {
 
 async fn upgrade(
     registry: &Registry,
-    database: &DatabaseComponents,
+    config: &TdManagerConfig,
     ids: &[String],
 ) -> Result<(), TdError> {
     let rules = rules::resolve(ids)?;
@@ -96,21 +90,21 @@ async fn upgrade(
         info!("No upgrade rules to apply");
         return Ok(());
     }
-    te_database::validate_components(registry, database)?;
-    let pools = te_database::connect_app_all(registry, database).await?;
-    let outcome = apply(registry, &pools, &rules).await;
+    let components = config.components(registry)?;
+    let pools = DomainPools::connect(&components).await?;
+    let outcome = apply(&components, &pools, &rules).await;
     pools.shutdown().await;
     outcome
 }
 
 async fn apply(
-    registry: &Registry,
-    pools: &te_database::ServingPools,
+    components: &ResolvedComponents,
+    pools: &DomainPools,
     rules: &[&'static dyn UpgradeRule],
 ) -> Result<(), TdError> {
-    te_database::check_pools(registry, pools).await?;
+    pools.check(components).await?;
     let context = RuleContext {
-        database: DbPool::new(pools.domain_pools(), Global),
+        database: DbPool::new(pools.clone(), Global),
         kubernetes: kubernetes_context().await?,
     };
     rules::apply(&context, rules).await

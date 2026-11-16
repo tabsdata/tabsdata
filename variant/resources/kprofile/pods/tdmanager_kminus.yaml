@@ -51,8 +51,6 @@ spec:
         - ${{system:tdk_tdmanager_rules}}
         - --config-file
         - $(CONTAINER_ROOT)/tabsdata/config/apiserver.database.yaml
-        - --config-file
-        - $(CONTAINER_ROOT)/tabsdata/config/dbmanager.database.yaml
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
@@ -98,8 +96,6 @@ spec:
           sources:
           - configMap:
               name: td-app-apiserver-config-apiserver.database.yaml
-          - configMap:
-              name: td-app-dbmanager-config-dbmanager.database.yaml
           - configMap:
               name: td-app-tabsdata-config-tabsdata.log.rs.yaml
       - name: pyenv

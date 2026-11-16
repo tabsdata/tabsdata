@@ -156,7 +156,7 @@ async fn v16_to_v17_ends_live_attempts_of_canceled_runs_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(16))
         .await
         .expect("installing archive v16");
@@ -226,7 +226,7 @@ async fn v16_to_v17_ends_live_attempts_of_canceled_runs_postgres(
         }
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v16 -> current");

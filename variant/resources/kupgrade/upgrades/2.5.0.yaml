@@ -3,3 +3,229 @@
 #
 
 schema: 1
+configs:
+  apiserver.database.yaml:
+    apiserver.database_aks.yaml:
+      action: modify
+      changes:
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: host
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.host
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: port
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.port
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: database
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.database
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_mode
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_mode
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_root_cert
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_root_cert
+    apiserver.database_docker.yaml:
+      action: modify
+      changes:
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: host
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.host
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: port
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.port
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: database
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.database
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_mode
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_mode
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_root_cert
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_root_cert
+    apiserver.database_eks.yaml:
+      action: modify
+      changes:
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: host
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.host
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: port
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.port
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: database
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.database
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_mode
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_mode
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_root_cert
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_root_cert
+    apiserver.database_fargate.yaml:
+      action: modify
+      changes:
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: host
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.host
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: port
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.port
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: database
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.database
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_mode
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_mode
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_root_cert
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_root_cert
+    apiserver.database_gke.yaml:
+      action: modify
+      changes:
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: host
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.host
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: port
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.port
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: database
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.database
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_mode
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_mode
+        - op: insert-sibling-if-existing
+          leaf: database.apiserver.postgres.password
+          sibling: ssl_root_cert_pem
+          placement: after
+          value: ${{secret:tdk_database_ssl_root_cert_pem}}
+    apiserver.database_kminus.yaml:
+      action: modify
+      changes:
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: host
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.host
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: port
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.port
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: database
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.database
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_mode
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_mode
+        - op: copy-child-if-missing
+          leaf: database.apiserver.postgres
+          child: ssl_root_cert
+          from:
+            file: dbmanager.database.yaml
+            leaf: database_server.postgres.ssl_root_cert
+pods:
+  apiserver.yaml:
+    apiserver_aks.yaml:
+      action: replace
+    apiserver_docker.yaml:
+      action: replace
+    apiserver_eks.yaml:
+      action: replace
+    apiserver_fargate.yaml:
+      action: replace
+    apiserver_gke.yaml:
+      action: replace
+    apiserver_kminus.yaml:
+      action: replace
+  tdmanager.yaml:
+    tdmanager_aks.yaml:
+      action: replace
+    tdmanager_docker.yaml:
+      action: replace
+    tdmanager_eks.yaml:
+      action: replace
+    tdmanager_fargate.yaml:
+      action: replace
+    tdmanager_gke.yaml:
+      action: replace
+    tdmanager_kminus.yaml:
+      action: replace

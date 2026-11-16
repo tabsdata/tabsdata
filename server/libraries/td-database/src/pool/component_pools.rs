@@ -22,7 +22,6 @@ impl ComponentPools {
         }
     }
 
-    /// Close every connected pool — on shutdown.
     pub async fn shutdown(&self) {
         self.regular.shutdown().await;
         if let Some(system) = &self.system {

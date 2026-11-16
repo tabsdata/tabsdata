@@ -42,7 +42,7 @@ async fn v12_to_v13_stops_the_unstarted_triggers_of_disabled_versions_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin
+    db.owner
         .upgrade_source(archive::source(12))
         .await
         .expect("installing archive v12");
@@ -57,7 +57,7 @@ async fn v12_to_v13_stops_the_unstarted_triggers_of_disabled_versions_postgres(
         execute(&db.serving, stmt).await;
     }
 
-    db.admin
+    db.owner
         .upgrade(&ApiserverComponent)
         .await
         .expect("upgrading v12 -> current");

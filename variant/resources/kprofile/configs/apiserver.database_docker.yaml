@@ -5,7 +5,12 @@
 database:
   apiserver:
     postgres:
+      host: ${{literal:tdk_database_host}}
+      port: ${{literal:tdk_database_port}}
+      database: ${{literal:tdk_database_name}}
       password: ${{secretAuto:postgres_apiserver_password}}
+      ssl_mode: ${{system:tdk_database_ssl_mode}}
+      ssl_root_cert: ${{system:tdk_database_ssl_root_cert}}
     pool:
       regular:
         min_connections: 5

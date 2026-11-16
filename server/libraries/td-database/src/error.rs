@@ -20,16 +20,10 @@ pub enum DbError {
     InvalidConnections(u32, u32) = 2,
     #[error(
         "Missing pool configuration: `pool.{0}` must be set explicitly (with \
-         `min_connections` and `max_connections`) in the database entry — \
-         pool blocks are never inherited or defaulted."
+         `min_connections` and `max_connections`) in the database entry of \
+         schema '{1}' — pool blocks are never inherited or defaulted."
     )]
-    MissingPoolConfig(&'static str) = 3,
-    #[error(
-        "Missing pool configuration: the `{0}` component's entry must carry an \
-         explicit `pool.regular` block (with `min_connections` and \
-         `max_connections`) — pool blocks are never inherited or defaulted."
-    )]
-    MissingComponentPoolConfig(&'static str) = 12,
+    MissingPoolConfig(&'static str, String) = 3,
     #[error(
         "The Tabsdata database schema has not been created. Create it with \
          `tdkserver create` on a managed instance, or `td_dbmanager db create` \
@@ -62,13 +56,6 @@ pub enum DbError {
          create` or `td_dbmanager db create`) and re-ingest your data."
     )]
     DatabaseCorrupted(String) = 5003,
-    #[error(
-        "No schema resolved for the PostgreSQL connection. Component \
-         connections derive it from the database name (`<database>_<component>`) \
-         or take an explicit `schema:`; this connection was built with neither. \
-         Set `database:` on the entry, or an explicit `schema:`."
-    )]
-    MissingSchema = 5023,
     #[error(
         "Missing database credentials. Set both `username` and `password` in the \
          entry's connect configuration."
@@ -104,31 +91,11 @@ pub enum DbError {
     )]
     NonLocalServerHost(String) = 5034,
     #[error(
-        "The `database_server:` entry must not define a `schema:`. It is the \
-         privileged server connection and has no home schema."
-    )]
-    ServerSchemaNotAllowed = 5036,
-    #[error(
-        "The `database_server:` entry must not define an `app_role:`. It is \
-         the privileged server connection; each component's own entry carries \
-         the RLS roles it provisions and serves with."
-    )]
-    ServerRlsRolesNotAllowed = 5042,
-    #[error(
         "Identifier '{0}' exceeds PostgreSQL's 63-byte limit (it would be \
          silently truncated). Use a shorter database name, or set an explicit \
          `schema:` / `in_project_role:` / `across_projects_role:` on the entry."
     )]
     IdentifierTooLong(String) = 5043,
-    #[error(
-        "No row-level-security role resolved for the PostgreSQL connection. \
-         Component connections derive both from the database name \
-         (`<database>_in_project`, `<database>_across_projects`) or take \
-         explicit `in_project_role:` / `across_projects_role:`; this \
-         connection was built with neither. Set `database:` on the entry, or \
-         both roles explicitly."
-    )]
-    MissingRlsRoleName = 5049,
     #[error(
         "The serving tenant role holds membership in the cross-project role, \
          so the `across_projects` policy applies to every tenant read and \
@@ -238,7 +205,8 @@ pub enum DbError {
     #[error(
         "Cannot switch the connection to the row-level-security app role '{0}'. \
          The role must exist and the connecting role must be a member of it — \
-         run `td_dbmanager db create` against this database, or grant it \
+         run `td_dbmanager db upgrade` against this database (`db create` on a \
+         new one), or grant it \
          manually: CREATE ROLE \"{0}\" NOBYPASSRLS; GRANT \"{0}\" TO \
          <connecting role>; GRANT USAGE ON SCHEMA \"{1}\" TO \"{0}\"; \
          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA \"{1}\" \
@@ -297,4 +265,33 @@ pub enum DbError {
     ExtensionInUse(String, String) = 5056,
     #[error("Seeding '{1}' into the '{0}' schema failed: {2}")]
     BaselineSeedFailed(&'static str, &'static str, String) = 5057,
+    #[error(
+        "No `database_server:` entry for database component '{0}'. In the \
+         per-component form every component under `database:` needs its own \
+         server entry; use the shared form to place all of them on one server."
+    )]
+    MissingComponentServer(String) = 5058,
+    #[error(
+        "The `database_server:` entry '{0}' names no database component. Its \
+         per-component keys must match the components under `database:`."
+    )]
+    UnknownServerComponent(String) = 5059,
+    #[error(
+        "The `database_server:` section has local servers on more than one \
+         port ({0}). Only one local server can be run here."
+    )]
+    MultipleLocalServers(String) = 5060,
+    #[error(
+        "Database component '{0}' is in database '{1}', but its \
+         `database_server:` entry administers database '{2}'. A schema is \
+         provisioned in the database its server entry names, so both must \
+         name the same one."
+    )]
+    ServerDatabaseMismatch(String, String, String) = 5061,
+    #[error(
+        "Database component '{0}' names no `database:` under `postgres:`. Its \
+         schema and roles are named after the database, so every component \
+         entry must name one."
+    )]
+    MissingComponentDatabase(String) = 5062,
 }

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use chrono::Utc;
 use regex::Regex;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::base::constants::{FOREIGN_ASSETS, Family, KPROFILE_ASSETS_FAMILY};
 use crate::base::error::upgrade::UpgradeError;
@@ -20,13 +20,16 @@ use crate::runtime::instance::profile::resolve_foreign_path;
 use crate::runtime::instance::upgrade::catalog::read_content;
 use crate::runtime::instance::upgrade::plan::Step;
 use crate::runtime::instance::upgrade::spec::{
-    Action, DeriveItemIfMissing, DeriveSiblingIfExisting, InsertChildIfMissing,
+    Action, CopyChildIfMissing, DeriveItemIfMissing, DeriveSiblingIfExisting, InsertChildIfMissing,
     InsertSiblingIfExisting, ModifyLeafValueIf, ModifyTextIf, NestChildrenIfFlat, Operation,
     Placement, RemoveLeafIf, Scope,
 };
 use crate::runtime::instance::upgrade::store::Store;
 
 const EVERY_ITEM: &str = "[*]";
+
+/// The files a step's changes copy from, by name, as the store holds them.
+pub(super) type Sources = BTreeMap<String, String>;
 
 pub struct Outcome {
     pub applied: usize,
@@ -79,11 +82,37 @@ pub async fn apply_step(
                 }
                 .into());
             };
-            let (content, touched) = modify(version, &step.entry, &current, changes)?;
+            let sources = sources_of(store, step, changes).await?;
+            let (content, touched) = modify(version, &step.entry, &current, changes, &sources)?;
             store.write(step, content).await?;
             Ok(Applied::Stamped(touched))
         }
     }
+}
+
+async fn sources_of(
+    store: &dyn Store,
+    step: &Step,
+    changes: &[Operation],
+) -> CommandResult<Sources> {
+    let mut sources = Sources::new();
+    for change in changes {
+        let Operation::CopyChildIfMissing(copy) = change else {
+            continue;
+        };
+        let file = &copy.from.file;
+        if sources.contains_key(file) {
+            continue;
+        }
+        let content = match store.read(&step.beside(file, false)).await? {
+            Some(content) => Some(content),
+            None => store.read(&step.beside(file, true)).await?,
+        };
+        if let Some(content) = content {
+            sources.insert(file.clone(), content);
+        }
+    }
+    Ok(sources)
 }
 
 pub async fn apply_foreign_assets(
@@ -150,11 +179,12 @@ pub(super) fn modify(
     entry: &str,
     current: &str,
     changes: &[Operation],
+    sources: &Sources,
 ) -> CommandResult<(String, bool)> {
     let mut text = current.to_owned();
     let mut touched = false;
     for change in changes {
-        let (rewritten, hit) = change.replace(version, entry, &text)?;
+        let (rewritten, hit) = change.replace(version, entry, &text, sources)?;
         text = rewritten;
         touched |= hit;
     }
@@ -162,7 +192,13 @@ pub(super) fn modify(
 }
 
 impl Operation {
-    fn replace(&self, version: &str, entry: &str, current: &str) -> CommandResult<(String, bool)> {
+    fn replace(
+        &self,
+        version: &str,
+        entry: &str,
+        current: &str,
+        sources: &Sources,
+    ) -> CommandResult<(String, bool)> {
         match self {
             Self::ModifyTextIf(operation) => operation.replace(version, entry, current),
             Self::ModifyLeafValueIf(operation) => operation.replace(version, entry, current),
@@ -172,6 +208,9 @@ impl Operation {
             Self::DeriveItemIfMissing(operation) => operation.replace(version, entry, current),
             Self::DeriveSiblingIfExisting(operation) => operation.replace(version, entry, current),
             Self::RemoveLeafIf(operation) => operation.replace(version, entry, current),
+            Self::CopyChildIfMissing(operation) => {
+                operation.replace(version, entry, current, sources)
+            }
         }
     }
 }
@@ -359,6 +398,53 @@ impl DeriveSiblingIfExisting {
             }
         }
         *holder = rebuilt;
+        true
+    }
+}
+
+impl CopyChildIfMissing {
+    fn replace(
+        &self,
+        version: &str,
+        entry: &str,
+        current: &str,
+        sources: &Sources,
+    ) -> CommandResult<(String, bool)> {
+        let mut document = parse_document(version, entry, current)?;
+        let value = match sources.get(&self.from.file) {
+            Some(source) => {
+                let mut source = parse_document(version, &self.from.file, source)?;
+                locate(&mut source, &self.from.leaf).cloned()
+            }
+            None => {
+                warn!(
+                    "Upgrade to '{version}' cannot give '{entry}' its '{}.{}': '{}' was not \
+                     found.",
+                    self.leaf, self.child, self.from.file
+                );
+                None
+            }
+        };
+        if !value.is_some_and(|value| self.insert(&mut document, value)) {
+            info!(
+                "Upgrade to '{version}' left '{entry}' alone; leaf '{}' is not a mapping or \
+                 already has child '{}', or '{}' holds no '{}'.",
+                self.leaf, self.child, self.from.file, self.from.leaf
+            );
+            return Ok((current.to_owned(), false));
+        }
+        Ok((render_document(version, entry, &document)?, true))
+    }
+
+    fn insert(&self, document: &mut serde_yaml::Value, value: serde_yaml::Value) -> bool {
+        let Some(serde_yaml::Value::Mapping(holder)) = locate(document, &self.leaf) else {
+            return false;
+        };
+        let child = serde_yaml::Value::from(self.child.as_str());
+        if holder.contains_key(&child) {
+            return false;
+        }
+        holder.insert(child, value);
         true
     }
 }

@@ -4,7 +4,7 @@
 
 //! [`TdPool`] — the serving application pool handed to the running server.
 
-use crate::config::DatabaseConfig;
+use crate::config::ComponentTarget;
 use crate::connection::{IN_PROJECT_ROLE_GUC, PgConnectionExt};
 use crate::error::DbError;
 use crate::pool::PoolKind;
@@ -17,16 +17,11 @@ use std::time::Duration;
 use td_schema::ACROSS_PROJECTS_ROLE;
 use tracing::{debug, info, instrument};
 
-/// Serving pool handed to the running server and its services. On PostgreSQL its
-/// connections run as the non-bypass tenant RLS role, so every
-/// request is enforced by row-level security. It deliberately carries **no**
-/// privileged connection: schema creation/upgrade/checks live in the `components`
-/// module's [`AdminPool`](crate::components::AdminPool).
+/// Its connections run as the tenant RLS role, so every request is enforced
+/// by row-level security. It carries no privileged connection.
 #[derive(Debug, Clone)]
 pub struct TdPool {
     pub(crate) pool: PgPool,
-    /// Warn/lock identity: the component key ("db" outside the serving map).
-    pub component: &'static str,
     /// Also bounds how long a unit waits on its project's lock.
     pub(crate) acquire_timeout: Duration,
 }
@@ -38,35 +33,24 @@ impl AsRef<PgPool> for TdPool {
 }
 
 impl TdPool {
-    /// Connects to an already-running database as the **serving** role
-    /// (the RLS-enforced tenant role). This is a pure application pool: it
-    /// holds no privileged connection and does not own the database server's
-    /// lifecycle — the embedded server, when used, is booted out of band
-    /// (`td_dbmanager start`), and this pool connects to it like any other
-    /// server. The schema is
-    /// assumed to be up to date.
-    pub async fn connect(config: &DatabaseConfig) -> Result<Self, DbError> {
-        Self::connect_kind(config, PoolKind::Regular).await
+    pub(crate) async fn connect(target: &ComponentTarget) -> Result<Self, DbError> {
+        target.probe_roles().await?;
+        Self::connect_kind(target, PoolKind::Regular).await
     }
 
-    #[instrument(name = "db.pool.connect", skip(config), level = "info", err(Debug))]
+    /// Unprobed: opened after [`Self::connect`] on the same target.
+    #[instrument(name = "db.pool.connect", skip(target), level = "info", err(Debug))]
     pub(crate) async fn connect_kind(
-        config: &DatabaseConfig,
+        target: &ComponentTarget,
         kind: PoolKind,
     ) -> Result<Self, DbError> {
         info!(%kind, "db.pool.connect: opening serving pool");
-        let out = config.connect_serving(kind).await?;
-        debug!("Connected to database pool: {:#?}", out.pool);
+        let (pool, acquire_timeout) = target.connect_serving(kind).await?;
+        debug!("Connected to database pool: {pool:#?}");
         Ok(Self {
-            pool: out.pool,
-            component: "db",
-            acquire_timeout: out.acquire_timeout,
+            pool,
+            acquire_timeout,
         })
-    }
-
-    pub fn of_component(mut self, component: &'static str) -> Self {
-        self.component = component;
-        self
     }
 
     pub fn acquire_timeout(&self) -> Duration {
@@ -123,41 +107,6 @@ impl TdPool {
         Ok(())
     }
 
-    /// Verify the schema's recorded `db_version` matches `source`'s current
-    /// version. A plain read, so the serving pool can run it at startup without
-    /// privileged access. See [`crate::pool::state`].
-    pub async fn check_db_version(
-        &self,
-        source: &dyn td_schema::SchemaSource,
-    ) -> Result<(), DbError> {
-        crate::pool::state::check_db_version(&self.pool, source).await
-    }
-
-    /// The recorded `db_version`, or `None` when the schema does not yet exist.
-    pub async fn db_version(&self) -> Result<Option<usize>, DbError> {
-        crate::pool::state::db_version(&self.pool).await
-    }
-
-    /// The random identity the database was created with.
-    pub async fn instance_id(&self) -> Result<String, DbError> {
-        crate::pool::state::instance_id(&self.pool).await
-    }
-
-    /// Verify the recorded major Tabsdata version is the one this binary speaks.
-    pub(crate) async fn check_tabsdata_version(&self) -> Result<(), DbError> {
-        crate::pool::state::check_tabsdata_version(&self.pool).await
-    }
-
-    /// Verify the recorded edition is compatible with and current for this binary.
-    pub(crate) async fn check_tabsdata_edition(&self) -> Result<(), DbError> {
-        crate::pool::state::check_tabsdata_edition(&self.pool).await
-    }
-
-    /// Verify the PostgreSQL server is new enough for the schema's features.
-    pub async fn check_pg_min_version(&self) -> Result<(), DbError> {
-        crate::pool::state::check_pg_min_version(&self.pool).await
-    }
-
     pub async fn begin(&self) -> Result<Transaction<'static, Postgres>, Error> {
         let pool = self.pool.clone();
         uncancellable(async move { pool.begin().await }).await
@@ -195,16 +144,6 @@ impl TdPool {
                 .await
         })
         .await
-    }
-
-    /// Returns if the pool is closed.
-    pub fn is_closed(&self) -> bool {
-        self.pool.is_closed()
-    }
-
-    /// Close the pool, waiting for all connections to be returned and closed.
-    pub async fn close(&self) {
-        self.pool.close().await;
     }
 
     /// Close the sqlx pool, waiting for connections to drain. The serving pool

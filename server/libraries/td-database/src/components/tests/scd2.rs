@@ -69,7 +69,7 @@ async fn scd2_close_out_chains_and_tie_breaks_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin.upgrade(&ApiserverComponent).await.unwrap();
+    db.owner.upgrade(&ApiserverComponent).await.unwrap();
     seed_prelude(&db.serving).await;
 
     for (counter, on) in [
@@ -112,7 +112,7 @@ async fn scd2_close_out_splices_out_of_order_inserts_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin.upgrade(&ApiserverComponent).await.unwrap();
+    db.owner.upgrade(&ApiserverComponent).await.unwrap();
     seed_prelude(&db.serving).await;
 
     execute(
@@ -150,7 +150,7 @@ async fn scd2_close_out_serializes_concurrent_inserts_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin.upgrade(&ApiserverComponent).await.unwrap();
+    db.owner.upgrade(&ApiserverComponent).await.unwrap();
     seed_prelude(&db.serving).await;
 
     let mut tx1 = db.serving.as_ref().begin().await.unwrap();
@@ -206,7 +206,7 @@ async fn scd2_immutable_guard_carves_out_valid_to_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin.upgrade(&ApiserverComponent).await.unwrap();
+    db.owner.upgrade(&ApiserverComponent).await.unwrap();
     seed_prelude(&db.serving).await;
     execute(
         &db.serving,
@@ -331,7 +331,7 @@ async fn scd2_attempts_chain_on_valid_from_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin.upgrade(&ApiserverComponent).await.unwrap();
+    db.owner.upgrade(&ApiserverComponent).await.unwrap();
     seed_run_prelude(&db.serving).await;
 
     execute(&db.serving, &insert_attempt(1, "2026-01-01T01:00:00Z")).await;
@@ -365,7 +365,7 @@ async fn scd2_attempts_void_leaves_no_current_row_postgres(
     domain_apiserver_postgres_internals: PostgresDomain,
 ) {
     let db = crate::test_utils::postgres::pool(&domain_apiserver_postgres_internals).await;
-    db.admin.upgrade(&ApiserverComponent).await.unwrap();
+    db.owner.upgrade(&ApiserverComponent).await.unwrap();
     seed_run_prelude(&db.serving).await;
     execute(&db.serving, &insert_attempt(1, "2026-01-01T01:00:00Z")).await;
     execute(&db.serving, &insert_attempt(2, "2026-01-01T02:00:00Z")).await;
