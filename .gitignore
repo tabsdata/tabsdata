@@ -103,7 +103,6 @@ connectors.ee/python/**/assets/manifest/SOURCETRACK.yaml
 build/
 **/build/
 !.github/**/build/
-!docker/kube/ubuntu/arm/images/build/
 celerybeat-schedule
 celerybeat.pid
 changelog.config.js
