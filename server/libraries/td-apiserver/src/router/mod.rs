@@ -35,6 +35,7 @@ mod openapi_refs;
 #[cfg(test)]
 mod tests {
     use crate::ExtState;
+    use crate::own_routes;
     use crate::router::roles::LIST_ROLE_PATH;
     use crate::router::simple_permissions::LIST_BY_USER_PATH;
     use axum::body::Body;
@@ -87,9 +88,9 @@ mod tests {
         SecurityMode::ALL,
     );
 
-    /// The routes the edition's td_apiserver serves.
+    /// This crate's routes and the edition's.
     fn routes() -> Routes {
-        te_edition::edition().routes()
+        Routes::linked()
     }
 
     fn placement(r: &RouterRegistration) -> Placement {
@@ -147,7 +148,7 @@ mod tests {
     /// outside the API.
     #[test]
     fn every_api_route_is_documented() {
-        let documented: HashSet<String> = all_doc_paths().into_iter().collect();
+        let documented: HashSet<String> = all_doc_paths(&routes()).into_iter().collect();
         for route in routes()
             .registered()
             .iter()
@@ -162,14 +163,14 @@ mod tests {
         }
     }
 
-    fn all_doc_paths() -> Vec<String> {
+    fn all_doc_paths(routes: &Routes) -> Vec<String> {
         let states = RouterStates::default()
             .with(Services::default())
             .with(ExtState::default());
         let mut paths: Vec<String> = all_positions()
             .into_iter()
             .flat_map(|p| {
-                let (_, api) = routes().mount_router(p, &states).split_for_parts();
+                let (_, api) = routes.mount_router(p, &states).split_for_parts();
                 api.paths.paths.keys().cloned().collect::<Vec<_>>()
             })
             .collect();
@@ -605,16 +606,7 @@ mod tests {
             ("POST", "/transactions/{transaction}/cancel"),
             ("POST", "/transactions/{transaction}/recover"),
         ];
-        let own: Vec<_> = routes()
-            .routes_accepting(Auth::ServiceToken)
-            .into_iter()
-            .filter(|(_, path)| {
-                !te_apiserver::EDITION_PATH_PREFIXES
-                    .iter()
-                    .any(|prefix| path.starts_with(prefix))
-            })
-            .collect();
-        assert_eq!(own, expected);
+        assert_eq!(own_routes().routes_accepting(Auth::ServiceToken), expected);
     }
 
     /// A route's URL template and its documented parameters must agree: every
@@ -791,7 +783,7 @@ mod tests {
             "/workers/{worker}/logs",
             "/workers/{worker}/logs/tail",
         ];
-        let actual = all_doc_paths();
+        let actual = all_doc_paths(&own_routes());
         let actual_set: HashSet<&str> = actual.iter().map(String::as_str).collect();
         for path in expected {
             assert!(actual_set.contains(path), "missing doc path: {path}");
@@ -799,10 +791,7 @@ mod tests {
         let expected_set: HashSet<&str> = expected.into_iter().collect();
         for path in &actual {
             assert!(
-                expected_set.contains(path.as_str())
-                    || te_apiserver::EDITION_PATH_PREFIXES
-                        .iter()
-                        .any(|prefix| path.starts_with(prefix)),
+                expected_set.contains(path.as_str()),
                 "undeclared doc path: {path}"
             );
         }

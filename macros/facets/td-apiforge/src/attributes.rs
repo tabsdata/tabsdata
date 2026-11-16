@@ -24,11 +24,6 @@ pub struct UtoipaPathArguments {
     security_mode: Option<SecurityMode>,
     #[darling(default)]
     internal: Flag,
-    /// The route is the edition's: its crate lists the emitted `<FN>_ROUTE`
-    /// in the routes it hands the server instead of submitting it to the
-    /// inventory, so an unlisted route is dead code.
-    #[darling(default)]
-    edition: Flag,
     /// The endpoint's one-line description; becomes the fn's doc comment and,
     /// through it, the OpenAPI summary.
     doc: LitStr,
@@ -45,8 +40,7 @@ pub struct UtoipaPathArguments {
 
 /// Utoipa path attribute macro generator. It takes the Axum fn as an argument, as well as
 /// the placement, auth, method, path, and tag attributes. It generates the appropriate utoipa::path
-/// attribute plus the route's registration, submitted to the inventory unless the route is the
-/// edition's.
+/// attribute plus the route's registration, submitted to the inventory.
 pub fn utoipa_path(args: TokenStream, item: TokenStream) -> TokenStream {
     match try_utoipa_path(args, item) {
         Ok(tokens) => tokens.into(),
@@ -61,7 +55,6 @@ fn try_utoipa_path(args: TokenStream, item: TokenStream) -> darling::Result<Toke
         scope,
         security_mode,
         internal,
-        edition,
         doc,
         method,
         path,
@@ -238,12 +231,6 @@ fn try_utoipa_path(args: TokenStream, item: TokenStream) -> darling::Result<Toke
     let path_ident = format_ident!("__path_{}", fn_ident);
     let operation_ident = format_ident!("__registry_operation_{}", fn_ident);
     let components_ident = format_ident!("__registry_components_{}", fn_ident);
-    let route_const = format_ident!("{}_ROUTE", fn_name.to_uppercase());
-    let submission = (!edition.is_present()).then(|| {
-        quote! {
-            ::ta_apiserver::router::inventory::submit! { #route_const }
-        }
-    });
     let routing = method.axum_routing();
     schema_components.extend(query_params.iter().cloned());
     schema_components.extend(path_params.iter().cloned());
@@ -295,8 +282,9 @@ fn try_utoipa_path(args: TokenStream, item: TokenStream) -> darling::Result<Toke
                 .with_state(state)
         }
 
-        pub(crate) const #route_const: ::ta_apiserver::router::RouterRegistration =
+        ::ta_apiserver::router::inventory::submit! {
             ::ta_apiserver::router::RouterRegistration {
+                crate_name: env!("CARGO_PKG_NAME"),
                 name: #fn_name,
                 server: #server,
                 version: #version,
@@ -308,9 +296,8 @@ fn try_utoipa_path(args: TokenStream, item: TokenStream) -> darling::Result<Toke
                 operation: #operation_ident,
                 components: #components_ident,
                 build: #build_ident,
-            };
-
-        #submission
+            }
+        }
     };
 
     Ok(output)

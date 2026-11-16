@@ -25,5 +25,5 @@ fn main() {
 
     logging::start();
     install_crypto_provider();
-    td_apiserver::tdmanager::run(te_edition::edition());
+    td_apiserver::tdmanager::run();
 }

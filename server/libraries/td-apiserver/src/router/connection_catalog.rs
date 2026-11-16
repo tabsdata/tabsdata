@@ -204,6 +204,7 @@ mod tests {
     use crate::apiserver::{BASE_API_URL, V1};
     use crate::layers::internal_token::internal_token_layer;
     use crate::layers::project_resolver::project_resolver_layer;
+    use crate::own_routes;
     use crate::router::internal::internal_routes;
     use axum::Router;
     use axum::body::to_bytes;
@@ -212,7 +213,7 @@ mod tests {
     use http::method::Method;
     use serde_json::{Value, json};
     use std::sync::Arc;
-    use ta_apiserver::router::{RouterStates, Routes};
+    use ta_apiserver::router::RouterStates;
     use ta_services::service::Ctx;
     use td_bridge::test::TestBridgeProvider;
     use td_bridge::{BridgeProviderHandle, Orchestrator};
@@ -294,7 +295,7 @@ mod tests {
 
         fn flat(&self) -> Router {
             let states = RouterStates::default().with(self.services.clone());
-            let router: Router = Routes::new(&[]).named_router(FLAT, &states).into();
+            let router: Router = own_routes().named_router(FLAT, &states).into();
             router.layer(Extension(admin()))
         }
 
@@ -304,7 +305,7 @@ mod tests {
 
         fn public_as(&self, context: RequestContext) -> Router {
             let states = RouterStates::default().with(self.services.clone());
-            let router: Router = Routes::new(&[]).named_router(PROJECT, &states).into();
+            let router: Router = own_routes().named_router(PROJECT, &states).into();
             router
                 .layer(from_fn_with_state(
                     self.services.clone(),
@@ -315,7 +316,7 @@ mod tests {
 
         fn internal(&self) -> Router {
             let states = RouterStates::default().with(self.services.clone());
-            let inner: Router = Routes::new(&[])
+            let inner: Router = own_routes()
                 .named_router(&["connection_probe_result"], &states)
                 .into();
             let inner = inner.route_layer(from_fn_with_state(

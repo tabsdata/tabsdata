@@ -13,14 +13,14 @@ use crate::recovery::WorkerRecoverer;
 use std::sync::Arc;
 use std::time::Duration;
 use ta_apiserver::extension::ServerExtension;
-use ta_edition::Edition;
+use ta_apiserver::router::Routes;
 use ta_services::service::Ctx;
 use td_bridge::{BridgeProviderFactory, BridgeProviderHandle};
 use td_common::signal::Signals;
 use td_common::status::ExitStatus;
 use td_common::task_group::TaskGroup;
 use td_database::access::{AcrossProjects, DbPool, Global, Grant};
-use td_database::components as dbm;
+use td_database::components::{self as dbm, Registry};
 use td_database::domain::DomainPools;
 use td_database::pool::state::instance_id;
 use td_error::TdError;
@@ -72,14 +72,22 @@ type Ext = te_apiserver::ApiServerExtension;
 type ExtParams = <Ext as ServerExtension>::Params;
 type ExtState = <Ext as ServerExtension>::State;
 
-pub fn run(edition: Edition) {
-    let registry = edition.database();
-    let routes = Arc::new(edition.routes());
+pub fn registry() -> Registry {
+    Registry::new(Ext::APISERVER_SEEDERS, Ext::COMPONENTS)
+}
+
+#[cfg(test)]
+pub(crate) fn own_routes() -> Routes {
+    Routes::registered_by(env!("CARGO_PKG_NAME"))
+}
+
+pub fn run() {
     Cli::<Config, Params>::exec_async(
         CONFIG_NAME,
         |config, params| async move {
             let signals = Signals::install();
-            let registry = &registry;
+            let routes = Arc::new(Routes::linked());
+            let registry = &registry();
             let config = params.resolve(config).map_err(|e| {
                 error!("Error resolving API Server configuration: {e:#?}");
                 ExitStatus::GeneralError

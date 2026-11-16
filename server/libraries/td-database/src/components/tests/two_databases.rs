@@ -6,8 +6,8 @@
 //! nothing of one lands in the other's database.
 
 use crate::components::{
-    APISERVER_COMPONENT_KEY, Registry, ResolvedComponents, SchemaComponent, SchemaSource,
-    ServerAdmin,
+    APISERVER_COMPONENT_KEY, Component, Registry, ResolvedComponents, SchemaComponent,
+    SchemaSource, ServerAdmin,
 };
 use crate::config::{
     ComponentConfig, DatabaseComponents, DatabaseServers, PostgresConfig, PostgresConnect, Schema,
@@ -58,7 +58,10 @@ impl DbDomain for Ledger {
 }
 
 static LEDGER: LedgerComponent = LedgerComponent;
-static COMPONENTS: [&dyn SchemaComponent; 1] = [&LEDGER];
+static COMPONENTS: [Component; 1] = [Component {
+    schema: &LEDGER,
+    seeders: &[],
+}];
 
 fn located(admin: &PostgresConnect, database: &str) -> PostgresConfig {
     PostgresConfig {
@@ -147,7 +150,7 @@ async fn test_each_component_is_managed_and_served_in_its_own_database(
         (APISERVER_COMPONENT_KEY.to_owned(), server(&admin, &main)),
         (LEDGER_COMPONENT_KEY.to_owned(), server(&admin, &other)),
     ]));
-    let components = ResolvedComponents::resolve(&Registry::new(&COMPONENTS, &[]), &database)
+    let components = ResolvedComponents::resolve(&Registry::new(&[], &COMPONENTS), &database)
         .unwrap()
         .administered_by(&servers)
         .unwrap();

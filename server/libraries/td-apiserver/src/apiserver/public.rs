@@ -161,6 +161,7 @@ impl GroupTask for ApiServer {
 mod tests {
     use super::*;
     use crate::ExtState;
+    use crate::own_routes;
     use crate::router::collections::LIST_COLLECTIONS_PATH;
     use crate::router::server_status::STATUS_PATH;
     use crate::router::users::LIST_USERS_PATH;
@@ -173,7 +174,7 @@ mod tests {
         let states = RouterStates::default()
             .with(Services::default())
             .with(ExtState::default());
-        let flat = ta_apiserver::router::Routes::new(&[]).mount_router(
+        let flat = own_routes().mount_router(
             Position {
                 server: Listener::Public,
                 version: Some(Version::V1),

@@ -37,7 +37,7 @@ fn main() {
     let command = arguments.join(" ");
     info!("Running apiserver with command: \n{}", command);
 
-    td_apiserver::run(te_edition::edition());
+    td_apiserver::run();
 }
 
 fn log_config_arg() -> Option<String> {

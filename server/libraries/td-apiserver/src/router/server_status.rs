@@ -41,11 +41,12 @@ pub async fn info(State(state): State<Services>) -> Result<GetStatus<RuntimeInfo
 #[cfg(test)]
 mod tests {
     use super::STATUS_PATH;
+    use crate::own_routes;
     use axum::body::{Body, to_bytes};
     use axum::extract::Request;
     use axum::{Extension, Router};
     use http::{Method, StatusCode};
-    use ta_apiserver::router::{RouterStates, Routes};
+    use ta_apiserver::router::RouterStates;
     use td_database::pool::TdPool;
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::system::{ApiStatus, HealthStatus};
@@ -62,7 +63,7 @@ mod tests {
     #[td_test::test(db)]
     async fn test_status(db: TdPool) {
         let states = RouterStates::default().with(Services::with_defaults(db));
-        let router = Routes::new(&[]).named_router(&["status", "info"], &states);
+        let router = own_routes().named_router(&["status", "info"], &states);
 
         let response = to_route(&router)
             .await

@@ -256,9 +256,10 @@ pub async fn graph(
 
 #[cfg(test)]
 mod tests {
+    use crate::own_routes;
     #[test]
     fn list_openapi_describes_order_by_and_filter_fields() {
-        let routes = ta_apiserver::router::Routes::new(&[]);
+        let routes = own_routes();
         let registration = routes
             .registered()
             .iter()

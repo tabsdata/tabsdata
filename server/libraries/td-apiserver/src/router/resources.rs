@@ -82,12 +82,13 @@ pub async fn get_resource(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::own_routes;
     use axum::Router;
     use axum::body::{Body, to_bytes};
     use axum::extract::Request;
     use http::header::CONTENT_TYPE;
     use http::{Method, StatusCode};
-    use ta_apiserver::router::{RouterStates, Routes};
+    use ta_apiserver::router::RouterStates;
     use ta_services::service::Ctx;
     use tower::ServiceExt;
 
@@ -103,9 +104,7 @@ mod tests {
             ..td_services::Services::default()
         };
         let states = RouterStates::default().with(services);
-        Routes::new(&[])
-            .named_router(&["get_resource"], &states)
-            .into()
+        own_routes().named_router(&["get_resource"], &states).into()
     }
 
     async fn get(app: Router, rel: &str) -> (StatusCode, Option<String>, Vec<u8>) {

@@ -281,6 +281,7 @@ fn route_gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::own_routes;
     use axum::Router;
     use axum::body::{Body, to_bytes};
     use axum::middleware::from_fn_with_state;
@@ -323,7 +324,7 @@ mod tests {
     fn build(db: TdPool) -> (Router, Services) {
         let services = Services::with_defaults(db);
         let states = RouterStates::default().with(services.clone());
-        let routes = Arc::new(Routes::new(&[]));
+        let routes = Arc::new(own_routes());
         let inner: Router = routes
             .named_router(
                 &[

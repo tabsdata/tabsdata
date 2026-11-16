@@ -3,6 +3,7 @@
 //
 
 use crate::ExtState;
+use crate::own_routes;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use ta_apiserver::router::{AuthClass, Position, RouterStates, Routes};
@@ -76,7 +77,7 @@ fn every_schema_ref_resolves() {
         .with(Services::default())
         .with(ExtState::default());
     let mut failures = Vec::new();
-    let routes = Routes::new(&[]);
+    let routes = own_routes();
     for (label, position) in positions(&routes) {
         let (_, api) = routes.mount_router(position, &states).split_for_parts();
         let doc = serde_json::to_value(api).unwrap();

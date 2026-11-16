@@ -270,7 +270,7 @@ fn require_distinct_schemas(components: &[ResolvedComponent]) -> Result<(), DbEr
 mod tests {
     use super::*;
     use crate::components::ApiserverComponent;
-    use crate::components::component::SchemaSource;
+    use crate::components::component::{Component, SchemaSource};
     use async_trait::async_trait;
 
     struct Catalog;
@@ -287,10 +287,13 @@ mod tests {
     }
 
     static CATALOG: Catalog = Catalog;
-    static COMPONENTS: [&dyn SchemaComponent; 1] = [&CATALOG];
+    static COMPONENTS: [Component; 1] = [Component {
+        schema: &CATALOG,
+        seeders: &[],
+    }];
 
     fn registry() -> Registry {
-        Registry::new(&COMPONENTS, &[])
+        Registry::new(&[], &COMPONENTS)
     }
 
     fn parse<T: serde::de::DeserializeOwned>(yaml: &str) -> T {

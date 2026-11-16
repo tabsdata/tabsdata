@@ -87,7 +87,6 @@ tm-workspace = { workspace = true }
 
 ## Libraries
 
-ta-edition = { workspace = true }
 ta-system = { workspace = true }
 td-apiserver = { workspace = true }
 td-common = { workspace = true }
@@ -97,7 +96,6 @@ td-process = { workspace = true }
 
 ## Extensions
 
-te-edition = { workspace = true }
 te-system = { workspace = true }
 
 # External dependencies

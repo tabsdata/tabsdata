@@ -5,12 +5,11 @@
 pub mod commons;
 pub mod rules;
 
-use crate::CONFIG_NAME;
 use crate::tdmanager::rules::{RuleContext, UpgradeRule};
+use crate::{CONFIG_NAME, registry};
 use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use ta_edition::Edition;
 use td_common::status::ExitStatus;
 use td_database::access::{DbPool, Global};
 use td_database::components::{Registry, ResolvedComponents};
@@ -54,11 +53,11 @@ struct TdManagerParameters {
     command: Option<Command>,
 }
 
-pub fn run(edition: Edition) {
-    let registry = edition.database();
+pub fn run() {
     Cli::<TdManagerConfig, TdManagerParameters>::exec_async(
         CONFIG_NAME,
         |config, parameters| async move {
+            let registry = registry();
             let Some(command) = parameters.command else {
                 error!("No command given; see --help for the commands");
                 return ExitStatus::GeneralError;

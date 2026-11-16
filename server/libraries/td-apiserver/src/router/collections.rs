@@ -179,13 +179,14 @@ mod tests {
         UPSERT_COLLECTION_CONNECTION_PATH,
     };
     use crate::layers::project_resolver::project_resolver_layer;
+    use crate::own_routes;
     use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
     use axum::middleware::from_fn_with_state;
     use axum::{Extension, Router};
     use http::method::Method;
     use serde_json::json;
-    use ta_apiserver::router::{RouterStates, Routes};
+    use ta_apiserver::router::RouterStates;
     use td_database::pool::TdPool;
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::types::basic::{AccessTokenId, UserId};
@@ -230,7 +231,7 @@ mod tests {
     #[td_test::test(db)]
     async fn test_unknown_project_segment_yields_404(db: TdPool) {
         let states = RouterStates::default().with(Services::with_defaults(db.clone()));
-        let router = Routes::new(&[]).named_router(
+        let router = own_routes().named_router(
             &[
                 "get_collection",
                 "create_collection",
@@ -267,7 +268,7 @@ mod tests {
     #[td_test::test(db)]
     async fn test_openapi_documents_project_path_param(db: TdPool) {
         let states = RouterStates::default().with(Services::with_defaults(db.clone()));
-        let api = Routes::new(&[])
+        let api = own_routes()
             .named_router(
                 &[
                     "get_collection",
@@ -329,7 +330,7 @@ mod tests {
         db.seed().test_project().await.unwrap();
         let services = Services::with_defaults(db.clone());
         let states = RouterStates::default().with(services);
-        let router = Routes::new(&[]).named_router(
+        let router = own_routes().named_router(
             &[
                 "get_collection",
                 "create_collection",
@@ -340,7 +341,7 @@ mod tests {
             ],
             &states,
         );
-        let list_router = Routes::new(&[]).named_router(&["list_collections"], &states);
+        let list_router = own_routes().named_router(&["list_collections"], &states);
 
         let response = to_list_route(&list_router)
             .oneshot(
@@ -513,7 +514,7 @@ mod tests {
     async fn test_collection_connection_endpoints(db: TdPool) {
         db.seed().test_project().await.unwrap();
         let states = RouterStates::default().with(Services::with_defaults(db.clone()));
-        let router = Routes::new(&[]).named_router(
+        let router = own_routes().named_router(
             &[
                 "get_collection",
                 "create_collection",

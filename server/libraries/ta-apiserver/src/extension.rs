@@ -3,7 +3,8 @@
 //
 
 //! What an edition adds to the server. Each edition's `te-apiserver`
-//! implements [`ServerExtension`] once, on the type td-apiserver names.
+//! implements [`ServerExtension`] once, on the type td-apiserver names; its
+//! routes register themselves with `#[apiserver_path]`.
 
 use clap::Args;
 use serde::Serialize;
@@ -12,6 +13,7 @@ use std::fmt::Debug;
 use std::future::Future;
 use td_common::task_group::TaskGroup;
 use td_database::access::{DbPool, Global};
+use td_database::components::{BaselineSeeder, Component};
 use td_database::domain::DomainPools;
 use td_error::TdError;
 use td_security::config::PasswordHashingConfig;
@@ -23,6 +25,11 @@ pub trait ServerExtension {
     /// Flattened into the apiserver's command line.
     type Params: Args + Clone + Debug + Default;
     type State: Clone + Send + Sync + 'static;
+
+    const APISERVER_SEEDERS: &'static [BaselineSeeder];
+    /// The schema components the edition adds, provisioned and upgraded
+    /// after the apiserver's in this order.
+    const COMPONENTS: &'static [Component];
 
     fn resolve(params: &Self::Params, config: Self::Config) -> Result<Self::Config, TdError>;
 

@@ -30,18 +30,19 @@ pub async fn ping(State(_state): State<Services>) -> Result<RawStatus<Pong>, Err
 #[cfg(test)]
 mod tests {
     use super::PING_PATH;
+    use crate::own_routes;
     use axum::Router;
     use axum::body::Body;
     use axum::extract::Request;
     use http::{Method, StatusCode};
-    use ta_apiserver::router::{RouterStates, Routes};
+    use ta_apiserver::router::RouterStates;
     use td_services::Services;
     use tower::ServiceExt;
 
     #[tokio::test]
     async fn ping_returns_200_without_a_request_context() {
         let states = RouterStates::default().with(Services::default());
-        let app: Router = Routes::new(&[]).named_router(&["ping"], &states).into();
+        let app: Router = own_routes().named_router(&["ping"], &states).into();
         let response = app
             .oneshot(
                 Request::builder()

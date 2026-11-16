@@ -4,7 +4,7 @@
 
 //! The schema-component contract and the [`Registry`] of the components a
 //! binary manages: the built-in apiserver component and the ones the edition
-//! passes in.
+//! adds.
 
 use crate::components::extensions::OptionalExtension;
 use crate::components::{ApiserverComponent, SchemaOwner, UpgradeTransaction};
@@ -58,33 +58,38 @@ pub trait SchemaComponent: Send + Sync + 'static {
 /// schema, after the component's own seed. An error fails the create or
 /// upgrade.
 pub struct BaselineSeeder {
-    pub component: &'static str,
     pub name: &'static str,
     pub seed: fn(DomainPools) -> BoxFuture<'static, Result<(), String>>,
 }
 
-/// The built-in apiserver component is always first.
+pub struct Component {
+    pub schema: &'static dyn SchemaComponent,
+    pub seeders: &'static [BaselineSeeder],
+}
+
+/// The built-in apiserver component is always first; the edition's follow in
+/// the order given, which is the order they are provisioned and upgraded.
 #[derive(Clone)]
 pub struct Registry {
-    components: Vec<&'static dyn SchemaComponent>,
-    seeders: &'static [BaselineSeeder],
+    components: Vec<(&'static dyn SchemaComponent, &'static [BaselineSeeder])>,
 }
 
 impl Registry {
     pub fn new(
-        components: &'static [&'static dyn SchemaComponent],
-        seeders: &'static [BaselineSeeder],
+        apiserver_seeders: &'static [BaselineSeeder],
+        components: &'static [Component],
     ) -> Self {
-        let mut all: Vec<&'static dyn SchemaComponent> = vec![&ApiserverComponent];
-        all.extend_from_slice(components);
+        let apiserver: &'static dyn SchemaComponent = &ApiserverComponent;
         Self {
-            components: all,
-            seeders,
+            components: [(apiserver, apiserver_seeders)]
+                .into_iter()
+                .chain(components.iter().map(|c| (c.schema, c.seeders)))
+                .collect(),
         }
     }
 
     pub fn components(&self) -> impl Iterator<Item = &'static dyn SchemaComponent> + '_ {
-        self.components.iter().copied()
+        self.components.iter().map(|(schema, _)| *schema)
     }
 
     pub fn component(&self, key: &str) -> Result<&'static dyn SchemaComponent, DbError> {
@@ -94,11 +99,12 @@ impl Registry {
     }
 
     pub fn seeders<'a>(
-        &self,
+        &'a self,
         component: &'a str,
     ) -> impl Iterator<Item = &'static BaselineSeeder> + 'a {
-        self.seeders
+        self.components
             .iter()
-            .filter(move |seeder| seeder.component == component)
+            .filter(move |(schema, _)| schema.key() == component)
+            .flat_map(|(_, seeders)| seeders.iter())
     }
 }

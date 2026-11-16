@@ -7,7 +7,7 @@
 //! them and drops the ones nothing else uses.
 
 use crate::components::{
-    APISERVER_COMPONENT_KEY, Registry, ResolvedComponents, SchemaComponent, SchemaSource,
+    APISERVER_COMPONENT_KEY, Component, Registry, ResolvedComponents, SchemaComponent, SchemaSource,
 };
 use crate::config::{
     ComponentConfig, DatabaseComponents, DatabaseServers, PostgresConfig, PostgresConnect, Schema,
@@ -49,7 +49,10 @@ impl SchemaComponent for LedgerComponent {
 }
 
 static LEDGER: LedgerComponent = LedgerComponent;
-static COMPONENTS: [&dyn SchemaComponent; 1] = [&LEDGER];
+static COMPONENTS: [Component; 1] = [Component {
+    schema: &LEDGER,
+    seeders: &[],
+}];
 
 fn located(admin: &PostgresConnect, database: &str) -> PostgresConfig {
     PostgresConfig {
@@ -147,7 +150,7 @@ async fn test_upgrade_retires_the_roles_components_shared(
     let su = connect(&admin, &database).await;
 
     let components = ResolvedComponents::resolve(
-        &Registry::new(&COMPONENTS, &[]),
+        &Registry::new(&[], &COMPONENTS),
         &DatabaseComponents::from([
             (
                 APISERVER_COMPONENT_KEY.to_owned(),

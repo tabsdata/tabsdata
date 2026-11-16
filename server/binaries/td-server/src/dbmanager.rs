@@ -9,7 +9,7 @@
 //! lives, and (`create`/`upgrade`/`drop`/`extensions`) the `database_server:`
 //! entry that administers each one.
 //!
-//! Import rule: the components come from the edition (`te_edition`), and the
+//! Import rule: the components come from `td_apiserver::registry`, and the
 //! operations over them go through `td_database::components` (aliased `dbm`).
 
 #![allow(linker_messages)]
@@ -20,7 +20,6 @@ use std::time::Instant;
 
 use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
-use ta_edition::Edition;
 use td_common::attach::attach;
 use td_common::crypto::install_crypto_provider;
 use td_common::signal::Signals;
@@ -405,11 +404,11 @@ async fn db(
     }
 }
 
-fn run(edition: Edition) {
-    let registry = edition.database();
+fn run() {
     Cli::<DbManagerConfig, DbManagerParams>::exec_async(
         td_apiserver::CONFIG_NAME,
         |config, params| async move {
+            let registry = td_apiserver::registry();
             let Some(command) = params.command else {
                 error!("No command given; see --help for the command groups");
                 return ExitStatus::GeneralError;
@@ -464,5 +463,5 @@ fn main() {
 
     logging::start();
     install_crypto_provider();
-    run(te_edition::edition());
+    run();
 }

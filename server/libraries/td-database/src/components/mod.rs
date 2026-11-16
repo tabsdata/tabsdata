@@ -30,7 +30,7 @@ mod upgrade;
 mod tests;
 
 pub use apiserver::{APISERVER_COMPONENT_KEY, ApiserverComponent};
-pub use component::{BaselineSeeder, Registry, SchemaComponent, SchemaSource};
+pub use component::{BaselineSeeder, Component, Registry, SchemaComponent, SchemaSource};
 pub use extensions::{
     DependentObject, EXTENSIONS_REPORT_PREFIX, ExtensionPools, ExtensionReport, ExtensionState,
     ExtensionsDocument, OptionalExtension, RemoveOutcome, optional_extension, optional_extensions,

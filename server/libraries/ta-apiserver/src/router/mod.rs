@@ -173,10 +173,10 @@ impl RouterStates {
     }
 }
 
-/// One route's registration, emitted by `#[apiserver_path]` (hand-written for
-/// routes the macro cannot express). td-apiserver's own are collected via
-/// inventory; the edition's are passed to [`Routes::new`].
+/// One route's registration, submitted to the inventory by `#[apiserver_path]`
+/// (by hand for routes the macro cannot express).
 pub struct RouterRegistration {
+    pub crate_name: &'static str,
     pub name: &'static str,
     pub server: Server,
     pub version: Option<Version>,
@@ -277,19 +277,28 @@ impl Position {
     }
 }
 
-/// Every route a server serves: td-apiserver's own, submitted to the
-/// inventory by `#[apiserver_path]`, and the edition's, passed in.
+/// The routes a server serves.
 pub struct Routes {
     registered: Vec<&'static RouterRegistration>,
     by_route: HashMap<(Method, &'static str), &'static [Auth]>,
 }
 
 impl Routes {
-    pub fn new(edition: &'static [RouterRegistration]) -> Self {
-        let mut registered: Vec<_> = inventory::iter::<RouterRegistration>
-            .into_iter()
-            .chain(edition)
-            .collect();
+    pub fn linked() -> Self {
+        Self::sorted(inventory::iter::<RouterRegistration>.into_iter().collect())
+    }
+
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn registered_by(crate_name: &str) -> Self {
+        Self::sorted(
+            inventory::iter::<RouterRegistration>
+                .into_iter()
+                .filter(|r| r.crate_name == crate_name)
+                .collect(),
+        )
+    }
+
+    fn sorted(mut registered: Vec<&'static RouterRegistration>) -> Self {
         registered.sort_by_key(|r| (r.server, r.version, r.scope, r.name));
         let by_route = registered
             .iter()
@@ -368,6 +377,7 @@ mod tests {
 
     fn registration(server: Server, auth: &'static [Auth]) -> RouterRegistration {
         RouterRegistration {
+            crate_name: "test",
             name: "route",
             server,
             version: Some(Version::V1),

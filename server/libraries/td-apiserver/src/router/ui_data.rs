@@ -345,11 +345,12 @@ impl IntoResponses for UiDataWritten {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::own_routes;
     use axum::Router;
     use axum::body::to_bytes;
     use axum::extract::Request;
     use http::Method;
-    use ta_apiserver::router::{RouterStates, Routes};
+    use ta_apiserver::router::RouterStates;
     use td_database::pool::TdPool;
     use td_objects::types::basic::{AccessTokenId, AtTime, UserEnabled, UserId, UserName};
     use td_queries::test_utils::SeedEntry;
@@ -359,7 +360,7 @@ mod tests {
 
     fn router(services: Services, user: UserId) -> Router {
         let states = RouterStates::default().with(services);
-        let router: Router = Routes::new(&[])
+        let router: Router = own_routes()
             .named_router(&["get_ui_data", "put_ui_data"], &states)
             .into();
         router.layer(Extension(RequestContext::with(

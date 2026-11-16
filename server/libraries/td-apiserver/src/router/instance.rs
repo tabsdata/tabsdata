@@ -27,11 +27,12 @@ pub async fn instance(State(state): State<Services>) -> Result<GetStatus<Instanc
 #[cfg(test)]
 mod tests {
     use super::INSTANCE_PATH;
+    use crate::own_routes;
     use axum::body::{Body, to_bytes};
     use axum::extract::Request;
     use axum::{Extension, Router};
     use http::{Method, StatusCode};
-    use ta_apiserver::router::{RouterStates, Routes};
+    use ta_apiserver::router::RouterStates;
     use ta_services::service::Ctx;
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::system::Instance;
@@ -47,7 +48,7 @@ mod tests {
             ..Services::default()
         };
         let states = RouterStates::default().with(services);
-        let app: Router = Routes::new(&[]).named_router(&["instance"], &states).into();
+        let app: Router = own_routes().named_router(&["instance"], &states).into();
         let response = app
             .layer(Extension(RequestContext::with(
                 AccessTokenId::default(),
