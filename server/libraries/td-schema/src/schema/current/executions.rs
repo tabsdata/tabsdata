@@ -9,16 +9,16 @@ use sea_query::{
 
 use super::collections::{Collections, LastCollection};
 use super::functions::Functions;
-use super::logical_function_runs::{LogicalFunctionRuns, run_status_count};
+use super::logical_function_runs::{LogicalFunctionRuns, RUN_ACTIVE, RUN_AWAITING, RUN_BLOCKED, RUN_TERMINALS, run_status_count};
 use super::physical_function_runs::PhysicalFunctionRuns;
 use super::project_topologies::ProjectTopologies;
 use super::projects::{LastProject, Projects};
-use super::transactions::{TRANSACTION_TERMINALS, Transactions};
+use super::transactions::Transactions;
 use super::users::Users;
 use crate::schema::Entity;
 use crate::schema::render::name_or_id;
 use crate::schema::sql::scd2::{closed_version, label_of, last_version_of};
-use crate::schema::sql::{Children, Instants, Parent, Physical, RollupArm, RollupDef, ViewDef};
+use crate::schema::sql::{Children, Instants, Parent, Physical, RollupArm, RollupDef, Spans, ViewDef};
 use crate::schema::sql::{id_column, logical_id_column};
 
 #[derive(Iden, Clone, Copy)]
@@ -44,16 +44,25 @@ pub enum Executions {
     TopologyVersionId,
 }
 
-/// The execution status ladder, over its transactions' statuses: an
-/// execution may mix outcomes, so it is only Scheduled, Running, Stalled or,
-/// once every transaction has ended whichever way, Finished.
+/// The execution status ladder, over its runs' statuses: an execution may
+/// mix outcomes, so it is only Scheduled, Running, Stalled or, once every run
+/// has ended whichever way, Finished. Not over its transactions': one of
+/// Done runs reads Running while it awaits a commit that, behind a blocked
+/// transaction, never comes.
 const EXECUTION_LADDER: &[RollupArm] = &[
     RollupArm::All { all: &["S"], status: "S" },
     RollupArm::Any {
-        any: &["S", "R"],
+        any: RUN_ACTIVE,
         status: "R",
     },
-    RollupArm::Any { any: &["L"], status: "L" },
+    RollupArm::Any {
+        any: RUN_BLOCKED,
+        status: "L",
+    },
+    RollupArm::Any {
+        any: RUN_AWAITING,
+        status: "R",
+    },
 ];
 
 pub(super) struct Defs;
@@ -217,9 +226,9 @@ pub fn rollup() -> RollupDef {
             ended_on: Executions::EndedOn.into_iden(),
         },
         children: Children {
-            table: Transactions::Table.into_iden(),
-            parent: Transactions::ExecutionId.into_iden(),
-            status: Transactions::Status.into_iden(),
+            table: LogicalFunctionRuns::Table.into_iden(),
+            parent: LogicalFunctionRuns::ExecutionId.into_iden(),
+            status: LogicalFunctionRuns::Status.into_iden(),
         },
         physical: Physical {
             table: PhysicalFunctionRuns::Table.into_iden(),
@@ -227,12 +236,14 @@ pub fn rollup() -> RollupDef {
             started_on: PhysicalFunctionRuns::StartedOn.into_iden(),
             ended_on: PhysicalFunctionRuns::EndedOn.into_iden(),
         },
-        instants: Instants::Children {
+        instants: Instants::Spans(Spans {
+            table: Transactions::Table.into_iden(),
+            parent: Transactions::ExecutionId.into_iden(),
             started_on: Transactions::StartedOn.into_iden(),
             ended_on: Transactions::EndedOn.into_iden(),
-        },
+        }),
         ladder: EXECUTION_LADDER,
         fallback: "F",
-        finished: TRANSACTION_TERMINALS,
+        finished: RUN_TERMINALS,
     }
 }

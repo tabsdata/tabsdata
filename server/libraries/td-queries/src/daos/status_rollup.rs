@@ -4,7 +4,8 @@
 
 //! No lock of its own: it runs under the project's lock, so two recomputes of
 //! one parent from different children's changes never overlap.
-//! Transactions first: an execution rolls up from its transactions.
+//! Transactions first: an execution reads its status from its runs, and its
+//! instants from its transactions.
 
 use std::collections::BTreeSet;
 
@@ -155,7 +156,7 @@ mod tests {
 
     #[test]
     fn execution_ladder_names_real_statuses() {
-        check_ladder::<ExecutionStatus, TransactionStatus>(&execution_rollup());
+        check_ladder::<ExecutionStatus, LogicalFunctionRunStatus>(&execution_rollup());
     }
 
     #[test]
@@ -165,8 +166,6 @@ mod tests {
 
     const RUN_STATUSES: &[&str] = &["S", "RR", "RS", "R", "E", "D", "F", "H", "C", "X", "Y"];
     const RUN_IN_FLIGHT: &[&str] = &["S", "RR", "RS", "R", "E"];
-    /// What a transaction can read; `U` is kept in the type but never produced.
-    const TRANSACTION_STATUSES: &[&str] = &["S", "R", "L", "C", "X", "Y"];
 
     fn support_set(alphabet: &[&'static str], mask: u32) -> Vec<&'static str> {
         alphabet
@@ -306,24 +305,29 @@ mod tests {
         Ok(())
     }
 
-    /// The execution ladder over every set of transaction statuses. An
-    /// execution may mix outcomes: it never reads Unexpected, reads Running
-    /// only while a transaction is scheduled or running, and Finished once
-    /// every transaction has ended.
+    /// The execution ladder over every set of its runs' statuses. An
+    /// execution may mix outcomes: it never reads Unexpected; it reads
+    /// Running while a run is in flight or, with none blocked, one is Done
+    /// awaiting its settlement; Stalled once none is in flight and one is
+    /// blocked; and Finished once every run has ended.
     #[td_test::test(db)]
     async fn test_the_execution_ladder_is_total_and_idle_sets_are_final(
         db: TdPool,
     ) -> Result<(), TdError> {
-        let rolled_up = roll_up_every_set(&db, &execution_rollup(), TRANSACTION_STATUSES).await;
+        let rolled_up = roll_up_every_set(&db, &execution_rollup(), RUN_STATUSES).await;
         for (mask, status) in &rolled_up {
-            let set = support_set(TRANSACTION_STATUSES, *mask);
+            let set = support_set(RUN_STATUSES, *mask);
             assert_ne!(status, "U", "{set:?} reads Unexpected");
-            let moving = set.iter().any(|s| matches!(*s, "S" | "R"));
+            let moving = set.iter().any(|s| RUN_IN_FLIGHT.contains(s));
+            let blocked = set.iter().any(|s| matches!(*s, "F" | "H"));
+            let awaiting = set.contains(&"D");
+            assert_eq!(status == "S", set == ["S"], "{set:?} reads {status}");
             assert_eq!(
                 status == "R",
-                moving && set != ["S"],
+                (moving && set != ["S"]) || (!moving && !blocked && awaiting),
                 "{set:?} reads {status}"
             );
+            assert_eq!(status == "L", !moving && blocked, "{set:?} reads {status}");
             let ended = set.iter().all(|s| matches!(*s, "C" | "X" | "Y"));
             assert_eq!(status == "F", ended, "{set:?} reads {status}");
         }
@@ -332,17 +336,30 @@ mod tests {
 
     /// The mixes canceling a transaction beside a failed one produces.
     /// Transaction {Canceled, On Hold} has something to recover, so it is
-    /// Stalled; so is an execution holding a Committed, a Stalled and a
-    /// Canceled transaction.
+    /// Stalled; so is an execution whose runs are Committed, Canceled and On
+    /// Hold.
     #[td_test::test(db)]
     async fn test_canceling_beside_a_failure_reads_stalled(db: TdPool) -> Result<(), TdError> {
         let transactions = roll_up_every_set(&db, &transaction_rollup(), RUN_STATUSES).await;
-        let executions = roll_up_every_set(&db, &execution_rollup(), TRANSACTION_STATUSES).await;
+        let executions = roll_up_every_set(&db, &execution_rollup(), RUN_STATUSES).await;
         assert_eq!(transactions[&mask(RUN_STATUSES, &["X", "H"])], "L");
-        assert_eq!(
-            executions[&mask(TRANSACTION_STATUSES, &["C", "L", "X"])],
-            "L"
-        );
+        assert_eq!(executions[&mask(RUN_STATUSES, &["C", "X", "H"])], "L");
+        Ok(())
+    }
+
+    /// Done runs await a commit that never comes behind a failed run, so
+    /// the execution is Stalled; with nothing blocked it is Running.
+    #[td_test::test(db)]
+    async fn test_done_runs_waiting_behind_a_failure_read_stalled(
+        db: TdPool,
+    ) -> Result<(), TdError> {
+        let transactions = roll_up_every_set(&db, &transaction_rollup(), RUN_STATUSES).await;
+        let executions = roll_up_every_set(&db, &execution_rollup(), RUN_STATUSES).await;
+        assert_eq!(transactions[&mask(RUN_STATUSES, &["D"])], "R");
+        assert_eq!(executions[&mask(RUN_STATUSES, &["D", "F"])], "L");
+        assert_eq!(executions[&mask(RUN_STATUSES, &["D", "F", "C"])], "L");
+        assert_eq!(executions[&mask(RUN_STATUSES, &["D", "C"])], "R");
+        assert_eq!(executions[&mask(RUN_STATUSES, &["D", "F", "R"])], "R");
         Ok(())
     }
 }

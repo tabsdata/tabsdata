@@ -25,8 +25,9 @@
 //!       IS DISTINCT FROM (summary.status, summary.started_on, summary.ended_on)
 //! ```
 //!
-//! The children are a transaction's logical runs, or an execution's
-//! transactions; the backfill leaves `<parents>` out. Each table is read once
+//! The children are the parent's logical runs. A transaction takes its
+//! instants from its attempts; an execution from its transactions, in place
+//! of `physical_runs` above. The backfill leaves `<parents>` out. Each table is read once
 //! and each aggregate computed once, so the plan holds without statistics. A
 //! parent the recompute would not change is not written, so it takes no new
 //! row version. An execution spans its transactions and is recomputed after
@@ -90,6 +91,16 @@ pub enum Instants {
         started_on: DynIden,
         ended_on: DynIden,
     },
+    /// The rows of another table under the same parent: an execution's
+    /// transactions, when its ladder reads its runs.
+    Spans(Spans),
+}
+
+pub struct Spans {
+    pub table: DynIden,
+    pub parent: DynIden,
+    pub started_on: DynIden,
+    pub ended_on: DynIden,
 }
 
 pub struct Physical {
@@ -111,6 +122,10 @@ struct Kids;
 
 #[derive(Iden, Clone, Copy)]
 struct PhysicalRuns;
+
+#[derive(Iden, Clone, Copy)]
+#[iden = "spans"]
+struct SpanRows;
 
 #[derive(Iden, Clone, Copy)]
 #[iden = "instants"]
@@ -150,8 +165,12 @@ impl RollupDef {
             |column: &DynIden, value: Expr| Expr::col((Target, column.clone())).binary(BinOper::Custom("IS DISTINCT FROM"), value);
         let mut with = WithClause::new();
         with.cte(materialized(self.children(&within), Kids));
-        if let Instants::Attempts = self.instants {
-            with.cte(materialized(self.attempt_instants(&within), AttemptInstants));
+        if let Some(spans) = self.spans() {
+            let rows = match self.instants {
+                Instants::Spans(_) => SpanRows.into_iden(),
+                _ => PhysicalRuns.into_iden(),
+            };
+            with.cte(materialized(spans.instants(rows, &within), AttemptInstants));
         }
         with.cte(materialized(self.summary(&within), Summary));
         Query::update()
@@ -187,7 +206,9 @@ impl RollupDef {
     fn summary(&self, within: &impl Fn(Expr) -> Option<Expr>) -> SelectStatement {
         let parent_id = Expr::col((Parents, self.parent.id.clone()));
         let (started_on, ended_on) = match &self.instants {
-            Instants::Attempts => (Expr::col((AttemptInstants, Col::StartedOn)), Expr::col((AttemptInstants, Col::EndedOn))),
+            Instants::Attempts | Instants::Spans(_) => {
+                (Expr::col((AttemptInstants, Col::StartedOn)), Expr::col((AttemptInstants, Col::EndedOn)))
+            }
             Instants::Children { started_on, ended_on } => (Expr::col((Kids, started_on.clone())), Expr::col((Kids, ended_on.clone()))),
         };
         let mut summary = Query::select()
@@ -199,7 +220,7 @@ impl RollupDef {
             .from(self.parent.table.clone().into_table_ref().alias(Parents))
             .join(JoinType::LeftJoin, Kids, Expr::col((Kids, self.children.parent.clone())).equals((Parents, self.parent.id.clone())))
             .to_owned();
-        if let Instants::Attempts = self.instants {
+        if self.spans().is_some() {
             summary.join(
                 JoinType::LeftJoin,
                 AttemptInstants,
@@ -209,16 +230,22 @@ impl RollupDef {
         summary.and_where_option(within(parent_id)).group_by_col((Parents, self.parent.id.clone())).to_owned()
     }
 
-    fn attempt_instants(&self, within: &impl Fn(Expr) -> Option<Expr>) -> SelectStatement {
-        let parent = Expr::col((PhysicalRuns, self.physical.parent.clone()));
-        Query::select()
-            .expr_as(parent.clone(), Col::ParentId)
-            .expr_as(Func::min(Expr::col((PhysicalRuns, self.physical.started_on.clone()))), Col::StartedOn)
-            .expr_as(Func::max(Expr::col((PhysicalRuns, self.physical.ended_on.clone()))), Col::EndedOn)
-            .from(self.physical.table.clone().into_table_ref().alias(PhysicalRuns))
-            .and_where_option(within(parent))
-            .group_by_col((PhysicalRuns, self.physical.parent.clone()))
-            .to_owned()
+    fn spans(&self) -> Option<Spans> {
+        match &self.instants {
+            Instants::Attempts => Some(Spans {
+                table: self.physical.table.clone(),
+                parent: self.physical.parent.clone(),
+                started_on: self.physical.started_on.clone(),
+                ended_on: self.physical.ended_on.clone(),
+            }),
+            Instants::Spans(spans) => Some(Spans {
+                table: spans.table.clone(),
+                parent: spans.parent.clone(),
+                started_on: spans.started_on.clone(),
+                ended_on: spans.ended_on.clone(),
+            }),
+            Instants::Children { .. } => None,
+        }
     }
 
     fn ladder(&self) -> Expr {
@@ -251,6 +278,20 @@ impl RollupDef {
 
     fn count_all(&self) -> Expr {
         Func::count(Expr::col((Kids, self.children.status.clone()))).into()
+    }
+}
+
+impl Spans {
+    fn instants(&self, rows: DynIden, within: &impl Fn(Expr) -> Option<Expr>) -> SelectStatement {
+        let parent = Expr::col((rows.clone(), self.parent.clone()));
+        Query::select()
+            .expr_as(parent.clone(), Col::ParentId)
+            .expr_as(Func::min(Expr::col((rows.clone(), self.started_on.clone()))), Col::StartedOn)
+            .expr_as(Func::max(Expr::col((rows.clone(), self.ended_on.clone()))), Col::EndedOn)
+            .from(self.table.clone().into_table_ref().alias(rows.clone()))
+            .and_where_option(within(parent))
+            .group_by_col((rows, self.parent.clone()))
+            .to_owned()
     }
 }
 

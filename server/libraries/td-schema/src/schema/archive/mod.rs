@@ -50,6 +50,7 @@ pub(crate) mod v2;
 pub(crate) mod v20;
 pub(crate) mod v21;
 pub(crate) mod v22;
+pub(crate) mod v23;
 pub(crate) mod v3;
 pub(crate) mod v4;
 pub(crate) mod v5;
@@ -86,6 +87,7 @@ pub(crate) const ARCHIVES: [&'static dyn SchemaSource; ARCHIVED] = [
     &v20::Source,
     &v21::Source,
     &v22::Source,
+    &v23::Source,
 ];
 
 /// The [`SchemaSource`] for an archived version.

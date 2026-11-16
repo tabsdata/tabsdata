@@ -48,9 +48,9 @@ use sea_query::{Alias, DynIden, IntoIden};
 /// Schema revision within the current major; resets to 1 at each major bump
 /// (cross-major upgrade is refused via `tabsdata_version`). To evolve the
 /// schema, follow the README runbook; `test_schema_ddl_snapshot` gates the DDL.
-pub const VERSION: usize = 23;
+pub const VERSION: usize = 24;
 
-pub use crate::schema::sql::{Children, Instants, Parent, Physical, RollupArm, RollupDef};
+pub use crate::schema::sql::{Children, Instants, Parent, Physical, RollupArm, RollupDef, Spans};
 pub use executions::rollup as execution_rollup;
 pub use project_topologies::ProjectTopologies;
 pub use transactions::rollup as transaction_rollup;

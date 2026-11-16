@@ -61,6 +61,7 @@ pub(crate) mod v1_to_v2;
 pub(crate) mod v20_to_v21;
 pub(crate) mod v21_to_v22;
 pub(crate) mod v22_to_v23;
+pub(crate) mod v23_to_v24;
 pub(crate) mod v2_to_v3;
 pub(crate) mod v3_to_v4;
 pub(crate) mod v4_to_v5;
@@ -85,7 +86,9 @@ pub fn mint_id_function() -> String {
 
 #[cfg(feature = "td-test")]
 pub fn status_rollup_backfill() -> Vec<String> {
-    v12_to_v13::status_rollup_backfill()
+    let mut rolled_up = v12_to_v13::status_rollup_backfill();
+    rolled_up.push(v23_to_v24::execution_status_backfill());
+    rolled_up
 }
 
 /// The rung upgrading from version `target_version - 1` to `target_version`.
@@ -123,6 +126,7 @@ pub fn get(target_version: usize) -> Delta {
         21 => rung::<v20_to_v21::Migration>(),
         22 => rung::<v21_to_v22::Migration>(),
         23 => rung::<v22_to_v23::Migration>(),
+        24 => rung::<v23_to_v24::Migration>(),
         _ => panic!("No delta migration for version {target_version}"),
     }
 }

@@ -2,7 +2,7 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! The v10 rung's own roll-up of each execution and transaction, the oracle
+//! The rungs' own roll-up of each execution and transaction, the oracle
 //! the live door must match.
 
 use ta_objects::errors::SqlError;

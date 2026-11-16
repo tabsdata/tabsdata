@@ -504,7 +504,7 @@ The `plan|trx|fnrun|worker list` listings span every project you can view; `--pr
 the entity's own statuses and refuses any other value as a usage error that names `--health`. `--health` (`error`,
 `warning`, `running`, `ok`, repeatable, not together with `--status`) matches every status of that group, the
 `health` each listed row carries: what failed is `fnrun list --health error`, a plan that needs action
-`plan list --health warning` (Stalled) or `--health error` (Unexpected).
+`plan list --health error` (Stalled or Unexpected).
 
 A cancel also cancels every non-committed run that read the output of a run it
 cancels, and every queued run of the same function, in later plans too; its
@@ -963,7 +963,9 @@ The same code means different things on different entities: `F` is Finished
 data versions, `E` (Error, retrying automatically) is `warning` and not final;
 `F` (retries used up, needs `recover`) is `error`; `H` (On Hold) and `Y`
 (Yanked) are `warning` and final. On plans, `L` (Stalled) and `U` are
-`error`. On transactions, `Y` is `warning`. On workers, `D`, `SP` and `X`
+`error`: a plan is Running while any of its runs still moves on its own, and
+Stalled once none does and one is Failed or On Hold, until a `recover` or a
+`cancel`. On transactions, `Y` is `warning`. On workers, `D`, `SP` and `X`
 are `ok` and final, and `E` is `warning`. The table view is unchanged.
 
 Every command but `shell` and `auth password-change` takes `-o`, including the ones that

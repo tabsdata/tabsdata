@@ -16,7 +16,7 @@ pub mod trigger;
 pub(crate) mod view;
 
 pub use partial_index::PartialIndexDef;
-pub use rollup::{Children, Instants, Parent, Physical, RollupArm, RollupDef};
+pub use rollup::{Children, Instants, Parent, Physical, RollupArm, RollupDef, Spans};
 pub use statistics::StatisticsDef;
 pub(crate) use trigger::{
     ImmutableColumnsTriggerDef, Scd2PendingTriggerDef, Scd2TriggerDef, SupersedeEndedTriggerDef, Transitions, TransitionsTriggerDef,

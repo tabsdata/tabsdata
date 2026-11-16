@@ -65,9 +65,6 @@ const TRANSACTION_LADDER: &[RollupArm] = &[
     RollupArm::All { all: &["C"], status: "C" },
 ];
 
-/// A transaction in one of these never leaves it.
-pub(super) const TRANSACTION_TERMINALS: &[&str] = &["C", "X", "Y"];
-
 pub(super) struct Defs;
 
 impl Entity for Defs {
