@@ -87,6 +87,28 @@ script = [
     end
     ''']
 
+[tasks.__os__assembly_py_toolkit]
+plugin = "td-task-tracker"
+category = "10 - Bundle"
+private = true
+script_runner = "@duckscript"
+script = [
+    '''
+    !include_files ./make/make-os/libraries/log.ds
+
+    set_env PYTHONWARNINGS ignore
+
+    toolkit_folder = set "${PROJECT_TABSDATA_ROOT_FOLDER}/devutils/automation/tasks/python/tabsdata-toolkit"
+    cd ${toolkit_folder}
+
+    python_target_folder = set "${toolkit_folder}/target/python"
+    debug "🔅 Deleting python target folder: ${python_target_folder}"
+    rm -r ${python_target_folder}
+
+    debug "🚀 python setup.py --quiet bdist_wheel --dist-dir target/python/dist"
+    exec --fail-on-error python setup.py --quiet bdist_wheel --dist-dir target/python/dist
+    ''']
+
 [tasks.__os__assembly_py_connectors]
 plugin = "td-task-tracker"
 category = "10 - Bundle"

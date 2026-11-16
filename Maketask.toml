@@ -2630,6 +2630,7 @@ run_task = [
     { name = [
         "__os__wheels_ingest",
         "assembly",
+        "__os__assembly_py_toolkit",
         "__os__wheels_rs",
         "__os__wheels_py",
         "__os__wheels_digest"
