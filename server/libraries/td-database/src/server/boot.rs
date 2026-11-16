@@ -80,9 +80,13 @@ fn base_settings(cfg: &BootConfig) -> Settings {
 
 /// A persistent cluster must be reached with the credentials `initdb` baked
 /// in, so without a configured password the one persisted on first boot is
-/// loaded (created if absent).
+/// loaded (created if absent). A lock waited on past `deadlock_timeout` is
+/// logged by the server (`log_lock_waits`).
 fn boot_settings(cfg: &BootConfig) -> Result<Settings, DbError> {
     let mut settings = base_settings(cfg);
+    settings
+        .configuration
+        .insert("log_lock_waits".to_owned(), "on".to_owned());
     if let Some(password) = cfg.password.clone() {
         settings.password = password;
     } else if cfg.persistent {
@@ -360,5 +364,21 @@ mod tests {
             ..cfg
         };
         start_detached(&matching).await.unwrap();
+    }
+
+    #[test]
+    fn a_booted_server_logs_long_lock_waits() {
+        let cfg = BootConfig {
+            password: Some("p".to_owned()),
+            ..BootConfig::default()
+        };
+        let settings = boot_settings(&cfg).unwrap();
+        assert_eq!(
+            settings
+                .configuration
+                .get("log_lock_waits")
+                .map(String::as_str),
+            Some("on")
+        );
     }
 }
