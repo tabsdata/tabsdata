@@ -12,7 +12,9 @@ pub(crate) mod test_support;
 mod upsert;
 
 use td_bridge::connection::ConnectionStore;
-use td_database::access::{DbPool, Grant, Holds, ProjectLock};
+use td_database::access::{
+    AccessMode, DbPool, Gated, Grant, Holds, InProject, LockInstant, ProjectLock, SeesProjectRows,
+};
 use td_error::{ApiError, TdError, api_error};
 use td_objects::dxo::connection::{ConnectionUpsert, KeyValue};
 use td_objects::types::basic::{CollectionId, CollectionName, ConnectionId, ProjectId};
@@ -125,8 +127,6 @@ fn kept(names: Vec<String>) -> Vec<KeyValue> {
 use serde::Deserialize;
 use std::collections::HashSet;
 use td_authz::rbac::{ManageProject, Project, SqlRbacSource};
-use td_database::access::Gated;
-use td_database::access::{AccessMode, InProject, LockInstant, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_objects::Dao;
 use td_objects::FromDao;

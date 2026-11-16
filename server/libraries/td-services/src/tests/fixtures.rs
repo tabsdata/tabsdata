@@ -6,6 +6,13 @@
 
 use crate::dispatcher::test_wiring::dispatch_services;
 use std::str::FromStr;
+use std::time::Duration;
+use td_database::access::{
+    AcrossProjects, DbPool, DbScope, GatedConnection, Global, Grant, InProject, LockInstant,
+    LockKind, ProjectLock, RW,
+};
+use td_database::connection::PgConnectionExt;
+use td_database::domain::{Apiserver, DomainPools, ScopedBy};
 use td_database::pool::TdPool;
 use td_database::pool::scoped::ScopedExt as _;
 use td_error::TdError;
@@ -24,7 +31,10 @@ use td_objects::types::basic::{
     ProjectId, SkipIfRunning, TableNameDto, TransactionKey, UserId,
 };
 use td_queries::Queries;
+use td_queries::test_utils::probes::wait_until_queued_on_lock;
 use td_queries::test_utils::{SeedEntry, seed_instant};
+
+pub(crate) const BLOCKED_WITHIN: Duration = Duration::from_secs(10);
 
 /// The live collection named `name`.
 pub(crate) async fn collection_named(
@@ -178,4 +188,47 @@ async fn seed_run_prelude(
         .transaction(&exec, &TransactionKey::try_from("ANY")?)
         .await?;
     Ok((func, exec, trx))
+}
+
+pub(crate) async fn global_gate(db: &TdPool) -> Result<GatedConnection<RW>, TdError> {
+    DbPool::<Global>::new(DomainPools::of_apiserver(db.clone()), Global)
+        .begin()
+        .await
+}
+
+/// A unit holding `project`'s lock, and its instant.
+pub(crate) async fn project_gate(
+    db: &TdPool,
+    project: ProjectId,
+) -> Result<(GatedConnection<RW<ProjectLock>, InProject>, LockInstant), TdError> {
+    let pools =
+        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
+    let gate = DbPool::in_project(&pools, &project)
+        .lock_project()
+        .begin()
+        .await?;
+    let at = gate.locked_at();
+    Ok((gate, at))
+}
+
+pub(crate) async fn assert_queued_on_lock(project: &ProjectId, what: &str) {
+    assert!(
+        wait_until_queued_on_lock(project, BLOCKED_WITHIN).await,
+        "{what} never waited on the gate"
+    );
+}
+
+pub(crate) async fn assert_blocking<S: DbScope, L: LockKind>(
+    gate: &mut GatedConnection<RW<L>, S>,
+    what: &str,
+) where
+    Apiserver: ScopedBy<S>,
+{
+    assert!(
+        gate.get(Grant::asserted("blocking probe"))
+            .wait_until_blocking(1, BLOCKED_WITHIN)
+            .await
+            .expect("blocking probe"),
+        "{what} never waited on the gate"
+    );
 }

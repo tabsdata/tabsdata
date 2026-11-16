@@ -8,7 +8,6 @@ use crate::dispatcher::test_wiring::dispatch_services;
 use crate::tests::fixtures::register;
 use std::str::FromStr;
 use std::time::Duration;
-use td_database::access::Attempt;
 use td_database::access::{AcrossProjects, DbPool, Grant};
 use td_database::connection::PgConnectionExt;
 use td_database::domain::DomainPools;
@@ -64,7 +63,7 @@ async fn test_a_group_rename_does_not_block_inserts_referencing_the_group(
         DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
     let mut gate = DbPool::in_project(&pools, &p.project_id)
         .lock_project()
-        .begin(Attempt::unretried())
+        .begin()
         .await?;
     let context = admin().read::<String>("").context;
     let at = gate.locked_at();

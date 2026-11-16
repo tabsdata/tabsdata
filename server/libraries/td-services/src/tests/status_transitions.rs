@@ -7,7 +7,6 @@
 //! attached to a scratch table, so every `(kind, from, to)` triple is tried
 //! without building the rows it would take to reach it.
 
-use td_database::access::Attempt;
 use td_database::access::{AcrossProjects, DbPool, Grant};
 use td_database::domain::DomainPools;
 use td_database::pool::TdPool;
@@ -24,7 +23,7 @@ type Case = TransitionCase;
 async fn refused(db: &TdPool, trigger_fn: &str, cases: &[Case]) -> Result<Vec<String>, TdError> {
     let pools =
         DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
-    let mut scratch = pools.begin(Attempt::unretried()).await?;
+    let mut scratch = pools.begin().await?;
     let conn = scratch.get(Grant::asserted("scratch table for the trigger check"));
     let mismatches = trigger_disagreements(conn, trigger_fn, cases)
         .await

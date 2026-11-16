@@ -5,7 +5,6 @@
 //! A regular unit of work cannot wait or idle forever, and a wait that gives
 //! up tells the client to retry rather than reporting a server bug.
 
-use td_database::access::Attempt;
 use td_database::access::{
     AcrossProjects, DbPool, GatedConnection, Grant, InProject, RW, ServiceDbError,
 };
@@ -35,7 +34,7 @@ async fn test_regular_units_have_bounded_statements_and_idle_transactions(
 ) -> Result<(), TdError> {
     let p = db.seed().test_project().await?;
     let mut conn = DbPool::in_project(&pools(&db), &p.project_id)
-        .begin(Attempt::unretried())
+        .begin()
         .await?;
     let mut unbounded = Vec::new();
     for setting in ["statement_timeout", "idle_in_transaction_session_timeout"] {

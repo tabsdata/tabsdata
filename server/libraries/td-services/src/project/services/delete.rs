@@ -9,7 +9,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageProject, Project};
-use td_database::access::{AcrossProjects, DbPool, retrying};
+use td_database::access::{AcrossProjects, DbPool};
 use td_error::TdError;
 use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::crudl::DeleteRequest;
@@ -35,45 +35,41 @@ async fn delete_project(
         current.project_id
     };
     let in_project = db.in_project(&project);
-    retrying(|attempt| async {
-        let mut trx = in_project.lock_project().begin(attempt).await?;
-        let id_name = &param.project;
-        let conn = trx.get(authz.none());
-        let current = conn.scd2().fetch_one::<ProjectDB>(&id_name).await?;
-        authz
-            .project_visible_or_not_found(conn, &ctx, &current.project_id)
-            .await?;
-        let _grant = authz
-            .require::<Project, ManageProject>(conn, &ctx, &current.project_id)
-            .await?;
+    let mut trx = in_project.lock_project().begin().await?;
+    let conn = trx.get(authz.none());
+    let current = conn.scd2().fetch_one::<ProjectDB>(&project).await?;
+    authz
+        .project_visible_or_not_found(conn, &ctx, &current.project_id)
+        .await?;
+    let _grant = authz
+        .require::<Project, ManageProject>(conn, &ctx, &current.project_id)
+        .await?;
 
-        // Guard before the delete: never strand a non-empty project's data.
-        let collections: Vec<CollectionDB> = conn.scd2().fetch_all(current.project_id).await?;
-        reject_delete_non_empty_project(&current.project_id, &collections)?;
+    // Guard before the delete: never strand a non-empty project's data.
+    let collections: Vec<CollectionDB> = conn.scd2().fetch_all(current.project_id).await?;
+    reject_delete_non_empty_project(&current.project_id, &collections)?;
 
-        // The project row closes before the role cascade, as a rename writes it
-        // before its roles: both serialize on the project row, never on each
-        // other's roles.
-        let at = trx.locked_at();
-        let conn = trx.get(authz.none());
-        let groups: Vec<GroupDB> = conn.scd2().fetch_all(&current.project_id).await?;
-        let group_ids: Vec<GroupId> = groups.iter().map(|g| g.group_id).collect();
-        conn.scd2()
-            .close::<ProjectDB>(&current.project_id, at)
-            .await?;
-        conn.scd2()
-            .close::<GroupDB>(&current.project_id, at)
-            .await?;
-        close_user_tags_of(conn, &[current.project_id], at).await?;
-        close_user_tags_of(conn, &group_ids, at).await?;
-        // System cascade: drop the project's three per-project roles together
-        // with their permission + membership rows (bypasses the `fixed` guard;
-        // see `delete_project_roles`).
-        delete_project_roles(conn, &current.project_id).await?;
-        trx.commit().await?;
-        Ok(())
-    })
-    .await
+    // The project row closes before the role cascade, as a rename writes it
+    // before its roles: both serialize on the project row, never on each
+    // other's roles.
+    let at = trx.locked_at();
+    let conn = trx.get(authz.none());
+    let groups: Vec<GroupDB> = conn.scd2().fetch_all(&current.project_id).await?;
+    let group_ids: Vec<GroupId> = groups.iter().map(|g| g.group_id).collect();
+    conn.scd2()
+        .close::<ProjectDB>(&current.project_id, at)
+        .await?;
+    conn.scd2()
+        .close::<GroupDB>(&current.project_id, at)
+        .await?;
+    close_user_tags_of(conn, &[current.project_id], at).await?;
+    close_user_tags_of(conn, &group_ids, at).await?;
+    // System cascade: drop the project's three per-project roles together
+    // with their permission + membership rows (bypasses the `fixed` guard;
+    // see `delete_project_roles`).
+    delete_project_roles(conn, &current.project_id).await?;
+    trx.commit().await?;
+    Ok(())
 }
 
 /// Reject deleting a project that still owns collections. Collections are the

@@ -11,7 +11,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, MaintainCatalog, Project};
-use td_database::access::{DbPool, InProject, retrying, unique_violation_on};
+use td_database::access::{DbPool, InProject, unique_violation_on};
 use td_error::{ApiError, TdError, api_error};
 use td_objects::and;
 use td_objects::dxo::collection::CollectionParam;
@@ -47,8 +47,8 @@ async fn submit_connection_probe(
     let params = probe_params(&submit)?;
     let admitted = AtomicBool::new(false);
 
-    let unit = |attempt| async {
-        let mut trx = db.lock_project().begin(attempt).await?;
+    let unit = || async {
+        let mut trx = db.lock_project().begin().await?;
         let grant = authz
             .require::<Project, (DevelopProject, MaintainCatalog)>(&mut trx, &ctx, &project)
             .await?;
@@ -117,10 +117,10 @@ async fn submit_connection_probe(
         trx.commit().await?;
         Ok((names, connection_id, joined, probe))
     };
-    // An identical probe committed after this unit's snapshot (a scheduled
-    // refresh, another replica's submission) is joined by a fresh one.
-    let (names, connection_id, joined, probe) = match retrying(unit).await {
-        Err(e) if unique_violation_on(&e, ACTIVE_PROBE_INDEX) => retrying(unit).await?,
+    // An identical probe inserted outside the project lock, committed while
+    // this unit's insert waited on it, is joined by a fresh run.
+    let (names, connection_id, joined, probe) = match unit().await {
+        Err(e) if unique_violation_on(&e, ACTIVE_PROBE_INDEX) => unit().await?,
         submitted => submitted?,
     };
 

@@ -10,21 +10,16 @@
 
 use crate::Services;
 use crate::dispatcher::test_wiring::dispatch_services;
-use crate::tests::fixtures::register;
+use crate::tests::fixtures::{assert_queued_on_lock, project_gate, register};
 use chrono::TimeDelta;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::Duration;
 use ta_services::service::Ctx;
 use td_bridge::messaging::memory::InMemoryOrchestratorMessageQueue;
 use td_bridge::test::TestBridgeProvider;
 use td_bridge::{BridgeProviderHandle, Orchestrator};
 use td_common::datetime::Timestamp;
-use td_database::access::Attempt;
-use td_database::access::{
-    AcrossProjects, DbPool, GatedConnection, Grant, InProject, LockInstant, ProjectLock, RW,
-};
-use td_database::domain::DomainPools;
+use td_database::access::{GatedConnection, Grant, InProject, LockInstant, ProjectLock, RW};
 use td_database::pool::TdPool;
 use td_database::pool::scoped::ScopedExt;
 use td_error::{ApiError, TdError};
@@ -40,11 +35,8 @@ use td_objects::types::basic::{
 };
 use td_objects::types::composed::TableDependencyDto;
 use td_queries::Queries;
-use td_queries::test_utils::SeedEntry;
-use td_queries::test_utils::probes::wait_until_queued_on_lock;
+use td_queries::test_utils::{SeedEntry, assert_consistent};
 use tokio::task::JoinHandle;
-
-const BLOCKED_WITHIN: Duration = Duration::from_secs(10);
 
 fn kubernetes(db: &TdPool) -> Services {
     let mut services = dispatch_services(db);
@@ -120,21 +112,6 @@ pub(crate) async fn setup(db: &TdPool, project: ProjectId) -> Result<FunctionId,
     Ok(reader.function_id)
 }
 
-/// A function service's unit on `reader`, and its instant.
-pub(crate) async fn function_service_gate(
-    db: &TdPool,
-    project: ProjectId,
-) -> Result<(GatedConnection<RW<ProjectLock>, InProject>, LockInstant), TdError> {
-    let pools =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
-    let gate = DbPool::in_project(&pools, &project)
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await?;
-    let at = gate.locked_at();
-    Ok((gate, at))
-}
-
 pub(crate) fn delete_t_gone(db: &TdPool, project: ProjectId) -> JoinHandle<Result<(), TdError>> {
     let services = Services::with_defaults(db.clone());
     tokio::spawn(async move {
@@ -156,10 +133,7 @@ async fn release(
     gate: GatedConnection<RW<ProjectLock>, InProject>,
     project: &ProjectId,
 ) -> Result<(), TdError> {
-    assert!(
-        wait_until_queued_on_lock(project, BLOCKED_WITHIN).await,
-        "the table delete never waited on the gate"
-    );
+    assert_queued_on_lock(project, "the table delete").await;
     gate.commit().await
 }
 
@@ -171,7 +145,7 @@ async fn test_freeze_keeps_a_concurrent_disable(db: TdPool) -> Result<(), TdErro
     let p = db.seed().test_project().await?;
     let reader = setup(&db, p.project_id).await?;
 
-    let (mut gate, at) = function_service_gate(&db, p.project_id).await?;
+    let (mut gate, at) = project_gate(&db, p.project_id).await?;
     let conn = gate.get(Grant::asserted("disable held open"));
     let topology_at = conn.topology().bump(&p.project_id, at).await?;
     let current: FunctionDB = conn.scd2().fetch_one(&reader).await?;
@@ -189,6 +163,7 @@ async fn test_freeze_keeps_a_concurrent_disable(db: TdPool) -> Result<(), TdErro
     let after: FunctionDB = db.scd2().fetch_one(&reader).await?;
     assert_eq!(after.status, FunctionStatus::Frozen);
     assert_eq!(after.enabled, Enabled::FALSE, "the disable was lost");
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -202,7 +177,7 @@ async fn test_freeze_does_not_resurrect_a_concurrently_deleted_function(
     let p = db.seed().test_project().await?;
     let reader = setup(&db, p.project_id).await?;
 
-    let (mut gate, at) = function_service_gate(&db, p.project_id).await?;
+    let (mut gate, at) = project_gate(&db, p.project_id).await?;
     let conn = gate.get(Grant::asserted("delete held open"));
     let topology_at = conn.topology().bump(&p.project_id, at).await?;
     conn.scd2()
@@ -231,7 +206,7 @@ async fn test_freeze_with_an_older_instant_is_not_lost(db: TdPool) -> Result<(),
     let p = db.seed().test_project().await?;
     let reader = setup(&db, p.project_id).await?;
 
-    let (mut gate, _) = function_service_gate(&db, p.project_id).await?;
+    let (mut gate, _) = project_gate(&db, p.project_id).await?;
     let later = LockInstant::asserted(Timestamp::from(**AtTime::now() + TimeDelta::seconds(5)));
     let conn = gate.get(Grant::asserted("update held open"));
     let topology_at = conn.topology().bump(&p.project_id, later).await?;
@@ -252,6 +227,7 @@ async fn test_freeze_with_an_older_instant_is_not_lost(db: TdPool) -> Result<(),
             "the delete failed for another reason: {e}"
         ),
     }
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -307,5 +283,6 @@ async fn test_table_delete_committing_after_a_plan_gives_its_pod_an_answer(
             "the planned run's pod got a 500: {error}"
         );
     }
+    assert_consistent(&db, false).await;
     Ok(())
 }

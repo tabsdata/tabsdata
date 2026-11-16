@@ -11,7 +11,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
-use td_database::access::{DbPool, InProject, retrying};
+use td_database::access::{DbPool, InProject};
 use td_error::{TdError, td_error};
 use td_objects::and;
 use td_objects::dxo::collection::{CollectionDB, CollectionParam};
@@ -44,64 +44,61 @@ async fn table_delete(
     let collection_id_name = collection_param.collection;
     let table_id_name = table_param.table;
 
-    retrying(|attempt| async {
-        let mut trx = db.lock_project().begin(attempt).await?;
-        let grant = authz
-            .require::<Project, DevelopProject>(&mut trx, &ctx, &project)
-            .await?;
-        let at = trx.locked_at();
-        let conn = trx.get(grant);
-        let topology_at = conn.topology().bump(&project, at).await?;
+    let mut trx = db.lock_project().begin().await?;
+    let grant = authz
+        .require::<Project, DevelopProject>(&mut trx, &ctx, &project)
+        .await?;
+    let at = trx.locked_at();
+    let conn = trx.get(grant);
+    let topology_at = conn.topology().bump(&project, at).await?;
 
-        let collection: CollectionDB = conn.scd2().fetch_one(&collection_id_name).await?;
-        let table: TableDBWithNames = conn
-            .scd2()
-            .fetch_one(and!(&collection.collection_id, &table_id_name))
-            .await?;
-        if !matches!(table.status, TableStatus::Frozen) {
-            Err(DeleteTableError::TableNotFrozen(
+    let collection: CollectionDB = conn.scd2().fetch_one(&collection_id_name).await?;
+    let table: TableDBWithNames = conn
+        .scd2()
+        .fetch_one(and!(&collection.collection_id, &table_id_name))
+        .await?;
+    if !matches!(table.status, TableStatus::Frozen) {
+        Err(DeleteTableError::TableNotFrozen(
+            table.name.clone(),
+            collection.name.clone(),
+        ))?
+    }
+    let table_id = table.table_id;
+
+    let children: Vec<TableId> = children_of(conn, table_id).await?;
+    let children: Vec<TableDB> = conn
+        .scd2()
+        .chunked()
+        .fetch_all(&children, &collection.collection_id)
+        .await?;
+    for child in &children {
+        if !matches!(child.status, TableStatus::Frozen) {
+            Err(DeleteTableError::DerivedTableNotFrozen(
+                child.name.clone(),
                 table.name.clone(),
                 collection.name.clone(),
             ))?
         }
-        let table_id = table.table_id;
+    }
+    let mut table_ids = Vec::with_capacity(children.len() + 1);
+    table_ids.push(table_id);
+    table_ids.extend(children.iter().map(|child| child.table_id));
 
-        let children: Vec<TableId> = children_of(conn, table_id).await?;
-        let children: Vec<TableDB> = conn
-            .scd2()
-            .chunked()
-            .fetch_all(&children, &collection.collection_id)
+    let functions = dependants_of_tables(conn, &table_ids).await?;
+    ensure_freezes_on_top(conn, &functions, at).await?;
+    freeze_functions(conn, &functions, &ctx, topology_at).await?;
+
+    for table_id in &table_ids {
+        conn.scd2()
+            .close::<TriggerDB>(table_id, topology_at)
             .await?;
-        for child in &children {
-            if !matches!(child.status, TableStatus::Frozen) {
-                Err(DeleteTableError::DerivedTableNotFrozen(
-                    child.name.clone(),
-                    table.name.clone(),
-                    collection.name.clone(),
-                ))?
-            }
-        }
-        let mut table_ids = Vec::with_capacity(children.len() + 1);
-        table_ids.push(table_id);
-        table_ids.extend(children.iter().map(|child| child.table_id));
-
-        let functions = dependants_of_tables(conn, &table_ids).await?;
-        ensure_freezes_on_top(conn, &functions, at).await?;
-        freeze_functions(conn, &functions, &ctx, topology_at).await?;
-
-        for table_id in &table_ids {
-            conn.scd2()
-                .close::<TriggerDB>(table_id, topology_at)
-                .await?;
-            conn.scd2()
-                .close::<DependencyDB>(table_id, topology_at)
-                .await?;
-            conn.scd2().close::<TableDB>(table_id, topology_at).await?;
-        }
-        close_tags_of(conn, &table_ids, topology_at).await?;
-        trx.commit().await
-    })
-    .await
+        conn.scd2()
+            .close::<DependencyDB>(table_id, topology_at)
+            .await?;
+        conn.scd2().close::<TableDB>(table_id, topology_at).await?;
+    }
+    close_tags_of(conn, &table_ids, topology_at).await?;
+    trx.commit().await
 }
 
 #[cfg(test)]

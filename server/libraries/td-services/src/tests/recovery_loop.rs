@@ -23,7 +23,6 @@ use td_bridge::test::{StaticWorkloadObserver, TestBridgeProvider};
 use td_common::execution_status::WorkerCallbackStatus;
 use td_common::status::ExitStatus;
 use td_common::worker::Decorator as WorkloadDecorator;
-use td_database::access::Attempt as DbAttempt;
 use td_database::access::{AcrossProjects, DbPool, Grant};
 use td_database::domain::DomainPools;
 use td_database::pool::TdPool;
@@ -422,7 +421,7 @@ async fn test_a_no_recover_verdict_survives_an_aborted_tick(db: TdPool) -> Resul
         DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
     let mut gate = DbPool::in_project(&pools, &p)
         .lock_project()
-        .begin(DbAttempt::unretried())
+        .begin()
         .await?;
     let _: WorkerDB = gate
         .get(Grant::asserted("the run's worker held open"))
@@ -600,7 +599,7 @@ async fn test_recovery_does_not_start_a_trigger_stopped_since_its_snapshot(
         DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
     let mut gate = DbPool::in_project(&pools, &p)
         .lock_project()
-        .begin(DbAttempt::unretried())
+        .begin()
         .await?;
     let stopped = WorkerUpdateDB::stop_scheduled();
     gate.get(Grant::asserted("rotation held open"))

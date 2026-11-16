@@ -7,7 +7,7 @@ use crate::worker::retry::after_failure;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
-use td_database::access::{AcrossProjects, DbPool, retrying};
+use td_database::access::{AcrossProjects, DbPool};
 use td_database::pool::SystemPool;
 use td_error::TdError;
 use td_objects::dxo::callback::CallbackRequest;
@@ -33,25 +33,21 @@ async fn worker_callback(
         worker.project_id
     };
     let db = db.in_project(&project);
-    let applied = retrying(|attempt| async {
-        let mut trx = db.lock_project().begin(attempt).await?;
-        let at = AtTime::from(trx.locked_at());
-        let worker: WorkerDB = trx.get(authz.none()).fetch_one(&worker_id).await?;
+    let mut trx = db.lock_project().begin().await?;
+    let at = AtTime::from(trx.locked_at());
+    let worker: WorkerDB = trx.get(authz.none()).fetch_one(&worker_id).await?;
 
-        let worker_update: WorkerUpdateDB = WorkerUpdateDB::try_from(&update)?;
-        let conn = trx.get(authz.none());
-        let applied = update_worker_status(conn, &worker_update, &worker_id).await?;
-        if applied
-            && worker.worker_type == WorkerType::StageTrigger
-            && worker_update.status == WorkerStatus::Failed
-        {
-            let retry = after_failure(&worker.failures, &update, &at);
-            conn.update(&retry, &worker_id).await?;
-        }
-        trx.commit().await?;
-        Ok(applied)
-    })
-    .await?;
+    let worker_update: WorkerUpdateDB = WorkerUpdateDB::try_from(&update)?;
+    let conn = trx.get(authz.none());
+    let applied = update_worker_status(conn, &worker_update, &worker_id).await?;
+    if applied
+        && worker.worker_type == WorkerType::StageTrigger
+        && worker_update.status == WorkerStatus::Failed
+    {
+        let retry = after_failure(&worker.failures, &update, &at);
+        conn.update(&retry, &worker_id).await?;
+    }
+    trx.commit().await?;
     let outcome = if applied {
         CallbackOutcome::Applied
     } else {

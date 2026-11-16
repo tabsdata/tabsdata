@@ -12,6 +12,7 @@ use td_database::domain::{Apiserver, DomainConnection};
 use td_error::{TdError, td_error};
 use td_objects::and;
 use td_objects::dxo::service_token::ServiceTokenDB;
+use td_objects::dxo::user::UserDB;
 use td_objects::types::basic::{
     AtTime, ServiceToken, TokenComment, TokenDigest, TokenExpiresOn, TokenScope, TokenSlot,
     TokenSystem, UserId,
@@ -29,7 +30,8 @@ pub enum SystemTokenError {
 }
 
 /// Never expires, whatever the deployment's token lifetime ceiling, and
-/// carries every grant `owner` holds.
+/// carries every grant `owner` holds. The owner is held first, which holds
+/// its tokens.
 pub async fn seed_system_token<S: DbScope, M: WriteMode>(
     conn: &mut DomainConnection<Apiserver, S, M>,
     owner: &UserId,
@@ -50,7 +52,11 @@ pub async fn seed_system_token<S: DbScope, M: WriteMode>(
         .map(|value| TokenDigest::try_from(token::digest(value)))
         .transpose()?;
 
-    let held: Vec<ServiceTokenDB> = conn.fetch_all(and!(owner, &TokenSystem::TRUE)).await?;
+    let _: UserDB = conn.for_update().fetch_one(owner).await?;
+    let held: Vec<ServiceTokenDB> = conn
+        .for_update()
+        .fetch_all(and!(owner, &TokenSystem::TRUE))
+        .await?;
     for row in held
         .iter()
         .filter(|row| Some(&row.digest) != digest.as_ref())
@@ -92,7 +98,7 @@ pub async fn seed_system_token<S: DbScope, M: WriteMode>(
 #[cfg(test)]
 mod tests {
     use super::{SystemTokenError, seed_system_token};
-    use td_database::access::{Global, RW};
+    use td_database::access::{Global, RO, RW};
     use td_database::domain::{Apiserver, DomainConnection};
     use td_database::pool::TdPool;
     use td_error::assert_service_error;
@@ -115,7 +121,7 @@ mod tests {
 
     async fn held(db: &TdPool, owner: &UserId) -> Vec<ServiceTokenDB> {
         let mut conn =
-            DomainConnection::<Apiserver, Global, RW>::asserted(db.begin().await.unwrap());
+            DomainConnection::<Apiserver, Global, RO>::asserted(db.begin().await.unwrap());
         conn.fetch_all(and!(owner, &TokenSystem::TRUE))
             .await
             .unwrap()

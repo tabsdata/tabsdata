@@ -2,15 +2,13 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! Write units are SERIALIZABLE, so two of them claiming the same name or
-//! slot cannot both commit: one wins and the other gets a clean refusal,
-//! never a server error or a duplicate.
+//! Two write units claiming the same name or slot cannot both commit: the
+//! unique index refuses one, which gets a clean refusal, never a server
+//! error or a duplicate.
 
 use crate::Services;
 use crate::collection::services::connection::test_support::create_request;
 use futures_util::future::join_all;
-use td_database::access::{AcrossProjects, Attempt, DbPool, Grant};
-use td_database::domain::DomainPools;
 use td_database::pool::TdPool;
 use td_error::{ApiError, TdError};
 use td_objects::dxo::collection::CollectionDB;
@@ -26,8 +24,7 @@ use td_objects::types::basic::{
     RoleName, SimplePermissionType, TokenSlot, UserEnabled, UserId, UserName,
 };
 use td_queries::Queries;
-use td_queries::test_utils::SeedEntry;
-use td_queries::test_utils::probes::show_setting;
+use td_queries::test_utils::{SeedEntry, assert_consistent};
 
 const CONTENDERS: usize = 4;
 
@@ -66,25 +63,6 @@ fn as_admin() -> RequestContext {
 }
 
 #[td_test::test(db)]
-async fn test_write_units_are_serializable(db: TdPool) -> Result<(), TdError> {
-    let p = db.seed().test_project().await?;
-    let across =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
-    let mut trx = DbPool::in_project(&across, &p.project_id)
-        .begin(Attempt::unretried())
-        .await?;
-    let isolation = show_setting(
-        trx.get(Grant::asserted("isolation probe")),
-        "transaction_isolation",
-    )
-    .await
-    .expect("transaction_isolation");
-    trx.commit().await?;
-    assert_eq!(isolation, "serializable");
-    Ok(())
-}
-
-#[td_test::test(db)]
 async fn test_concurrent_creates_of_one_collection_name_leave_one(
     db: TdPool,
 ) -> Result<(), TdError> {
@@ -102,6 +80,7 @@ async fn test_concurrent_creates_of_one_collection_name_leave_one(
         .fetch_all(&CollectionName::try_from("c_twin")?)
         .await?;
     assert_eq!(live.len(), 1);
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -129,6 +108,7 @@ async fn test_concurrent_creates_of_one_token_slot_leave_one(db: TdPool) -> Resu
         1,
         "{tokens:?}"
     );
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -149,6 +129,7 @@ async fn test_concurrent_creates_of_one_user_name_leave_one(db: TdPool) -> Resul
     already_exists_but_one(outcomes);
     let users: Vec<UserDB> = db.fetch_all(&UserName::try_from("u_twin")?).await?;
     assert_eq!(users.len(), 1, "{users:?}");
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -166,6 +147,7 @@ async fn test_concurrent_creates_of_one_role_name_leave_one(db: TdPool) -> Resul
     already_exists_but_one(outcomes);
     let roles: Vec<RoleDB> = db.fetch_all(&RoleName::try_from("r_twin")?).await?;
     assert_eq!(roles.len(), 1, "{roles:?}");
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -197,5 +179,6 @@ async fn test_concurrent_grants_of_one_permission_leave_one(db: TdPool) -> Resul
         1,
         "{memberships:?}"
     );
+    assert_consistent(&db, false).await;
     Ok(())
 }

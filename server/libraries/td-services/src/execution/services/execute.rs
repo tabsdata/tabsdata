@@ -10,7 +10,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
-use td_database::access::{DbPool, InProject, retrying};
+use td_database::access::{DbPool, InProject};
 use td_error::TdError;
 use td_execution::{Concerns, ProjectWakes, TransactionBy};
 use td_objects::and;
@@ -42,37 +42,33 @@ async fn execute_function(
             .require::<Project, DevelopProject>(&mut conn, &ctx, &project)
             .await?
     };
-    let (response, recorded) = retrying(|attempt| async {
-        let mut recorded = ReqCtx::default();
-        let mut trx = db.lock_project().begin(attempt).await?;
-        let at = trx.locked_at();
-        let conn = trx.get(grant);
-        let collection_id = resolve_collection_id(conn, &collection_param.collection).await?;
-        let function: FunctionDBWithNames = conn
-            .scd2()
-            .fetch_one(and!(&collection_id, &function_param.function))
-            .await?;
-
-        if let Some(refused) =
-            trigger_gate(conn, &execution_request, &function, &TriggerType::Manual).await?
-        {
-            return Err(refusal(&refused));
-        }
-        let response = execute(
-            conn,
-            &mut recorded,
-            &transaction_by,
-            ctx,
-            at,
-            execution_request.clone(),
-            function,
-            TriggerType::Manual,
-        )
+    let mut recorded = ReqCtx::default();
+    let mut trx = db.lock_project().begin().await?;
+    let at = trx.locked_at();
+    let conn = trx.get(grant);
+    let collection_id = resolve_collection_id(conn, &collection_param.collection).await?;
+    let function: FunctionDBWithNames = conn
+        .scd2()
+        .fetch_one(and!(&collection_id, &function_param.function))
         .await?;
-        trx.commit().await?;
-        Ok((response, recorded))
-    })
+
+    if let Some(refused) =
+        trigger_gate(conn, &execution_request, &function, &TriggerType::Manual).await?
+    {
+        return Err(refusal(&refused));
+    }
+    let response = execute(
+        conn,
+        &mut recorded,
+        &transaction_by,
+        ctx,
+        at,
+        execution_request.clone(),
+        function,
+        TriggerType::Manual,
+    )
     .await?;
+    trx.commit().await?;
     msgs.merge(recorded);
 
     wakes.wake(&project, Concerns::RUNS);

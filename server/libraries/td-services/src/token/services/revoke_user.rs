@@ -7,7 +7,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageAccess, System, SystemEntity};
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
 use td_objects::dxo::crudl::DeleteRequest;
 use td_objects::dxo::service_token::UserSlotParam;
@@ -22,19 +22,15 @@ async fn revoke_user_service_token(
     request: DeleteRequest<UserSlotParam>,
 ) -> Result<(), TdError> {
     let (ctx, param) = request.into_parts();
-    let row = retrying(|attempt| async {
-        let mut trx = db.begin(attempt).await?;
-        let grant = authz
-            .require::<System, ManageAccess>(&mut trx, &ctx, &SystemEntity)
-            .await?;
-        let conn = trx.get(grant);
+    let mut trx = db.begin().await?;
+    let grant = authz
+        .require::<System, ManageAccess>(&mut trx, &ctx, &SystemEntity)
+        .await?;
+    let conn = trx.get(grant);
 
-        let user: UserDB = conn.fetch_one(&param.user).await?;
-        let row = delete_token_in_slot(conn, &user.id, &param.slot).await?;
-        trx.commit().await?;
-        Ok(row)
-    })
-    .await?;
+    let user: UserDB = conn.fetch_one(&param.user).await?;
+    let row = delete_token_in_slot(conn, &user.id, &param.slot).await?;
+    trx.commit().await?;
 
     info!(
         revoked_by = %ctx.user_id,

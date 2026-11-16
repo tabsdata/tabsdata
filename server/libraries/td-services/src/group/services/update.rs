@@ -7,7 +7,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageProject, Project};
-use td_database::access::{DbPool, InProject, retrying};
+use td_database::access::{DbPool, InProject};
 use td_error::TdError;
 use td_objects::FromDao;
 use td_objects::dxo::crudl::{UpdateRequest, WithinProject};
@@ -23,35 +23,32 @@ async fn update_group(
 ) -> Result<Group, TdError> {
     let (project, request) = request.into_parts();
     let (ctx, param, update) = request.into_parts();
-    retrying(|attempt| async {
-        let mut gated_trx = db.lock_project().begin(attempt).await?;
-        let grant = authz
-            .require::<Project, ManageProject>(&mut gated_trx, &ctx, &project)
-            .await?;
-        let at = gated_trx.locked_at();
-        let conn = gated_trx.get(grant);
+    let mut gated_trx = db.lock_project().begin().await?;
+    let grant = authz
+        .require::<Project, ManageProject>(&mut gated_trx, &ctx, &project)
+        .await?;
+    let at = gated_trx.locked_at();
+    let conn = gated_trx.get(grant);
 
-        // A group deleted meanwhile has no open version: not found, never
-        // reopened.
-        let current: GroupDB = conn.scd2().fetch_one(&param.group).await?;
-        // Reject mutation of the seeded system groups via the `system`
-        // flag — `default` / `source` / `destination` carry it.
-        assert_not_system(&current)?;
-        // A rename to a name already taken by another group in the project
-        // reports a clean "already exists" error instead of the raw
-        // unique-constraint violation from the write.
-        assert_group_rename_available(conn, &update, &current).await?;
+    // A group deleted meanwhile has no open version: not found, never
+    // reopened.
+    let current: GroupDB = conn.scd2().fetch_one(&param.group).await?;
+    // Reject mutation of the seeded system groups via the `system`
+    // flag — `default` / `source` / `destination` carry it.
+    assert_not_system(&current)?;
+    // A rename to a name already taken by another group in the project
+    // reports a clean "already exists" error instead of the raw
+    // unique-constraint violation from the write.
+    assert_group_rename_available(conn, &update, &current).await?;
 
-        conn.scd2()
-            .open(&current.updated(&update, &ctx), at)
-            .await
-            .map_err(SqlError::already_exists)?;
-        let with_names: GroupDBWithNames = conn.scd2().fetch_one(&current.group_id).await?;
-        let read = Group::from_dao(with_names)?;
-        gated_trx.commit().await?;
-        Ok(read)
-    })
-    .await
+    conn.scd2()
+        .open(&current.updated(&update, &ctx), at)
+        .await
+        .map_err(SqlError::already_exists)?;
+    let with_names: GroupDBWithNames = conn.scd2().fetch_one(&current.group_id).await?;
+    let read = Group::from_dao(with_names)?;
+    gated_trx.commit().await?;
+    Ok(read)
 }
 
 #[cfg(test)]

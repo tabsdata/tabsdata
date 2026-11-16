@@ -12,8 +12,7 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
 use td_bridge::BridgeProviderHandle;
-use td_database::access::SeesProjectRows;
-use td_database::access::{AccessMode, DbPool, InProject, retrying};
+use td_database::access::{AccessMode, DbPool, InProject, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::TdError;
 use td_execution::{Concerns, ProjectWakes};
@@ -36,57 +35,53 @@ async fn update_function(
     let (project, request) = request.into_parts();
     let (ctx, (collection_param, function_param), update) = request.into_parts();
     validate_workers(&bridge, &update.workers)?;
-    let read = retrying(|attempt| async {
-        let mut gated_trx = db.lock_project().begin(attempt).await?;
-        let grant = authz
-            .require::<Project, DevelopProject>(&mut gated_trx, &ctx, &project)
-            .await?;
-        let at = gated_trx.locked_at();
-        let conn = gated_trx.get(grant);
-        let topology_at = conn.topology().bump(&project, at).await?;
-
-        let collection_id_name = &collection_param.collection;
-        let collection: CollectionDBWithNames = conn.scd2().fetch_one(collection_id_name).await?;
-
-        // Before-update ids: the function id does not change, the function
-        // version id does.
-        let collection_id = resolve_collection_id(conn, collection_id_name).await?;
-        let current: FunctionDBWithNames = conn
-            .scd2()
-            .fetch_one(and!(&collection_id, &function_param.function))
-            .await?;
-
-        ensure_user_managed_now(conn, &current).await?;
-        let function = update_one(
-            conn,
-            &ctx,
-            &bridge,
-            &collection,
-            &current,
-            &update,
-            None,
-            topology_at,
-        )
+    let mut gated_trx = db.lock_project().begin().await?;
+    let grant = authz
+        .require::<Project, DevelopProject>(&mut gated_trx, &ctx, &project)
         .await?;
-        reconcile_children(
-            conn,
-            &ctx,
-            &bridge,
-            &collection,
-            &function,
-            &update.child_functions,
-            update.parent_tables.as_ref(),
-            update.reuse_frozen_tables,
-            topology_at,
-        )
+    let at = gated_trx.locked_at();
+    let conn = gated_trx.get(grant);
+    let topology_at = conn.topology().bump(&project, at).await?;
+
+    let collection_id_name = &collection_param.collection;
+    let collection: CollectionDBWithNames = conn.scd2().fetch_one(collection_id_name).await?;
+
+    // Before-update ids: the function id does not change, the function
+    // version id does.
+    let collection_id = resolve_collection_id(conn, collection_id_name).await?;
+    let current: FunctionDBWithNames = conn
+        .scd2()
+        .fetch_one(and!(&collection_id, &function_param.function))
         .await?;
 
-        let with_names: FunctionDBWithNames = conn.timeline().fetch_one(&function.id).await?;
-        let read = Function::from_dao(with_names)?;
-        gated_trx.commit().await?;
-        Ok(read)
-    })
+    ensure_user_managed_now(conn, &current).await?;
+    let function = update_one(
+        conn,
+        &ctx,
+        &bridge,
+        &collection,
+        &current,
+        &update,
+        None,
+        topology_at,
+    )
     .await?;
+    reconcile_children(
+        conn,
+        &ctx,
+        &bridge,
+        &collection,
+        &function,
+        &update.child_functions,
+        update.parent_tables.as_ref(),
+        update.reuse_frozen_tables,
+        topology_at,
+    )
+    .await?;
+
+    let with_names: FunctionDBWithNames = conn.timeline().fetch_one(&function.id).await?;
+    let read = Function::from_dao(with_names)?;
+    gated_trx.commit().await?;
 
     // Wake the dispatcher so worker rotations (stop old / start new cron/stage
     // workers) are picked up immediately.

@@ -9,16 +9,12 @@
 use crate::Services;
 use crate::collection::resolve_collection_id;
 use crate::function::engine::dependants_of_tables;
-use crate::tests::catalog_races::delete_t_gone;
-use crate::tests::fixtures::register;
+use crate::tests::fixtures::{assert_queued_on_lock, project_gate, register};
 use std::str::FromStr;
-use std::time::Duration;
-use td_database::access::Attempt;
-use td_database::access::{AcrossProjects, DbPool, Grant};
-use td_database::domain::DomainPools;
+use td_database::access::Grant;
 use td_database::pool::TdPool;
 use td_database::pool::scoped::ScopedExt;
-use td_error::{ApiError, TdError};
+use td_error::TdError;
 use td_objects::and;
 use td_objects::dxo::collection::CollectionParam;
 use td_objects::dxo::crudl::RequestContext;
@@ -33,10 +29,7 @@ use td_objects::types::basic::{
 };
 use td_objects::types::composed::TableDependencyDto;
 use td_queries::Queries;
-use td_queries::test_utils::SeedEntry;
-use td_queries::test_utils::probes::wait_until_queued_on_lock;
-
-const BLOCKED_WITHIN: Duration = Duration::from_secs(5);
+use td_queries::test_utils::{SeedEntry, assert_consistent};
 
 fn admin() -> RequestContext {
     RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -95,13 +88,7 @@ async fn test_a_registration_racing_a_table_delete_does_not_stay_active(
         .update_function(freeze_t_gone)
         .await?;
 
-    let pools =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
-    let mut gate = DbPool::in_project(&pools, &p.project_id)
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await?;
-    let at = gate.locked_at();
+    let (mut gate, at) = project_gate(&db, p.project_id).await?;
     let conn = gate.get(Grant::asserted("table delete held open"));
     let topology_at = conn.topology().bump(&p.project_id, at).await?;
     let collection = resolve_collection_id(conn, &CollectionIdName::from_str("c_0")?).await?;
@@ -123,7 +110,7 @@ async fn test_a_registration_racing_a_table_delete_does_not_stay_active(
 
     let services = Services::with_defaults(db.clone());
     let project = p.project_id;
-    let mut registering = tokio::spawn(async move {
+    let registering = tokio::spawn(async move {
         let request = admin()
             .create(
                 CollectionParam {
@@ -137,28 +124,9 @@ async fn test_a_registration_racing_a_table_delete_does_not_stay_active(
             .in_project(project);
         services.register_function(request).await.map(|_| ())
     });
-    let finished_first = tokio::select! {
-        registered = &mut registering => Some(registered.expect("register task")),
-        queued = wait_until_queued_on_lock(&project, BLOCKED_WITHIN) => {
-            assert!(queued, "the register neither finished nor waited");
-            None
-        }
-    };
-    let deleted = gate.commit().await;
-    let registered = match finished_first {
-        Some(registered) => registered,
-        None => registering.await.expect("register task"),
-    };
-    if let Err(conflict) = deleted {
-        assert_eq!(
-            conflict.api_error(),
-            ApiError::Unavailable,
-            "the delete failed for another reason: {conflict}"
-        );
-        delete_t_gone(&db, p.project_id)
-            .await
-            .expect("delete task")?;
-    }
+    assert_queued_on_lock(&project, "the register").await;
+    gate.commit().await?;
+    let registered = registering.await.expect("register task");
 
     if registered.is_ok() {
         let late_reader: Option<FunctionDBWithNames> = db
@@ -176,5 +144,6 @@ async fn test_a_registration_racing_a_table_delete_does_not_stay_active(
             );
         }
     }
+    assert_consistent(&db, false).await;
     Ok(())
 }

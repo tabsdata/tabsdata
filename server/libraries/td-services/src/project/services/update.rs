@@ -11,8 +11,7 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageProject, Project};
 use td_bridge::BridgeProviderHandle;
-use td_database::access::DbScope;
-use td_database::access::{AccessMode, DbPool, Global, retrying};
+use td_database::access::{AccessMode, DbPool, DbScope, Global};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::TdError;
 use td_objects::Dao;
@@ -60,40 +59,36 @@ async fn update_project(
         None => {}
     }
     let in_project = db.in_project(&current.project_id);
-    retrying(|attempt| async {
-        let mut gated_trx = in_project.lock_project().begin(attempt).await?;
-        let conn = gated_trx.get(authz.none());
-        let current: ProjectDB = conn.scd2().fetch_one(&param.project).await?;
-        let _grant = authz
-            .require::<Project, ManageProject>(conn, &ctx, &current.project_id)
-            .await?;
-        update_project_validate(&update)?;
+    let mut gated_trx = in_project.lock_project().begin().await?;
+    let conn = gated_trx.get(authz.none());
+    let current: ProjectDB = conn.scd2().fetch_one(&current.project_id).await?;
+    let _grant = authz
+        .require::<Project, ManageProject>(conn, &ctx, &current.project_id)
+        .await?;
 
-        // A rename to a name already taken by another project reports a clean
-        // "already exists" error, here or from the writes when a concurrent
-        // create or rename takes it after the checks.
-        assert_project_rename_available(conn, &update, &current).await?;
-        assert_project_roles_rename_available(conn, &update, &current).await?;
+    // A rename to a name already taken by another project reports a clean
+    // "already exists" error, here or from the writes when a concurrent
+    // create or rename takes it after the checks.
+    assert_project_rename_available(conn, &update, &current).await?;
+    assert_project_roles_rename_available(conn, &update, &current).await?;
 
-        let current_id = current.project_id;
-        let at = gated_trx.locked_at();
-        let conn = gated_trx.get(authz.none());
-        conn.scd2()
-            .open(&current.updated(&update, &ctx), at)
-            .await
-            .map_err(SqlError::already_exists)?;
-        // Keep the derived per-project roles in step with the rename. They are
-        // written after the project row, as a delete closes it before dropping
-        // them: a rename racing a delete serializes on the project row instead
-        // of deadlocking on its roles.
-        rename_project_roles(conn, &ctx, &current_id, &update, &current).await?;
+    let current_id = current.project_id;
+    let at = gated_trx.locked_at();
+    let conn = gated_trx.get(authz.none());
+    conn.scd2()
+        .open(&current.updated(&update, &ctx), at)
+        .await
+        .map_err(SqlError::already_exists)?;
+    // Keep the derived per-project roles in step with the rename. They are
+    // written after the project row, as a delete closes it before dropping
+    // them: a rename racing a delete serializes on the project row instead
+    // of deadlocking on its roles.
+    rename_project_roles(conn, &ctx, &current_id, &update, &current).await?;
 
-        let with_names: ProjectDBWithNames = conn.scd2().fetch_one(&current_id).await?;
-        let read = ProjectRead::from_dao(with_names)?;
-        gated_trx.commit().await?;
-        Ok(read)
-    })
-    .await
+    let with_names: ProjectDBWithNames = conn.scd2().fetch_one(&current_id).await?;
+    let read = ProjectRead::from_dao(with_names)?;
+    gated_trx.commit().await?;
+    Ok(read)
 }
 
 /// Validate that an update request actually changes at least one field —

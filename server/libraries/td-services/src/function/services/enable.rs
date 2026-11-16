@@ -10,7 +10,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
-use td_database::access::{DbPool, InProject, retrying};
+use td_database::access::{DbPool, InProject};
 use td_error::TdError;
 use td_execution::{Concerns, ProjectWakes};
 use td_objects::dxo::collection::{CollectionDB, CollectionParam};
@@ -30,50 +30,46 @@ async fn enable_function(
 ) -> Result<Function, TdError> {
     let (project, request) = request.into_parts();
     let (ctx, (collection_param, function_param), enable) = request.into_parts();
-    let read = retrying(|attempt| async {
-        let mut gated_trx = db.lock_project().begin(attempt).await?;
-        let grant = authz
-            .require::<Project, DevelopProject>(&mut gated_trx, &ctx, &project)
-            .await?;
-        let at = gated_trx.locked_at();
-        let conn = gated_trx.get(grant);
-        let topology_at = conn.topology().bump(&project, at).await?;
+    let mut gated_trx = db.lock_project().begin().await?;
+    let grant = authz
+        .require::<Project, DevelopProject>(&mut gated_trx, &ctx, &project)
+        .await?;
+    let at = gated_trx.locked_at();
+    let conn = gated_trx.get(grant);
+    let topology_at = conn.topology().bump(&project, at).await?;
 
-        let _: CollectionDB = conn.scd2().fetch_one(&collection_param.collection).await?;
+    let _: CollectionDB = conn.scd2().fetch_one(&collection_param.collection).await?;
 
-        // Before-update ids: the function id does not change, the function
-        // version id does.
-        let collection_id = resolve_collection_id(conn, &collection_param.collection).await?;
-        let current: FunctionDBWithNames = conn
-            .scd2()
-            .fetch_one(and!(&collection_id, &function_param.function))
-            .await?;
-
-        ensure_user_managed_now(conn, &current).await?;
-
-        let previous: FunctionDB = conn.timeline().fetch_one(&current.id).await?;
-        let function = previous.re_registered(&ctx, enable.enabled);
-        conn.scd2().open(&function, topology_at).await?;
-
-        let previous_version_id = Some(current.id.clone());
-        let no_workers: Option<HashMap<WorkerTypeDto, WorkerConfig>> = None;
-        register_workers(conn, &function, &previous_version_id, &no_workers, at).await?;
-
-        cascade_enabled(
-            conn,
-            &ctx,
-            &current.function_id,
-            enable.enabled,
-            topology_at,
-        )
+    // Before-update ids: the function id does not change, the function
+    // version id does.
+    let collection_id = resolve_collection_id(conn, &collection_param.collection).await?;
+    let current: FunctionDBWithNames = conn
+        .scd2()
+        .fetch_one(and!(&collection_id, &function_param.function))
         .await?;
 
-        let with_names: FunctionDBWithNames = conn.timeline().fetch_one(&function.id).await?;
-        let read = Function::from_dao(with_names)?;
-        gated_trx.commit().await?;
-        Ok(read)
-    })
+    ensure_user_managed_now(conn, &current).await?;
+
+    let previous: FunctionDB = conn.timeline().fetch_one(&current.id).await?;
+    let function = previous.re_registered(&ctx, enable.enabled);
+    conn.scd2().open(&function, topology_at).await?;
+
+    let previous_version_id = Some(current.id.clone());
+    let no_workers: Option<HashMap<WorkerTypeDto, WorkerConfig>> = None;
+    register_workers(conn, &function, &previous_version_id, &no_workers, at).await?;
+
+    cascade_enabled(
+        conn,
+        &ctx,
+        &current.function_id,
+        enable.enabled,
+        topology_at,
+    )
     .await?;
+
+    let with_names: FunctionDBWithNames = conn.timeline().fetch_one(&function.id).await?;
+    let read = Function::from_dao(with_names)?;
+    gated_trx.commit().await?;
 
     // Wake the dispatcher so worker state changes (cron Stop/Start) are picked
     // up immediately.

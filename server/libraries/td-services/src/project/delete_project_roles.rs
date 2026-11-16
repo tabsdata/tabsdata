@@ -21,14 +21,13 @@
 //! `users_roles.role_id` are likewise `ON DELETE RESTRICT`, so those rows are
 //! deleted before the role rows.
 
-use std::cmp::Reverse;
 use td_database::access::{DbScope, WriteMode};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::TdError;
 use td_objects::dxo::permission::PermissionDB;
 use td_objects::dxo::role::RoleDB;
 use td_objects::dxo::user_role::UserRoleDB;
-use td_objects::types::basic::ProjectId;
+use td_objects::types::basic::{ProjectId, RoleId};
 use td_queries::Queries;
 
 pub async fn delete_project_roles<S: DbScope, M: WriteMode>(
@@ -39,21 +38,16 @@ pub async fn delete_project_roles<S: DbScope, M: WriteMode>(
     // is keyed on `Option<ProjectId>` (the column's registered type), so match
     // it with `Some(project_id)` rather than the bare id.
     let by_project: Option<ProjectId> = Some(*project_id);
-    let mut roles: Vec<RoleDB> = conn.fetch_all::<RoleDB>(by_project).await?;
-    // Role id descending, as a user delete takes its memberships: two deletes
-    // locking the same memberships in opposite orders deadlock.
-    roles.sort_unstable_by_key(|role| Reverse(role.id));
-
-    // Drop the dependent rows first (FK `ON DELETE RESTRICT`), per role.
-    for role in &roles {
-        conn.delete::<PermissionDB>(role.id).await?;
-        conn.delete::<UserRoleDB>(role.id).await?;
+    let roles: Vec<RoleDB> = conn.for_update().fetch_all(by_project).await?;
+    if roles.is_empty() {
+        return Ok(());
     }
+    let ids: Vec<RoleId> = roles.iter().map(|role| role.id).collect();
 
-    // Then the role rows themselves.
-    if !roles.is_empty() {
-        conn.delete::<RoleDB>(by_project).await?;
-    }
-
+    // Drop the dependent rows first (FK `ON DELETE RESTRICT`), then the role
+    // rows themselves.
+    conn.chunked().delete::<PermissionDB>(&ids).await?;
+    conn.chunked().delete::<UserRoleDB>(&ids).await?;
+    conn.delete::<RoleDB>(by_project).await?;
     Ok(())
 }

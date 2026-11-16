@@ -30,9 +30,8 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
 use td_bridge::BridgeProviderHandle;
-use td_database::access::SeesProjectRows;
 use td_database::access::{
-    AccessMode, DbPool, Holds, InProject, LockInstant, ProjectLock, retrying,
+    AccessMode, DbPool, Holds, InProject, LockInstant, ProjectLock, SeesProjectRows,
 };
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::TdError;
@@ -85,13 +84,13 @@ async fn update_collection(
     }
 
     // 3. update (short TX).
-    let updated = retrying(|attempt| async {
-        let mut trx = db.lock_project().begin(attempt).await?;
+    let updated = async {
+        let mut trx = db.lock_project().begin().await?;
         let at = trx.locked_at();
         let read = apply_collection_update(trx.get(grant), &ctx, at, &plan).await?;
         trx.commit().await?;
         Ok(read)
-    })
+    }
     .await;
     if let Some(rename) = &plan.rename
         && let Err(reconcile) = reconcile_stored_connection(

@@ -7,7 +7,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageAccess, System, SystemEntity};
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
 use td_objects::FromDao;
 use td_objects::dxo::crudl::CreateRequest;
@@ -26,29 +26,26 @@ async fn create_user_role(
     request: CreateRequest<UserRoleCreate, RoleParam>,
 ) -> Result<UserRole, TdError> {
     let (ctx, param, create) = request.into_parts();
-    retrying(|attempt| async {
-        let mut trx = db.begin(attempt).await?;
-        let grant = authz
-            .require::<System, ManageAccess>(&mut trx, &ctx, &SystemEntity)
-            .await?;
-        let conn = trx.get(grant);
+    let mut trx = db.begin().await?;
+    let grant = authz
+        .require::<System, ManageAccess>(&mut trx, &ctx, &SystemEntity)
+        .await?;
+    let conn = trx.get(grant);
 
-        let role: RoleDB = conn.fetch_one(&param.role).await?;
+    let role: RoleDB = conn.fetch_one(&param.role).await?;
 
-        let user: UserDB = conn.fetch_one(&create.user).await?;
-        assert_user_is_not_system(&user)?;
+    let user: UserDB = conn.fetch_one(&create.user).await?;
+    assert_user_is_not_system(&user)?;
 
-        let user_role = UserRoleDB::new(user.id, role.id, &ctx, Fixed::FALSE);
-        conn.insert(&user_role)
-            .await
-            .map_err(SqlError::already_exists)?;
+    let user_role = UserRoleDB::new(user.id, role.id, &ctx, Fixed::FALSE);
+    conn.insert(&user_role)
+        .await
+        .map_err(SqlError::already_exists)?;
 
-        let with_names: UserRoleDBWithNames = conn.fetch_one(&user_role.id).await?;
-        let read = UserRole::from_dao(with_names)?;
-        trx.commit().await?;
-        Ok(read)
-    })
-    .await
+    let with_names: UserRoleDBWithNames = conn.fetch_one(&user_role.id).await?;
+    let read = UserRole::from_dao(with_names)?;
+    trx.commit().await?;
+    Ok(read)
 }
 
 #[cfg(test)]

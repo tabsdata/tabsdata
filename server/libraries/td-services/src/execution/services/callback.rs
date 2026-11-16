@@ -10,9 +10,7 @@ use ta_services::ctx_service::ReqCtx;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
-use td_database::access::{
-    AcrossProjects, DbPool, Holds, InProject, LockInstant, ProjectLock, retrying,
-};
+use td_database::access::{AcrossProjects, DbPool, Holds, InProject, LockInstant, ProjectLock};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_database::pool::SystemPool;
 use td_error::{ApiError, TdError, api_error};
@@ -57,9 +55,9 @@ async fn execution_callback(
         ));
     }
     let db = db.in_project(&worker.project_id);
-    let ((outcome, applied_run), recorded) = retrying(|attempt| async {
+    let ((outcome, applied_run), recorded) = async {
         let mut recorded = ReqCtx::default();
-        let mut trx = db.lock_project().begin(attempt).await?;
+        let mut trx = db.lock_project().begin().await?;
         let at = trx.locked_at();
         let conn = trx.get(grant);
         let physical_run: PhysicalFunctionRunDB =
@@ -83,8 +81,8 @@ async fn execution_callback(
         if outcome.0 == CallbackOutcome::Applied {
             trx.commit().await?;
         }
-        Ok((outcome, recorded))
-    })
+        Ok::<_, TdError>((outcome, recorded))
+    }
     .await?;
     msgs.merge(recorded);
 

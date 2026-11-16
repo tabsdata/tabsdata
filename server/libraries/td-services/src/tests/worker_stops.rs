@@ -16,7 +16,6 @@ use td_bridge::messaging::{CronRequest, OrchestratorMessagePayload};
 use td_bridge::test::TestBridgeProvider;
 use td_common::execution_status::WorkerCallbackStatus;
 use td_common::status::ExitStatus;
-use td_database::access::Attempt;
 use td_database::access::{
     AcrossProjects, DbPool, GatedConnection, Grant, InProject, ProjectLock, RW,
 };
@@ -346,7 +345,7 @@ async fn test_function_update_stops_a_trigger_the_tick_is_claiming(
     let mut tick: GatedConnection<RW<ProjectLock>, InProject> =
         DbPool::in_project(&pools, &p.project_id)
             .lock_project()
-            .begin(Attempt::unretried())
+            .begin()
             .await?;
     let conn = tick.get(Grant::asserted("request tick held open"));
     let claimed: Vec<WorkerDB> = conn

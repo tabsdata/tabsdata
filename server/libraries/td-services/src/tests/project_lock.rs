@@ -5,7 +5,6 @@
 //! The project's lock bounds its own wait and nothing else, and waiting on one
 //! project never holds up another.
 
-use td_database::access::Attempt;
 use td_database::access::{
     AccessMode, AcrossProjects, DbPool, GatedConnection, Grant, InProject, ProjectLock, RW,
 };
@@ -41,12 +40,12 @@ async fn test_project_lock_bounds_only_its_own_wait(db: TdPool) -> Result<(), Td
     let p = db.seed().test_project().await?;
     let project = DbPool::in_project(&pools(&db), &p.project_id);
 
-    let mut plain = project.begin(Attempt::unretried()).await?;
+    let mut plain = project.begin().await?;
     let default = lock_timeout(&mut plain).await;
     plain.commit().await?;
 
     let mut held: GatedConnection<RW<ProjectLock>, InProject> =
-        project.lock_project().begin(Attempt::unretried()).await?;
+        project.lock_project().begin().await?;
     assert_eq!(lock_timeout(&mut held).await, default);
     held.commit().await
 }
@@ -64,16 +63,11 @@ async fn test_waiting_on_one_project_does_not_starve_another(db: TdPool) -> Resu
         .await?;
     let idle = DbPool::in_project(&pools(&db), &idle_project.project_id);
 
-    let held: GatedConnection<RW<ProjectLock>, InProject> =
-        busy.lock_project().begin(Attempt::unretried()).await?;
-    let mut queued = Box::pin(busy.lock_project().begin(Attempt::unretried()));
+    let held: GatedConnection<RW<ProjectLock>, InProject> = busy.lock_project().begin().await?;
+    let mut queued = Box::pin(busy.lock_project().begin());
     assert!(poll_once(&mut queued).await.is_pending());
 
-    idle.lock_project()
-        .begin(Attempt::unretried())
-        .await?
-        .commit()
-        .await?;
+    idle.lock_project().begin().await?.commit().await?;
     held.commit().await?;
     queued.await?.commit().await
 }
@@ -87,8 +81,8 @@ async fn test_a_locked_unit_holds_the_project_lock_until_it_ends(
     let p = db.seed().test_project().await?;
     let project = DbPool::in_project(&pools(&db), &p.project_id);
 
-    let held = project.lock_project().begin(Attempt::unretried()).await?;
-    let mut waiting = Box::pin(project.lock_project().begin(Attempt::unretried()));
+    let held = project.lock_project().begin().await?;
+    let mut waiting = Box::pin(project.lock_project().begin());
     assert!(
         poll_once(&mut waiting).await.is_pending(),
         "a locked unit opened while the lock was held"
@@ -96,7 +90,7 @@ async fn test_a_locked_unit_holds_the_project_lock_until_it_ends(
     held.commit().await?;
 
     let dropped = waiting.await?;
-    let mut next = Box::pin(project.lock_project().begin(Attempt::unretried()));
+    let mut next = Box::pin(project.lock_project().begin());
     assert!(poll_once(&mut next).await.is_pending());
     drop(dropped);
     next.await?.commit().await
@@ -114,7 +108,7 @@ async fn test_a_locked_unit_reads_the_last_holders_commit(db: TdPool) -> Result<
         .await?;
     let project = DbPool::in_project(&pools(&db), &p.project_id);
 
-    let mut held = project.lock_project().begin(Attempt::unretried()).await?;
+    let mut held = project.lock_project().begin().await?;
     let admin = RequestContext::with(AccessTokenId::default(), UserId::admin());
     let renamed = CollectionUpdate {
         name: Some(CollectionName::try_from("c_after")?),
@@ -126,7 +120,7 @@ async fn test_a_locked_unit_reads_the_last_holders_commit(db: TdPool) -> Result<
         .open(&c.updated(&renamed, &admin), seed_instant())
         .await?;
 
-    let mut queued = Box::pin(project.lock_project().begin(Attempt::unretried()));
+    let mut queued = Box::pin(project.lock_project().begin());
     assert!(poll_once(&mut queued).await.is_pending());
     held.commit().await?;
 

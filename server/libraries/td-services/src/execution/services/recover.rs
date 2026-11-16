@@ -13,7 +13,7 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
 use td_bridge::BridgeProviderHandle;
-use td_database::access::{AcrossProjects, DbPool, retrying};
+use td_database::access::{AcrossProjects, DbPool};
 use td_error::TdError;
 use td_execution::{Concerns, ProjectWakes};
 use td_objects::dxo::crudl::UpdateRequest;
@@ -45,29 +45,21 @@ async fn execution_recover(
             .await?;
         (project, grant)
     };
-    let (stops, recorded) = retrying(|attempt| async {
-        let mut recorded = ReqCtx::default();
-        let mut trx = db
-            .in_project(&project)
-            .lock_project()
-            .begin(attempt)
-            .await?;
-        let at = trx.locked_at();
-        let conn = trx.get(grant);
-        let lfrs: Vec<LogicalFunctionRunDB> = conn.fetch_all(&execution_id).await?;
-        let stops = abandon_requested_physical_runs(conn, at, &lfrs).await?;
-        update_function_run_status(
-            &mut recorded,
-            conn,
-            &lfrs,
-            LogicalFunctionRunStatus::ReScheduled,
-        )
-        .await?;
-        reset_recoveries(conn, &lfrs).await?;
-        trx.commit().await?;
-        Ok((stops, recorded))
-    })
+    let mut recorded = ReqCtx::default();
+    let mut trx = db.in_project(&project).lock_project().begin().await?;
+    let at = trx.locked_at();
+    let conn = trx.get(grant);
+    let lfrs: Vec<LogicalFunctionRunDB> = conn.fetch_all(&execution_id).await?;
+    let stops = abandon_requested_physical_runs(conn, at, &lfrs).await?;
+    update_function_run_status(
+        &mut recorded,
+        conn,
+        &lfrs,
+        LogicalFunctionRunStatus::ReScheduled,
+    )
     .await?;
+    reset_recoveries(conn, &lfrs).await?;
+    trx.commit().await?;
     msgs.merge(recorded);
     stop_function_workers(&bridge, stops).await;
 

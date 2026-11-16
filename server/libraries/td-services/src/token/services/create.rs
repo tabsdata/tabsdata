@@ -7,7 +7,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{SelfUser, User};
-use td_database::access::{DbPool, Global, retrying, unique_violation_on};
+use td_database::access::{DbPool, Global, unique_violation_on};
 use td_error::{ApiError, TdError, api_error};
 use td_objects::dxo::crudl::CreateRequest;
 use td_objects::dxo::service_token::{ServiceTokenDB, TokenCreate, TokenCreated, TokenSlotParam};
@@ -44,17 +44,16 @@ async fn create_service_token(
     )?;
 
     // The slot's unique index refuses a taken slot, a concurrent create's
-    // included: reading the slot first would turn that refusal into a
-    // serialization failure.
-    let inserted = retrying(|attempt| async {
-        let mut trx = db.begin(attempt).await?;
+    // included.
+    let inserted = async {
+        let mut trx = db.begin().await?;
         let grant = authz
             .require::<User, SelfUser>(&mut trx, &ctx, &ctx.user_id)
             .await?;
         trx.get(grant).insert(&row).await?;
         trx.commit().await?;
         Ok(())
-    })
+    }
     .await;
     match inserted {
         Err(e) if unique_violation_on(&e, SLOT_INDEX) => Err(occupied(&row.slot))?,

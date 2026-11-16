@@ -10,12 +10,9 @@
 use crate::Services;
 use crate::project::delete_project_roles::delete_project_roles;
 use crate::project::rename_project_roles::rename_project_roles;
+use crate::tests::fixtures::{assert_blocking, assert_queued_on_lock, global_gate, project_gate};
 use std::str::FromStr;
-use std::time::Duration;
-use td_database::access::Attempt;
-use td_database::access::{AcrossProjects, DbPool, Grant};
-use td_database::connection::PgConnectionExt;
-use td_database::domain::DomainPools;
+use td_database::access::Grant;
 use td_database::pool::TdPool;
 use td_database::pool::scoped::ScopedExt;
 use td_error::TdError;
@@ -28,17 +25,14 @@ use td_objects::types::basic::{
     ProjectIdName, ProjectName, UserEnabled, UserId, UserIdName, UserName,
 };
 use td_queries::Queries;
-use td_queries::test_utils::SeedEntry;
-use td_queries::test_utils::probes::wait_until_queued_on_lock;
+use td_queries::test_utils::{SeedEntry, assert_consistent};
 use td_security::config::PasswordHashingConfig;
-
-const BLOCKED_WITHIN: Duration = Duration::from_secs(10);
 
 fn admin() -> RequestContext {
     RequestContext::with(AccessTokenId::default(), UserId::admin())
 }
 
-/// A description-only update of P waits on the topology version a concurrent
+/// A description-only update of P waits on the project lock a concurrent
 /// delete of P holds. Once the delete commits, the update must not reopen P's
 /// closed timeline: the name must be free for a new project.
 #[td_test::test(db)]
@@ -58,18 +52,12 @@ async fn test_description_update_racing_delete_keeps_the_project_deleted(
         .await?
         .data;
 
-    let pools =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
-    let mut gate = DbPool::in_project(&pools, &p.project_id)
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await?;
+    let (mut gate, at) = project_gate(&db, p.project_id).await?;
     delete_project_roles(
         gate.get(Grant::asserted("project delete held open")),
         &p.project_id,
     )
     .await?;
-    let at = gate.locked_at();
     let conn = gate.get(Grant::asserted("project delete held open"));
     conn.scd2().close::<ProjectDB>(&p.project_id, at).await?;
 
@@ -85,21 +73,19 @@ async fn test_description_update_racing_delete_keeps_the_project_deleted(
     );
     let services = Services::with_defaults(db.clone());
     let racing = tokio::spawn(async move { services.update_project(update).await });
-    assert!(
-        wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
-        "the update never waited on the delete"
-    );
+    assert_queued_on_lock(&p.project_id, "the update").await;
     gate.commit().await?;
     let _ = racing.await.expect("update task");
 
     let recreate = admin().create((), project("recreated")?);
     Services::with_defaults(db.clone())
         .create_project(recreate)
-        .await
-        .map(|_| ())
+        .await?;
+    assert_consistent(&db, false).await;
+    Ok(())
 }
 
-/// A description-only update of P waits on the topology version a concurrent
+/// A description-only update of P waits on the project lock a concurrent
 /// rename of P holds. Once the rename commits, the update must not revert P's
 /// name.
 #[td_test::test(db)]
@@ -119,12 +105,7 @@ async fn test_description_update_racing_rename_keeps_the_new_name(
         .await?
         .data;
 
-    let pools =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
-    let mut gate = DbPool::in_project(&pools, &p.project_id)
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await?;
+    let (mut gate, at) = project_gate(&db, p.project_id).await?;
     let conn = gate.get(Grant::asserted("project rename held open"));
     let current: ProjectDB = conn.scd2().fetch_one(&p.project_id).await?;
     let rename = ProjectUpdate {
@@ -133,7 +114,6 @@ async fn test_description_update_racing_rename_keeps_the_new_name(
         secrets: None,
     };
     rename_project_roles(conn, &admin(), &p.project_id, &rename, &current).await?;
-    let at = gate.locked_at();
     let conn = gate.get(Grant::asserted("project rename held open"));
     conn.scd2()
         .open(&current.updated(&rename, &admin()), at)
@@ -151,15 +131,13 @@ async fn test_description_update_racing_rename_keeps_the_new_name(
     );
     let services = Services::with_defaults(db.clone());
     let racing = tokio::spawn(async move { services.update_project(update).await });
-    assert!(
-        wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
-        "the update never waited on the rename"
-    );
+    assert_queued_on_lock(&p.project_id, "the update").await;
     gate.commit().await?;
     let _ = racing.await.expect("update task");
 
     let after: ProjectDB = db.scd2().fetch_one(&p.project_id).await?;
     assert_eq!(after.name, ProjectName::try_from("p_after")?);
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -173,9 +151,7 @@ async fn test_self_edit_racing_disable_keeps_the_user_disabled(db: TdPool) -> Re
         .user(&UserName::try_from("u_race")?, &UserEnabled::TRUE)
         .await?;
 
-    let pools =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
-    let mut gate = pools.begin(Attempt::unretried()).await?;
+    let mut gate = global_gate(&db).await?;
     let conn = gate.get(Grant::asserted("user disable held open"));
     let disable = UserUpdate {
         full_name: None,
@@ -199,23 +175,18 @@ async fn test_self_edit_racing_disable_keeps_the_user_disabled(db: TdPool) -> Re
     );
     let services = Services::with_defaults(db.clone());
     let racing = tokio::spawn(async move { services.update_user(edit).await });
-    assert!(
-        gate.get(Grant::asserted("blocking probe"))
-            .wait_until_blocking(1, BLOCKED_WITHIN)
-            .await
-            .expect("blocking probe"),
-        "the edit never waited on the disable"
-    );
+    assert_blocking(&mut gate, "the edit").await;
     gate.commit().await?;
     let _ = racing.await.expect("edit task");
 
     let after: UserDB = db.fetch_one(&user.id).await?;
     assert_eq!(after.enabled, UserEnabled::FALSE, "the disable must stick");
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
 /// A description update of collection C resolves C, then waits on the
-/// topology version a concurrent rename of C holds. Once the rename commits,
+/// project lock a concurrent rename of C holds. Once the rename commits,
 /// the update must not revert C's name.
 #[td_test::test(db)]
 async fn test_collection_description_update_racing_rename_keeps_the_new_name(
@@ -228,13 +199,7 @@ async fn test_collection_description_update_racing_rename_keeps_the_new_name(
         .collection(&CollectionName::try_from("c_before")?, &UserId::admin())
         .await?;
 
-    let pools =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
-    let mut gate = DbPool::in_project(&pools, &p.project_id)
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await?;
-    let at = gate.locked_at();
+    let (mut gate, at) = project_gate(&db, p.project_id).await?;
     let conn = gate.get(Grant::asserted("collection rename held open"));
     let renamed = CollectionUpdate {
         name: Some(CollectionName::try_from("c_after")?),
@@ -257,14 +222,16 @@ async fn test_collection_description_update_racing_rename_keeps_the_new_name(
         .in_project(p.project_id);
     let services = Services::with_defaults(db.clone());
     let racing = tokio::spawn(async move { services.update_collection(update).await });
-    assert!(
-        wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
-        "the update never waited on the rename"
-    );
+    assert_queued_on_lock(&p.project_id, "the update").await;
     gate.commit().await?;
-    let _ = racing.await.expect("update task");
+    racing.await.expect("update task")?;
 
     let after: CollectionDB = db.scd2().fetch_one(&c.collection_id).await?;
     assert_eq!(after.name, CollectionName::try_from("c_after")?);
+    assert_eq!(
+        after.description,
+        Description::try_from("described while renamed")?
+    );
+    assert_consistent(&db, false).await;
     Ok(())
 }

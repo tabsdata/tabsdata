@@ -6,7 +6,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageRoles, System, SystemEntity};
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
 use td_objects::FromDao;
 use td_objects::dxo::crudl::CreateRequest;
@@ -21,22 +21,19 @@ async fn create_role(
     request: CreateRequest<RoleCreate>,
 ) -> Result<Role, TdError> {
     let (ctx, _, create) = request.into_parts();
-    retrying(|attempt| async {
-        let mut trx = db.begin(attempt).await?;
-        let grant = authz
-            .require::<System, ManageRoles>(&mut trx, &ctx, &SystemEntity)
-            .await?;
-        let conn = trx.get(grant);
+    let mut trx = db.begin().await?;
+    let grant = authz
+        .require::<System, ManageRoles>(&mut trx, &ctx, &SystemEntity)
+        .await?;
+    let conn = trx.get(grant);
 
-        let role = create.clone().to_dao(&ctx);
-        conn.insert(&role).await.map_err(SqlError::already_exists)?;
+    let role = create.clone().to_dao(&ctx);
+    conn.insert(&role).await.map_err(SqlError::already_exists)?;
 
-        let with_names: RoleDBWithNames = conn.fetch_one(&role.id).await?;
-        let read = Role::from_dao(with_names)?;
-        trx.commit().await?;
-        Ok(read)
-    })
-    .await
+    let with_names: RoleDBWithNames = conn.fetch_one(&role.id).await?;
+    let read = Role::from_dao(with_names)?;
+    trx.commit().await?;
+    Ok(read)
 }
 
 #[cfg(test)]

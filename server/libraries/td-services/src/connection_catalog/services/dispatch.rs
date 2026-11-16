@@ -17,7 +17,7 @@ use td_bridge::messaging::{OrchestratorMessagePayload, ProbeRequest, ProbeStartR
 use td_bridge::{BridgeProviderHandle, Orchestrator};
 use td_database::access::{
     AccessMode, AcrossProjects, DbPool, Grant, Holds, InProject, ProjectLock, SeesProjectRows,
-    retrying, unique_violation_on,
+    unique_violation_on,
 };
 use td_database::domain::{Apiserver, DomainConnection};
 use td_database::pool::{ServingPool, SystemPool};
@@ -68,59 +68,48 @@ async fn dispatch_connection_probes(
     let mut timed_out = 0;
     for project in &projects {
         let in_project = db.in_project(project);
-        timed_out += retrying(|attempt| async {
-            let mut trx = in_project.lock_project().begin(attempt).await?;
-            let conn = trx.get(grant);
-            conn.update(
-                &ProbeResultPurgeDB::default(),
-                SampleResultsExpired {
-                    at: Expires::from(now),
-                },
-            )
-            .await?;
-            conn.delete::<ConnectionProbeDB>(EndedBefore {
-                at: Ended::from(shifted(&now, RETENTION, false)),
-            })
-            .await?;
-            let mut timed_out = 0;
-            for kind in [ProbeKind::Check, ProbeKind::Metadata, ProbeKind::Sample] {
-                timed_out += conn
-                    .update(
-                        &ended(ProbeStatus::Timeout, "no outcome reported in time", &now),
-                        RunningOverdue {
-                            kind,
-                            started_before: Started::from(shifted(
-                                &now,
-                                running_deadline(kind),
-                                false,
-                            )),
-                        },
-                    )
-                    .await?
-                    .rows_affected();
-            }
+        let mut trx = in_project.lock_project().begin().await?;
+        let conn = trx.get(grant);
+        conn.update(
+            &ProbeResultPurgeDB::default(),
+            SampleResultsExpired {
+                at: Expires::from(now),
+            },
+        )
+        .await?;
+        conn.delete::<ConnectionProbeDB>(EndedBefore {
+            at: Ended::from(shifted(&now, RETENTION, false)),
+        })
+        .await?;
+        for kind in [ProbeKind::Check, ProbeKind::Metadata, ProbeKind::Sample] {
             timed_out += conn
                 .update(
-                    &ended(ProbeStatus::Timeout, "never started within the caps", &now),
-                    QueuedOverdue {
-                        requested_before: ProbeRequestedOn::try_from(shifted(
-                            &now, MAX_QUEUED, false,
-                        ))?,
+                    &ended(ProbeStatus::Timeout, "no outcome reported in time", &now),
+                    RunningOverdue {
+                        kind,
+                        started_before: Started::from(shifted(&now, running_deadline(kind), false)),
                     },
                 )
                 .await?
                 .rows_affected();
-            conn.update(
-                &ProbeRequeueUpdateDB::default(),
-                UndeliveredOverdue {
-                    started_before: Started::from(shifted(&now, DELIVERY_GRACE, false)),
+        }
+        timed_out += conn
+            .update(
+                &ended(ProbeStatus::Timeout, "never started within the caps", &now),
+                QueuedOverdue {
+                    requested_before: ProbeRequestedOn::try_from(shifted(&now, MAX_QUEUED, false))?,
                 },
             )
-            .await?;
-            trx.commit().await?;
-            Ok(timed_out)
-        })
+            .await?
+            .rows_affected();
+        conn.update(
+            &ProbeRequeueUpdateDB::default(),
+            UndeliveredOverdue {
+                started_before: Started::from(shifted(&now, DELIVERY_GRACE, false)),
+            },
+        )
         .await?;
+        trx.commit().await?;
     }
 
     let kubernetes = matches!(bridge.orchestrator(), Orchestrator::Kubernetes);
@@ -156,13 +145,10 @@ async fn dispatch_connection_probes(
     let mut refused = 0;
     for (project, chosen) in by_project {
         let in_project = db.in_project(&project);
-        let (claimed, refused_here) = retrying(|attempt| async {
-            let mut trx = in_project.lock_project().begin(attempt).await?;
-            let claimed = claim(trx.get(grant), &bridge, &internal_api, &chosen, &now).await?;
-            trx.commit().await?;
-            Ok(claimed)
-        })
-        .await?;
+        let mut trx = in_project.lock_project().begin().await?;
+        let (claimed, refused_here) =
+            claim(trx.get(grant), &bridge, &internal_api, &chosen, &now).await?;
+        trx.commit().await?;
         messages.extend(claimed);
         refused += refused_here;
     }
@@ -198,7 +184,7 @@ async fn claim<M: Holds<ProjectLock>>(
 ) -> Result<(Vec<(ProjectId, ProbeId, ProbeMessage)>, usize), TdError> {
     let queued: Vec<ConnectionProbeDB> = conn
         .for_update()
-        .claim_all(ConnectionProbeDB::queued())
+        .fetch_all(ConnectionProbeDB::queued())
         .await?;
     let mut messages = Vec::new();
     let mut refused = 0;
@@ -457,8 +443,8 @@ async fn queue_refreshes<P: ServingPool>(
     let mut queued = 0;
     for catalog in &due {
         let in_project = db.in_project(&catalog.project_id);
-        let inserted = retrying(|attempt| async {
-            let mut trx = in_project.lock_project().begin(attempt).await?;
+        let inserted = async {
+            let mut trx = in_project.lock_project().begin().await?;
             trx.get(grant)
                 .insert(&ConnectionProbeInsertDB {
                     id: ProbeId::default(),
@@ -478,7 +464,7 @@ async fn queue_refreshes<P: ServingPool>(
                 .await?;
             trx.commit().await?;
             Ok(())
-        })
+        }
         .await;
         match inserted {
             Ok(()) => queued += 1,
@@ -501,28 +487,25 @@ async fn settle_delivery<P: ServingPool>(
     delivered: bool,
 ) -> Result<(), TdError> {
     let db = db.in_project(project);
-    retrying(|attempt| async {
-        let mut trx = db.lock_project().begin(attempt).await?;
-        let conn = trx.get(grant);
-        if delivered {
-            conn.update(
-                &ProbeDeliveredUpdateDB {
-                    dispatched_on: Dispatched::from(AtTime::now()),
-                },
-                ConnectionProbeDB::running_of(probe),
-            )
-            .await?;
-        } else {
-            conn.update(
-                &ProbeRequeueUpdateDB::default(),
-                ConnectionProbeDB::running_of(probe),
-            )
-            .await?;
-        }
-        trx.commit().await?;
-        Ok(())
-    })
-    .await
+    let mut trx = db.lock_project().begin().await?;
+    let conn = trx.get(grant);
+    if delivered {
+        conn.update(
+            &ProbeDeliveredUpdateDB {
+                dispatched_on: Dispatched::from(AtTime::now()),
+            },
+            ConnectionProbeDB::running_of(probe),
+        )
+        .await?;
+    } else {
+        conn.update(
+            &ProbeRequeueUpdateDB::default(),
+            ConnectionProbeDB::running_of(probe),
+        )
+        .await?;
+    }
+    trx.commit().await?;
+    Ok(())
 }
 
 fn ended(status: ProbeStatus, message: &str, now: &AtTime) -> ProbeEndUpdateDB {

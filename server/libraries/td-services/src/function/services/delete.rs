@@ -9,7 +9,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
-use td_database::access::{DbPool, InProject, retrying};
+use td_database::access::{DbPool, InProject};
 use td_error::TdError;
 use td_execution::{Concerns, ProjectWakes};
 use td_objects::and;
@@ -29,34 +29,31 @@ async fn delete_function(
 ) -> Result<(), TdError> {
     let (project, request) = request.into_parts();
     let (ctx, (collection_param, function_param)) = request.into_parts();
-    retrying(|attempt| async {
-        let mut gated_trx = db.lock_project().begin(attempt).await?;
-        let grant = authz
-            .require::<Project, DevelopProject>(&mut gated_trx, &ctx, &project)
-            .await?;
-        let at = gated_trx.locked_at();
-        let conn = gated_trx.get(grant);
-        let topology_at = conn.topology().bump(&project, at).await?;
+    let mut gated_trx = db.lock_project().begin().await?;
+    let grant = authz
+        .require::<Project, DevelopProject>(&mut gated_trx, &ctx, &project)
+        .await?;
+    let at = gated_trx.locked_at();
+    let conn = gated_trx.get(grant);
+    let topology_at = conn.topology().bump(&project, at).await?;
 
-        let collection_id_name = &collection_param.collection;
-        let collection: CollectionDB = conn.scd2().fetch_one(collection_id_name).await?;
+    let collection_id_name = &collection_param.collection;
+    let collection: CollectionDB = conn.scd2().fetch_one(collection_id_name).await?;
 
-        let current: FunctionDBWithNames = conn
-            .scd2()
-            .fetch_one(and!(&collection.collection_id, &function_param.function))
-            .await?;
+    let current: FunctionDBWithNames = conn
+        .scd2()
+        .fetch_one(and!(&collection.collection_id, &function_param.function))
+        .await?;
 
-        ensure_user_managed_now(conn, &current).await?;
+    ensure_user_managed_now(conn, &current).await?;
 
-        let children: Vec<FunctionId> = children_of(conn, current.function_id).await?;
-        let children: Vec<FunctionDB> = conn.scd2().chunked().fetch_all(&children, ()).await?;
-        for child in &children {
-            delete_one(conn, &ctx, child, topology_at).await?;
-        }
-        delete_one(conn, &ctx, &current, topology_at).await?;
-        gated_trx.commit().await
-    })
-    .await?;
+    let children: Vec<FunctionId> = children_of(conn, current.function_id).await?;
+    let children: Vec<FunctionDB> = conn.scd2().chunked().fetch_all(&children, ()).await?;
+    for child in &children {
+        delete_one(conn, &ctx, child, topology_at).await?;
+    }
+    delete_one(conn, &ctx, &current, topology_at).await?;
+    gated_trx.commit().await?;
 
     // Wake the dispatcher so cron/stage workers stop immediately instead of at
     // the next polling tick.

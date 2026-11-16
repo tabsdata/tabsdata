@@ -12,10 +12,11 @@
 //! or failed never hides the data it would replace.
 
 use std::collections::HashMap;
+use td_database::access::{
+    AccessMode, Holds, InProject, LockInstant, ProjectLock, SeesProjectRows,
+};
 
 use crate::function::topology::RunnableVersion;
-use td_database::access::LockInstant;
-use td_database::access::{AccessMode, Holds, InProject, ProjectLock, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::{ApiError, TdError, api_error};
 use td_objects::dxo::execution::ExecutionDB;

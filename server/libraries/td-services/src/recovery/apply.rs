@@ -95,9 +95,9 @@ pub async fn apply_recovery_actions(
 
 /// The trigger workers to recreate that nothing moved since recovery read
 /// them, locked until the commit, since recovery recreates them after it: a
-/// rotation that stopped one since this unit's snapshot fails the unit, one
-/// that comes later waits for it, and recovery never starts a worker a newer
-/// one displaced.
+/// rotation that stopped one since is seen and the worker left out, one that
+/// comes later waits for it, and recovery never starts a worker a newer one
+/// displaced.
 async fn still_as_read(
     conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
     read: &[WorkerDBWithNames],

@@ -16,7 +16,7 @@ use td_authz::rbac::enforce::RbacError;
 use td_authz::session_provider::{Session, SessionError, active_session};
 use td_authz::token_provider::ServiceTokens;
 use td_common::jwt::{JwtConfig, decode_token};
-use td_database::access::{DbPool, GatedConnection, Global, Grant, RO, retrying};
+use td_database::access::{DbPool, GatedConnection, Global, Grant, RO};
 use td_error::{TdError, api_error};
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::service_token::ServiceTokenDBWithNames;
@@ -202,13 +202,13 @@ async fn service_token(
 
     // The interval is checked before a write connection is acquired.
     if tokens.due_for_touch(&token.id, **at) {
-        let stamped = retrying(|attempt| async {
-            let mut conn = db.begin(attempt).await?;
+        let stamped = async {
+            let mut conn = db.begin().await?;
             let grant = Grant::asserted("service token last-used stamp");
             tokens.touch(conn.get(grant), &token.id, &at).await?;
             conn.commit().await?;
-            Ok(())
-        })
+            Ok::<_, TdError>(())
+        }
         .await;
         if let Err(e) = stamped {
             warn!("Could not stamp a service token's last use: {e:#?}");
@@ -295,8 +295,8 @@ mod tests {
     use td_objects::dxo::service_token::{TokenCreate, TokenCreated, TokenSlotParam};
     use td_objects::dxo::user::{UserParam, UserUpdate};
     use td_objects::types::basic::{
-        AccessTokenId, AtTime, ExpiresInDays, Password, RefreshTokenId, SessionStatus, TokenSlot,
-        UserEnabled, UserId, UserIdName, UserName,
+        AccessTokenId, AtTime, ExpiresInDays, Password, RefreshTokenId, SessionEpoch, SessionId,
+        TokenSlot, UserEnabled, UserId, UserIdName, UserName,
     };
     use td_queries::test_utils::SeedEntry;
     use td_services::Services;
@@ -579,13 +579,13 @@ mod tests {
         let user_id = UserId::admin();
         let session = Session {
             base: SessionDB {
+                id: SessionId::default(),
                 access_token_id,
                 refresh_token_id: RefreshTokenId::default(),
                 user_id,
                 created_on: AtTime::default().into(),
                 expires_on: AtTime::default().into(),
-                status_change_on: AtTime::default().into(),
-                status: SessionStatus::Active,
+                user_epoch: SessionEpoch::default(),
             },
             user_name: user_name.clone(),
         };

@@ -7,7 +7,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageAccess, System, SystemEntity};
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
 use td_objects::and;
 use td_objects::dxo::crudl::DeleteRequest;
@@ -23,23 +23,20 @@ async fn delete_user_role(
     request: DeleteRequest<(RoleParam, UserParam)>,
 ) -> Result<(), TdError> {
     let (ctx, (role_param, user_param)) = request.into_parts();
-    retrying(|attempt| async {
-        let mut trx = db.begin(attempt).await?;
-        let grant = authz
-            .require::<System, ManageAccess>(&mut trx, &ctx, &SystemEntity)
-            .await?;
-        let conn = trx.get(grant);
+    let mut trx = db.begin().await?;
+    let grant = authz
+        .require::<System, ManageAccess>(&mut trx, &ctx, &SystemEntity)
+        .await?;
+    let conn = trx.get(grant);
 
-        let role: RoleDB = conn.fetch_one(&role_param.role).await?;
-        let user: UserDB = conn.fetch_one(&user_param.user).await?;
+    let role: RoleDB = conn.fetch_one(&role_param.role).await?;
+    let user: UserDB = conn.fetch_one(&user_param.user).await?;
 
-        let row: UserRoleDBWithNames = conn.fetch_one(and!(&role.id, &user.id)).await?;
-        assert_not_fixed(&row)?;
-        conn.delete::<UserRoleDB>(and!(&role.id, &user.id)).await?;
-        trx.commit().await?;
-        Ok(())
-    })
-    .await
+    let row: UserRoleDBWithNames = conn.fetch_one(and!(&role.id, &user.id)).await?;
+    assert_not_fixed(&row)?;
+    conn.delete::<UserRoleDB>(and!(&role.id, &user.id)).await?;
+    trx.commit().await?;
+    Ok(())
 }
 
 #[cfg(test)]

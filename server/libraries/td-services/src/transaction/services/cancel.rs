@@ -10,7 +10,7 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
 use td_bridge::BridgeProviderHandle;
-use td_database::access::{AcrossProjects, DbPool, retrying};
+use td_database::access::{AcrossProjects, DbPool};
 use td_error::TdError;
 use td_execution::{Concerns, ProjectWakes};
 use td_objects::dxo::cancel::CancelResponse;
@@ -41,29 +41,23 @@ async fn transaction_cancel(
             .await?;
         (project, grant)
     };
-    let (stops, canceled, recorded) = retrying(|attempt| async {
-        let mut recorded = ReqCtx::default();
-        let mut trx = db
-            .in_project(&project)
-            .lock_project()
-            .begin(attempt)
-            .await?;
-        let at = trx.locked_at();
-        let conn = trx.get(grant);
-        let lfrs: Vec<LogicalFunctionRunDB> = conn.fetch_all(&transaction_id).await?;
-        let cancelled = cancel_runs(conn, at, &lfrs).await?;
-        if cancelled.runs.is_empty() {
-            recorded.warning(Message::of(UpdateStatusRunError::NoOpStatusUpdate));
-        }
-        trx.commit().await?;
-        Ok((cancelled.stops, cancelled.runs, recorded))
-    })
-    .await?;
+    let mut recorded = ReqCtx::default();
+    let mut trx = db.in_project(&project).lock_project().begin().await?;
+    let at = trx.locked_at();
+    let conn = trx.get(grant);
+    let lfrs: Vec<LogicalFunctionRunDB> = conn.fetch_all(&transaction_id).await?;
+    let cancelled = cancel_runs(conn, at, &lfrs).await?;
+    if cancelled.runs.is_empty() {
+        recorded.warning(Message::of(UpdateStatusRunError::NoOpStatusUpdate));
+    }
+    trx.commit().await?;
     msgs.merge(recorded);
 
-    stop_function_workers(&bridge, stops).await;
+    stop_function_workers(&bridge, cancelled.stops).await;
     wakes.wake(&project, Concerns::RUNS);
-    Ok(CancelResponse { canceled })
+    Ok(CancelResponse {
+        canceled: cancelled.runs,
+    })
 }
 
 #[cfg(test)]

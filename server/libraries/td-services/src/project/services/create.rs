@@ -9,7 +9,7 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{CreateProjects, System, SystemEntity};
 use td_bridge::BridgeProviderHandle;
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
 use td_objects::FromDao;
 use td_objects::dxo::crudl::CreateRequest;
@@ -44,8 +44,8 @@ async fn create_project(
         .upsert(&project_id, &create.name, &create.secrets)
         .await?;
     let in_project = db.in_project(&project_id);
-    let created = retrying(|attempt| async {
-        let mut trx = in_project.lock_project().begin(attempt).await?;
+    let created = async {
+        let mut trx = in_project.lock_project().begin().await?;
         let grant = authz
             .require::<System, CreateProjects>(&mut trx, &ctx, &SystemEntity)
             .await?;
@@ -76,7 +76,7 @@ async fn create_project(
         let read = ProjectRead::from_dao(with_names)?;
         trx.commit().await?;
         Ok(read)
-    })
+    }
     .await;
     if created.is_err()
         && let Err(error) = secrets.delete(&project_id).await

@@ -24,7 +24,7 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
 use td_bridge::BridgeProviderHandle;
-use td_database::access::{DbPool, InProject, retrying};
+use td_database::access::{DbPool, InProject};
 use td_error::{ApiError, TdError, api_error};
 use td_objects::dxo::collection::{CollectionCreate, CollectionRead};
 use td_objects::dxo::connection::ConnectionUpsert;
@@ -45,7 +45,7 @@ async fn create_collection(
     let (ctx, _, create) = request.into_parts();
 
     // 1. resolve (read-only): authz, group → collection type, plan the insert.
-    let (plan, grant) = {
+    let (plan, group_id, grant) = {
         let mut conn = db.read().await?;
         let grant = authz
             .require::<Project, DevelopProject>(&mut conn, &ctx, &project)
@@ -57,7 +57,7 @@ async fn create_collection(
         escalate_for_connected(&authz, conn, &ctx, &project, &collection_type).await?;
         let plan =
             plan_collection_create(conn, &ctx, &create, &group.group_id, &collection_type).await?;
-        (plan, grant)
+        (plan, group.group_id, grant)
     };
 
     // 2. store upsert under the minted connection id (source/destination only).
@@ -77,15 +77,16 @@ async fn create_collection(
     }
 
     // 3. create (short TX): insert the connection row + the collection.
-    let created = retrying(|attempt| async {
-        let mut trx = db.lock_project().begin(attempt).await?;
+    let created = async {
+        let mut trx = db.lock_project().begin().await?;
         let at = trx.locked_at();
         let conn = trx.get(grant);
         let _ = conn.scd2().fetch_one::<ProjectDB>(&project).await?;
+        let _ = conn.scd2().fetch_one::<GroupDB>(&group_id).await?;
         let read = insert_collection_with_connection(conn, &ctx, &plan, at).await?;
         trx.commit().await?;
         Ok(read)
-    })
+    }
     .await;
     match created {
         Ok(read) => Ok(read),

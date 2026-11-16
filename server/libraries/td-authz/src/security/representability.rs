@@ -288,7 +288,7 @@ fn check_per_project(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use td_database::access::{InProject, RW};
+    use td_database::access::{InProject, RO};
     use td_database::pool::TdPool;
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::project::ProjectDB;
@@ -370,7 +370,7 @@ mod tests {
     #[td_test::test(db)]
     async fn test_fresh_bootstrap_is_representable(db: TdPool) -> Result<(), TdError> {
         let mut conn =
-            DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
+            DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
         let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons.is_empty(),
@@ -385,7 +385,7 @@ mod tests {
         let project = db.seed().project(ProjectName::try_from("foo")?).await?;
         seed_per_project_roles(&db, &project).await?;
         let mut conn =
-            DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
+            DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
         let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons.is_empty(),
@@ -417,7 +417,7 @@ mod tests {
         db.insert::<RoleDB>(&role).await?;
 
         let mut conn =
-            DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
+            DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
         let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons
@@ -445,7 +445,7 @@ mod tests {
             .await?;
 
         let mut conn =
-            DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
+            DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
         let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons
@@ -473,7 +473,7 @@ mod tests {
             .await?;
 
         let mut conn =
-            DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
+            DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
         let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons
@@ -547,7 +547,7 @@ mod tests {
             .await?;
 
         let mut conn =
-            DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
+            DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
         let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons

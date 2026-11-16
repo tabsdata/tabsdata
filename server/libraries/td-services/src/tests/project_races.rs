@@ -12,32 +12,19 @@ use crate::project::delete_project_roles::delete_project_roles;
 use crate::project::rename_project_roles::rename_project_roles;
 use crate::project::seed_groups::seed_default_groups;
 use crate::project::seed_project_roles::seed_project_roles;
+use crate::tests::fixtures::{assert_blocking, assert_queued_on_lock, global_gate, project_gate};
 use std::str::FromStr;
-use std::time::Duration;
-use td_database::access::Attempt;
-use td_database::access::{
-    AcrossProjects, DbPool, DbScope, GatedConnection, Global, Grant, LockKind, RW,
-};
-use td_database::connection::PgConnectionExt;
-use td_database::domain::{Apiserver, DomainPools, ScopedBy};
+use td_database::access::{GatedConnection, Grant, InProject, ProjectLock, RW};
 use td_database::pool::TdPool;
 use td_error::{ApiError, TdError};
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::project::{ProjectCreate, ProjectDB, ProjectParam, ProjectUpdate};
 use td_objects::types::basic::{
-    AccessTokenId, BasePath, ProjectId, ProjectIdName, ProjectName, UserEnabled, UserId, UserName,
+    AccessTokenId, BasePath, ProjectIdName, ProjectName, UserEnabled, UserId, UserName,
 };
 use td_queries::Queries;
-use td_queries::test_utils::SeedEntry;
-use td_queries::test_utils::probes::{
-    lock_row_nowait, lock_table_exclusive, wait_until_queued_on_lock,
-};
-
-const BLOCKED_WITHIN: Duration = Duration::from_secs(10);
-
-fn pools(db: &TdPool) -> DbPool<Global> {
-    DbPool::<Global>::new(DomainPools::of_apiserver(db.clone()), Global)
-}
+use td_queries::test_utils::probes::{lock_row_nowait, lock_table_exclusive};
+use td_queries::test_utils::{SeedEntry, assert_consistent};
 
 fn admin() -> RequestContext {
     RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -60,6 +47,14 @@ fn rename(to: &str) -> Result<ProjectUpdate, TdError> {
     })
 }
 
+fn describe(as_: &str) -> Result<ProjectUpdate, TdError> {
+    Ok(ProjectUpdate {
+        name: None,
+        description: Some(as_.try_into()?),
+        secrets: None,
+    })
+}
+
 fn param(name: &str) -> Result<ProjectParam, TdError> {
     Ok(ProjectParam {
         project: ProjectIdName::from_str(name)?,
@@ -74,26 +69,21 @@ async fn create_project(services: &Services, name: &str) -> Result<(), TdError> 
     Ok(())
 }
 
-async fn wait_until_blocking<S: DbScope, L: LockKind>(
-    gate: &mut GatedConnection<RW<L>, S>,
-    what: &str,
-) where
-    Apiserver: ScopedBy<S>,
-{
-    assert!(
-        gate.get(Grant::asserted("blocking probe"))
-            .wait_until_blocking(1, BLOCKED_WITHIN)
-            .await
-            .expect("blocking probe"),
-        "{what} never waited on the gate"
-    );
-}
-
-async fn wait_until_queued(project: &ProjectId, what: &str) {
-    assert!(
-        wait_until_queued_on_lock(project, BLOCKED_WITHIN).await,
-        "{what} never waited on the gate"
-    );
+async fn renamed_under_gate(
+    db: &TdPool,
+    from: &str,
+    to: &str,
+) -> Result<(GatedConnection<RW<ProjectLock>, InProject>, ProjectDB), TdError> {
+    let ctx = admin();
+    let current: ProjectDB = db.scd2().fetch_one(&ProjectName::try_from(from)?).await?;
+    let update = rename(to)?;
+    let (mut gate, at) = project_gate(db, current.project_id).await?;
+    let conn = gate.get(Grant::asserted("rename held open"));
+    conn.scd2()
+        .open(&current.updated(&update, &ctx), at)
+        .await?;
+    rename_project_roles(conn, &ctx, &current.project_id, &update, &current).await?;
+    Ok((gate, current))
 }
 
 /// A user without `manage_project` on P tries to delete it. The
@@ -107,7 +97,7 @@ async fn test_an_unauthorized_delete_does_not_lock_the_project(db: TdPool) -> Re
         .user(&UserName::try_from("u_stranger")?, &UserEnabled::TRUE)
         .await?;
 
-    let mut gate = pools(&db).begin(Attempt::unretried()).await?;
+    let mut gate = global_gate(&db).await?;
     lock_table_exclusive(gate.get(Grant::asserted("grants load held")), "users_roles")
         .await
         .expect("lock permissions");
@@ -120,7 +110,7 @@ async fn test_an_unauthorized_delete_does_not_lock_the_project(db: TdPool) -> Re
             });
         services.delete_project(request).await
     });
-    wait_until_blocking(&mut gate, "the unauthorized delete").await;
+    assert_blocking(&mut gate, "the unauthorized delete").await;
 
     let probe = lock_row_nowait(
         gate.get(Grant::asserted("row lock probe")),
@@ -136,6 +126,7 @@ async fn test_an_unauthorized_delete_does_not_lock_the_project(db: TdPool) -> Re
         probe.is_ok(),
         "an unauthorized delete holds the project's row lock: {probe:?}"
     );
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -153,12 +144,7 @@ async fn test_a_rename_racing_a_create_of_its_name_fails_cleanly(
     let ctx = admin();
     let project_create = create("p_new")?;
     let project = project_create.to_dao(&ctx);
-    let mut gate = pools(&db)
-        .in_project(&project.project_id)
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await?;
-    let at = gate.locked_at();
+    let (mut gate, at) = project_gate(&db, project.project_id).await?;
     let conn = gate.get(Grant::asserted("create held open"));
     conn.topology().bump(&project.project_id, at).await?;
     conn.scd2().open(&project, at).await?;
@@ -173,7 +159,7 @@ async fn test_a_rename_racing_a_create_of_its_name_fails_cleanly(
                 .await
         }
     });
-    wait_until_blocking(&mut gate, "the rename").await;
+    assert_blocking(&mut gate, "the rename").await;
     gate.commit().await?;
     let raced = renaming
         .await
@@ -190,6 +176,7 @@ async fn test_a_rename_racing_a_create_of_its_name_fails_cleanly(
         sequential.code(),
         "the racing rename failed with {raced}"
     );
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -210,12 +197,7 @@ async fn test_a_create_racing_a_rename_to_its_name_fails_cleanly(
         .fetch_one(&ProjectName::try_from("p_old")?)
         .await?;
     let update = rename("p_new")?;
-    let mut gate = pools(&db)
-        .in_project(&current.project_id)
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await?;
-    let at = gate.locked_at();
+    let (mut gate, at) = project_gate(&db, current.project_id).await?;
     let conn = gate.get(Grant::asserted("rename held open"));
     conn.scd2()
         .open(&current.updated(&update, &ctx), at)
@@ -226,7 +208,7 @@ async fn test_a_create_racing_a_rename_to_its_name_fails_cleanly(
         let services = services.clone();
         async move { create_project(&services, "p_new").await }
     });
-    wait_until_blocking(&mut gate, "the create").await;
+    assert_blocking(&mut gate, "the create").await;
     gate.commit().await?;
     let raced = creating
         .await
@@ -241,6 +223,7 @@ async fn test_a_create_racing_a_rename_to_its_name_fails_cleanly(
         sequential.code(),
         "the racing create failed with {raced}"
     );
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -257,13 +240,7 @@ async fn test_a_rename_racing_a_delete_does_not_deadlock(db: TdPool) -> Result<(
         .scd2()
         .fetch_one(&ProjectName::try_from("p_old")?)
         .await?;
-    let mut gate =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects)
-            .in_project(&current.project_id)
-            .lock_project()
-            .begin(Attempt::unretried())
-            .await?;
-    let at = gate.locked_at();
+    let (mut gate, at) = project_gate(&db, current.project_id).await?;
     let conn = gate.get(Grant::asserted("delete held open"));
     conn.scd2()
         .close::<ProjectDB>(&current.project_id, at)
@@ -277,7 +254,7 @@ async fn test_a_rename_racing_a_delete_does_not_deadlock(db: TdPool) -> Result<(
                 .await
         }
     });
-    wait_until_queued(&current.project_id, "the rename").await;
+    assert_queued_on_lock(&current.project_id, "the rename").await;
     let cascade = delete_project_roles(
         gate.get(Grant::asserted("delete held open")),
         &current.project_id,
@@ -302,5 +279,64 @@ async fn test_a_rename_racing_a_delete_does_not_deadlock(db: TdPool) -> Result<(
             "the rename failed: {error:?}"
         );
     }
+    assert_consistent(&db, false).await;
+    Ok(())
+}
+
+/// P is renamed while an update that resolved P by its old name waits for
+/// P's lock. The update writes the project it resolved and locked, under its
+/// new name.
+#[td_test::test(db)]
+async fn test_an_update_queued_behind_a_rename_writes_the_project_it_locked(
+    db: TdPool,
+) -> Result<(), TdError> {
+    let services = Services::with_defaults(db.clone());
+    create_project(&services, "p_old").await?;
+    let (gate, current) = renamed_under_gate(&db, "p_old", "p_moved").await?;
+
+    let updating = tokio::spawn({
+        let services = services.clone();
+        async move {
+            services
+                .update_project(admin().update(param("p_old")?, describe("changed")?))
+                .await
+        }
+    });
+    assert_queued_on_lock(&current.project_id, "the update").await;
+    gate.commit().await?;
+    updating.await.expect("update task")?;
+
+    let after: ProjectDB = db.scd2().fetch_one(&current.project_id).await?;
+    assert_eq!(after.name.as_str(), "p_moved");
+    assert_eq!(after.description.as_str(), "changed");
+    assert_consistent(&db, false).await;
+    Ok(())
+}
+
+/// P is renamed while a delete that resolved P by its old name waits for P's
+/// lock. The delete removes the project it resolved and locked.
+#[td_test::test(db)]
+async fn test_a_delete_queued_behind_a_rename_deletes_the_project_it_locked(
+    db: TdPool,
+) -> Result<(), TdError> {
+    let services = Services::with_defaults(db.clone());
+    create_project(&services, "p_old").await?;
+    let (gate, current) = renamed_under_gate(&db, "p_old", "p_moved").await?;
+
+    let deleting = tokio::spawn({
+        let services = services.clone();
+        async move {
+            services
+                .delete_project(admin().delete(param("p_old")?))
+                .await
+        }
+    });
+    assert_queued_on_lock(&current.project_id, "the delete").await;
+    gate.commit().await?;
+    deleting.await.expect("delete task")?;
+
+    let left: Option<ProjectDB> = db.scd2().fetch_optional(&current.project_id).await?;
+    assert!(left.is_none(), "the locked project outlived its delete");
+    assert_consistent(&db, false).await;
     Ok(())
 }

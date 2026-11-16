@@ -23,7 +23,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_bridge::{BridgeProviderHandle, Orchestrator};
 use td_database::access::{
-    AcrossProjects, DbPool, Grant, Holds, InProject, LockInstant, ProjectLock, conflicted, retrying,
+    AcrossProjects, DbPool, Grant, Holds, InProject, LockInstant, ProjectLock, conflicted,
 };
 use td_database::domain::{Apiserver, DomainConnection};
 use td_database::pool::SystemPool;
@@ -235,16 +235,12 @@ impl PassSteps<'_> {
     }
 
     async fn end_deleted_runs(&self) -> Result<(), TdError> {
-        let stops = retrying(|attempt| async {
-            let mut trx = self.db.lock_project().begin(attempt).await?;
-            let at = trx.locked_at();
-            let conn = trx.get(self.grant);
-            let orphaned = conn.logical_runs().of_deleted_functions().await?;
-            let stops = cancel_runs(conn, at, &orphaned).await?.stops;
-            trx.commit().await?;
-            Ok(stops)
-        })
-        .await?;
+        let mut trx = self.db.lock_project().begin().await?;
+        let at = trx.locked_at();
+        let conn = trx.get(self.grant);
+        let orphaned = conn.logical_runs().of_deleted_functions().await?;
+        let stops = cancel_runs(conn, at, &orphaned).await?.stops;
+        trx.commit().await?;
 
         stop_function_workers(self.bridge, stops).await;
         Ok(())
@@ -255,18 +251,14 @@ impl PassSteps<'_> {
     /// dispatched and a committed one frees its readers; and releases the runs
     /// held on hold that nothing blocks any more.
     async fn housekeep(&self) -> Result<(), TdError> {
-        let stops = retrying(|attempt| async {
-            let mut trx = self.db.lock_project().begin(attempt).await?;
-            let at = trx.locked_at();
-            let conn = trx.get(self.grant);
-            let orphaned = conn.logical_runs().of_deleted_functions().await?;
-            let mut stops = cancel_runs(conn, at, &orphaned).await?.stops;
-            stops.extend(settle_transactions(conn, at).await?);
-            release_unblocked(conn).await?;
-            trx.commit().await?;
-            Ok(stops)
-        })
-        .await?;
+        let mut trx = self.db.lock_project().begin().await?;
+        let at = trx.locked_at();
+        let conn = trx.get(self.grant);
+        let orphaned = conn.logical_runs().of_deleted_functions().await?;
+        let mut stops = cancel_runs(conn, at, &orphaned).await?.stops;
+        stops.extend(settle_transactions(conn, at).await?);
+        release_unblocked(conn).await?;
+        trx.commit().await?;
 
         stop_function_workers(self.bridge, stops).await;
         Ok(())
@@ -276,57 +268,53 @@ impl PassSteps<'_> {
     /// A run whose attempt cannot be minted from its plan is cancelled, with
     /// its transaction, so the rest of the project keeps dispatching.
     async fn dispatch_runners(&self) -> Result<bool, TdError> {
-        let (messages, filled, stops) = retrying(|attempt| async {
-            let mut trx = self.db.lock_project().begin(attempt).await?;
-            let locked_at = trx.locked_at();
-            let at = AtTime::from(locked_at);
-            let conn = trx.get(self.grant);
-            let mut messages = WorkerMessages::default();
-            let mut filled = false;
+        let mut trx = self.db.lock_project().begin().await?;
+        let locked_at = trx.locked_at();
+        let at = AtTime::from(locked_at);
+        let conn = trx.get(self.grant);
+        let mut messages = WorkerMessages::default();
+        let mut filled = false;
 
-            let ready = fetch_lfr_to_dispatch(conn, &at, self.config, &mut filled).await?;
-            let dispatch = mint_function_runs_on_dispatch(conn, &ready, locked_at).await?;
-            let mut stops = Vec::new();
-            if !dispatch.unmintable.is_empty() {
-                let unmintable: Vec<LogicalFunctionRunDB> = dispatch
-                    .unmintable
-                    .iter()
-                    .map(|parked| {
-                        error!(
-                            lfr_id = %parked.item.id,
-                            error = ?parked.error,
-                            "dispatcher.dispatch: cannot mint the run's attempt, cancelling the run"
-                        );
-                        parked.item.clone()
-                    })
-                    .collect();
-                stops = cancel_runs(conn, locked_at, &unmintable).await?.stops;
-                stats::cancelled_unmintable(unmintable.len() as u64);
-            }
-            let minted = dispatch.minted;
-            let enriched = enrich_minted_dispatch(conn, &minted).await?;
-            let workers = start_function_runner_workers(
-                self.bridge.orchestrator(),
-                self.storage,
-                self.internal_api,
-                conn,
-                &at,
-                &enriched,
-                &mut messages,
-            )
-            .await?;
-            conn.chunked().insert(&workers).await?;
-            let lfr_ids = lfr_ids_from_minted_dispatch(&minted)?;
-            conn.logical_runs()
-                .set_status(&lfr_ids, LogicalFunctionRunStatus::Requested)
-                .await?;
-            // Requested -> Dispatched, so the replay readiness excludes these.
-            let pfr_ids = pfr_ids_from_dispatched_workers(&workers)?;
-            conn.physical_runs().dispatched(&pfr_ids, locked_at).await?;
-            trx.commit().await?;
-            Ok((messages, filled, stops))
-        })
+        let ready = fetch_lfr_to_dispatch(conn, &at, self.config, &mut filled).await?;
+        let dispatch = mint_function_runs_on_dispatch(conn, &ready, locked_at).await?;
+        let mut stops = Vec::new();
+        if !dispatch.unmintable.is_empty() {
+            let unmintable: Vec<LogicalFunctionRunDB> = dispatch
+                .unmintable
+                .iter()
+                .map(|parked| {
+                    error!(
+                        lfr_id = %parked.item.id,
+                        error = ?parked.error,
+                        "dispatcher.dispatch: cannot mint the run's attempt, cancelling the run"
+                    );
+                    parked.item.clone()
+                })
+                .collect();
+            stops = cancel_runs(conn, locked_at, &unmintable).await?.stops;
+            stats::cancelled_unmintable(unmintable.len() as u64);
+        }
+        let minted = dispatch.minted;
+        let enriched = enrich_minted_dispatch(conn, &minted).await?;
+        let workers = start_function_runner_workers(
+            self.bridge.orchestrator(),
+            self.storage,
+            self.internal_api,
+            conn,
+            &at,
+            &enriched,
+            &mut messages,
+        )
         .await?;
+        conn.chunked().insert(&workers).await?;
+        let lfr_ids = lfr_ids_from_minted_dispatch(&minted)?;
+        conn.logical_runs()
+            .set_status(&lfr_ids, LogicalFunctionRunStatus::Requested)
+            .await?;
+        // Requested -> Dispatched, so the replay readiness excludes these.
+        let pfr_ids = pfr_ids_from_dispatched_workers(&workers)?;
+        conn.physical_runs().dispatched(&pfr_ids, locked_at).await?;
+        trx.commit().await?;
 
         stop_function_workers(self.bridge, stops).await;
         put_worker_messages(self.bridge, messages).await;
@@ -336,34 +324,30 @@ impl PassSteps<'_> {
     /// Attempts the replay endpoint minted (Requested, no worker): no mint, no
     /// bind, no LFR status change.
     async fn dispatch_replays(&self) -> Result<bool, TdError> {
-        let (messages, filled) = retrying(|attempt| async {
-            let mut trx = self.db.lock_project().begin(attempt).await?;
-            let locked_at = trx.locked_at();
-            let at = AtTime::from(locked_at);
-            let conn = trx.get(self.grant);
-            let mut messages = WorkerMessages::default();
-            let mut filled = false;
+        let mut trx = self.db.lock_project().begin().await?;
+        let locked_at = trx.locked_at();
+        let at = AtTime::from(locked_at);
+        let conn = trx.get(self.grant);
+        let mut messages = WorkerMessages::default();
+        let mut filled = false;
 
-            let replay_pfrs = fetch_pfrs_to_dispatch(conn, self.config, &mut filled).await?;
-            let minted = materialize_replay_dispatch(conn, &replay_pfrs).await?;
-            let enriched = enrich_minted_dispatch(conn, &minted).await?;
-            let workers = start_function_runner_workers(
-                self.bridge.orchestrator(),
-                self.storage,
-                self.internal_api,
-                conn,
-                &at,
-                &enriched,
-                &mut messages,
-            )
-            .await?;
-            conn.chunked().insert(&workers).await?;
-            let pfr_ids = pfr_ids_from_dispatched_workers(&workers)?;
-            conn.physical_runs().dispatched(&pfr_ids, locked_at).await?;
-            trx.commit().await?;
-            Ok((messages, filled))
-        })
+        let replay_pfrs = fetch_pfrs_to_dispatch(conn, self.config, &mut filled).await?;
+        let minted = materialize_replay_dispatch(conn, &replay_pfrs).await?;
+        let enriched = enrich_minted_dispatch(conn, &minted).await?;
+        let workers = start_function_runner_workers(
+            self.bridge.orchestrator(),
+            self.storage,
+            self.internal_api,
+            conn,
+            &at,
+            &enriched,
+            &mut messages,
+        )
         .await?;
+        conn.chunked().insert(&workers).await?;
+        let pfr_ids = pfr_ids_from_dispatched_workers(&workers)?;
+        conn.physical_runs().dispatched(&pfr_ids, locked_at).await?;
+        trx.commit().await?;
 
         put_worker_messages(self.bridge, messages).await;
         Ok(filled)
@@ -371,16 +355,12 @@ impl PassSteps<'_> {
 
     async fn stop_only(&self, worker_type: WorkerType) -> Result<(), TdError> {
         let orchestrator = self.bridge.orchestrator();
-        let messages = retrying(|attempt| async move {
-            let mut trx = self.db.lock_project().begin(attempt).await?;
-            let at = trx.locked_at();
-            let conn = trx.get(self.grant);
-            let mut messages = WorkerMessages::default();
-            stop_triggers(conn, orchestrator, at, worker_type, &mut messages).await?;
-            trx.commit().await?;
-            Ok(messages)
-        })
-        .await?;
+        let mut trx = self.db.lock_project().begin().await?;
+        let at = trx.locked_at();
+        let conn = trx.get(self.grant);
+        let mut messages = WorkerMessages::default();
+        stop_triggers(conn, orchestrator, at, worker_type, &mut messages).await?;
+        trx.commit().await?;
 
         put_worker_messages(self.bridge, messages).await;
         Ok(())
@@ -388,37 +368,29 @@ impl PassSteps<'_> {
 
     async fn dispatch_cron_triggers(&self) -> Result<(), TdError> {
         let orchestrator = self.bridge.orchestrator();
-        let messages = retrying(|attempt| async {
-            let mut trx = self.db.lock_project().begin(attempt).await?;
-            let at = trx.locked_at();
-            let conn = trx.get(self.grant);
-            let mut messages = WorkerMessages::default();
+        let mut trx = self.db.lock_project().begin().await?;
+        let at = trx.locked_at();
+        let conn = trx.get(self.grant);
+        let mut messages = WorkerMessages::default();
 
-            stop_triggers(
-                conn,
-                orchestrator,
-                at,
-                WorkerType::CronTrigger,
-                &mut messages,
-            )
-            .await?;
-
-            let to_start = trigger_workers(
-                conn,
-                WorkerDB::triggers_to_schedule(WorkerType::CronTrigger),
-            )
-            .await?;
-            let to_start = start_cron_trigger_workers(
-                orchestrator,
-                self.internal_api,
-                to_start,
-                &mut messages,
-            )?;
-            update_worker_statuses(conn, orchestrator, at, &to_start, false).await?;
-            trx.commit().await?;
-            Ok(messages)
-        })
+        stop_triggers(
+            conn,
+            orchestrator,
+            at,
+            WorkerType::CronTrigger,
+            &mut messages,
+        )
         .await?;
+
+        let to_start = trigger_workers(
+            conn,
+            WorkerDB::triggers_to_schedule(WorkerType::CronTrigger),
+        )
+        .await?;
+        let to_start =
+            start_cron_trigger_workers(orchestrator, self.internal_api, to_start, &mut messages)?;
+        update_worker_statuses(conn, orchestrator, at, &to_start, false).await?;
+        trx.commit().await?;
 
         put_worker_messages(self.bridge, messages).await;
         Ok(())
@@ -426,40 +398,36 @@ impl PassSteps<'_> {
 
     async fn dispatch_stage_triggers(&self) -> Result<(), TdError> {
         let orchestrator = self.bridge.orchestrator();
-        let messages = retrying(|attempt| async {
-            let mut trx = self.db.lock_project().begin(attempt).await?;
-            let at = trx.locked_at();
-            let conn = trx.get(self.grant);
-            let mut messages = WorkerMessages::default();
+        let mut trx = self.db.lock_project().begin().await?;
+        let at = trx.locked_at();
+        let conn = trx.get(self.grant);
+        let mut messages = WorkerMessages::default();
 
-            stop_triggers(
-                conn,
-                orchestrator,
-                at,
-                WorkerType::StageTrigger,
-                &mut messages,
-            )
-            .await?;
-
-            let to_start = trigger_workers(
-                conn,
-                WorkerDB::triggers_to_schedule(WorkerType::StageTrigger),
-            )
-            .await?;
-            let to_start = start_stage_trigger_workers(
-                orchestrator,
-                self.storage,
-                self.internal_api,
-                conn,
-                to_start,
-                &mut messages,
-            )
-            .await?;
-            update_worker_statuses(conn, orchestrator, at, &to_start, false).await?;
-            trx.commit().await?;
-            Ok(messages)
-        })
+        stop_triggers(
+            conn,
+            orchestrator,
+            at,
+            WorkerType::StageTrigger,
+            &mut messages,
+        )
         .await?;
+
+        let to_start = trigger_workers(
+            conn,
+            WorkerDB::triggers_to_schedule(WorkerType::StageTrigger),
+        )
+        .await?;
+        let to_start = start_stage_trigger_workers(
+            orchestrator,
+            self.storage,
+            self.internal_api,
+            conn,
+            to_start,
+            &mut messages,
+        )
+        .await?;
+        update_worker_statuses(conn, orchestrator, at, &to_start, false).await?;
+        trx.commit().await?;
 
         put_worker_messages(self.bridge, messages).await;
         Ok(())

@@ -8,7 +8,7 @@ use crate::dispatcher::message_builder::{
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
-use td_database::access::{AcrossProjects, DbPool, SeesProjectRows, WriteMode, retrying};
+use td_database::access::{AccessMode, AcrossProjects, DbPool, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_database::pool::SystemPool;
 use td_error::{ApiError, TdError, api_error};
@@ -35,16 +35,10 @@ async fn resolve_worker_message(
     let (ctx, param) = request.into_parts();
     let worker_id = param.worker;
     let at = ctx.time;
-    retrying(|attempt| async {
-        let mut trx = db.begin(attempt).await?;
-        let worker: WorkerDB = trx.get(authz.none()).fetch_one(&worker_id).await?;
-        let mut trx = trx.enter_project(&worker.project_id).await?;
-        let input =
-            resolve_worker_message(trx.get(authz.none()), &storage, &worker_id, &at).await?;
-        trx.commit().await?;
-        Ok(input)
-    })
-    .await
+    let mut conn = db.read().await?;
+    let worker: WorkerDB = conn.get(authz.none()).fetch_one(&worker_id).await?;
+    let mut conn = conn.enter_project(&worker.project_id).await?;
+    resolve_worker_message(conn.get(authz.none()), &storage, &worker_id, &at).await
 }
 
 /// A worker's message, built when its pod asks for it: the one `request.yaml`
@@ -55,17 +49,13 @@ async fn resolve_worker_message(
     level = "debug",
     err(Debug, level = "debug")
 )]
-pub async fn resolve_worker_message<S: SeesProjectRows, M: WriteMode>(
+pub async fn resolve_worker_message<S: SeesProjectRows, M: AccessMode>(
     conn: &mut DomainConnection<Apiserver, S, M>,
     storage: &Storage,
     worker_id: &WorkerId,
     at: &AtTime,
 ) -> Result<WorkerInput, TdError> {
-    // Every cancel, recovery or stop writes the worker row. Locking it makes
-    // them wait for this request to be handed out, or, if one already ended
-    // the attempt, makes this unit retry and answer not-found. A pod whose
-    // worker row was rolled back gets not-found here too.
-    let _: WorkerDB = conn.for_update().fetch_one(worker_id).await?;
+    // A pod whose worker row was rolled back gets not-found here.
     let worker: WorkerDBWithNames = conn.fetch_one::<WorkerDBWithNames>(worker_id).await?;
 
     let input = match worker.worker_type {

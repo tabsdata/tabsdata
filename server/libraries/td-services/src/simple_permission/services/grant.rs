@@ -7,7 +7,7 @@ use crate::simple_permission::{assert_simple_permission_valid, resolve_grant};
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
 use td_objects::dxo::crudl::CreateRequest;
 use td_objects::dxo::simple_permission::SimplePermissionGrant;
@@ -24,22 +24,19 @@ async fn grant_simple_permission(
 ) -> Result<(), TdError> {
     let (ctx, _, grant) = request.into_parts();
     let token = authz.none();
-    retrying(|attempt| async {
-        let mut trx = db.begin(attempt).await?;
-        let conn = trx.get(token);
+    let mut trx = db.begin().await?;
+    let conn = trx.get(token);
 
-        assert_simple_permission_valid(&grant)?;
-        let resolved = resolve_grant(conn, &grant).await?;
-        authorize_permission_target(&authz, conn, &ctx, &resolved).await?;
+    assert_simple_permission_valid(&grant)?;
+    let resolved = resolve_grant(conn, &grant).await?;
+    authorize_permission_target(&authz, conn, &ctx, &resolved).await?;
 
-        let user_role = UserRoleDB::new(resolved.user_id, resolved.role_id, &ctx, Fixed::FALSE);
-        conn.insert(&user_role)
-            .await
-            .map_err(SqlError::already_exists)?;
-        trx.commit().await?;
-        Ok(())
-    })
-    .await
+    let user_role = UserRoleDB::new(resolved.user_id, resolved.role_id, &ctx, Fixed::FALSE);
+    conn.insert(&user_role)
+        .await
+        .map_err(SqlError::already_exists)?;
+    trx.commit().await?;
+    Ok(())
 }
 
 #[cfg(test)]

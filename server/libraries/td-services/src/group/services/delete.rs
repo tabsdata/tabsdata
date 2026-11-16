@@ -8,7 +8,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageProject, Project};
-use td_database::access::{DbPool, InProject, retrying};
+use td_database::access::{DbPool, InProject};
 use td_error::TdError;
 use td_objects::dxo::crudl::{DeleteRequest, WithinProject};
 use td_objects::dxo::group::{GroupDB, GroupParam};
@@ -22,23 +22,20 @@ async fn delete_group(
 ) -> Result<(), TdError> {
     let (project, request) = request.into_parts();
     let (ctx, param) = request.into_parts();
-    retrying(|attempt| async {
-        let mut gated_trx = db.lock_project().begin(attempt).await?;
-        let grant = authz
-            .require::<Project, ManageProject>(&mut gated_trx, &ctx, &project)
-            .await?;
-        let at = gated_trx.locked_at();
-        let conn = gated_trx.get(grant);
+    let mut gated_trx = db.lock_project().begin().await?;
+    let grant = authz
+        .require::<Project, ManageProject>(&mut gated_trx, &ctx, &project)
+        .await?;
+    let at = gated_trx.locked_at();
+    let conn = gated_trx.get(grant);
 
-        let current: GroupDB = conn.scd2().fetch_one(&param.group).await?;
-        assert_not_system(&current)?;
-        assert_group_unused(conn, &current).await?;
-        close_user_tags_of(conn, &[current.group_id], at).await?;
-        conn.scd2().close::<GroupDB>(&current.group_id, at).await?;
-        gated_trx.commit().await?;
-        Ok(())
-    })
-    .await
+    let current: GroupDB = conn.scd2().fetch_one(&param.group).await?;
+    assert_not_system(&current)?;
+    assert_group_unused(conn, &current).await?;
+    close_user_tags_of(conn, &[current.group_id], at).await?;
+    conn.scd2().close::<GroupDB>(&current.group_id, at).await?;
+    gated_trx.commit().await?;
+    Ok(())
 }
 
 #[cfg(test)]

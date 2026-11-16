@@ -6,19 +6,18 @@
 //! was granted on, whatever runs concurrently with the grant.
 
 use crate::Services;
+use crate::project::delete_project_roles::delete_project_roles;
 use crate::project::rename_project_roles::rename_project_roles;
 use crate::project::seed_groups::seed_default_groups;
 use crate::project::seed_project_roles::seed_project_roles;
+use crate::tests::fixtures::{BLOCKED_WITHIN, assert_blocking, global_gate, project_gate};
+use crate::user::delete_user_rows::delete_user_rows;
 use std::str::FromStr;
-use std::time::Duration;
-use td_database::access::Attempt;
-use td_database::access::{AcrossProjects, DbPool, GatedConnection, Global, Grant, RW};
+use td_database::access::Grant;
 use td_database::connection::PgConnectionExt;
-use td_database::domain::DomainPools;
 use td_database::pool::TdPool;
 use td_error::{ApiError, TdError};
 use td_objects::dxo::crudl::RequestContext;
-use td_objects::dxo::permission::PermissionDB;
 use td_objects::dxo::project::{ProjectCreate, ProjectDB, ProjectUpdate};
 use td_objects::dxo::role::{RoleDB, RoleParam};
 use td_objects::dxo::simple_permission::SimplePermissionGrant;
@@ -32,16 +31,8 @@ use td_queries::Queries;
 use td_queries::test_utils::probes::lock_table_exclusive;
 use td_queries::test_utils::{SeedEntry, seed_instant};
 
-const BLOCKED_WITHIN: Duration = Duration::from_secs(10);
-
 fn admin() -> RequestContext {
     RequestContext::with(AccessTokenId::default(), UserId::admin())
-}
-
-async fn gate(db: &TdPool) -> Result<GatedConnection<RW>, TdError> {
-    DbPool::<Global>::new(DomainPools::of_apiserver(db.clone()), Global)
-        .begin(Attempt::unretried())
-        .await
 }
 
 fn create(name: &str) -> Result<ProjectCreate, TdError> {
@@ -72,10 +63,10 @@ async fn test_a_grant_racing_a_user_delete_leaves_no_membership(db: TdPool) -> R
         .await?;
 
     let services = Services::with_defaults(db.clone());
-    let mut gate = gate(&db).await?;
+    let mut gate = global_gate(&db).await?;
     let conn = gate.get(Grant::asserted("user delete held open"));
-    conn.delete::<UserRoleDB>(user.id).await?;
-    conn.delete::<UserDB>(user.id).await?;
+    let _: UserDB = conn.for_update().fetch_one(&user.id).await?;
+    delete_user_rows(conn, &user.id).await?;
 
     let mut granting = tokio::spawn(async move {
         let request = admin().create(
@@ -110,11 +101,9 @@ async fn test_a_grant_racing_a_user_delete_leaves_no_membership(db: TdPool) -> R
 
 /// U holds the admin, dev and view roles of the empty project P
 /// (granted in that order). P is deleted while U is deleted: P's delete is
-/// held here after it removed the memberships of its first role, U's delete
-/// waits on it, then P's delete moves on to its next role. Neither delete may
-/// fail with a deadlock; U's waits for P's and then goes through. The gate
-/// replays the project delete's statements in its order (roles by id
-/// descending, one membership delete per role).
+/// held here after its role cascade, U's delete waits on it, then P's delete
+/// closes P. Neither delete may fail with a deadlock; U's waits for P's and
+/// then goes through.
 #[td_test::test(db)]
 async fn test_a_project_delete_and_a_user_delete_do_not_deadlock(
     db: TdPool,
@@ -142,18 +131,13 @@ async fn test_a_project_delete_and_a_user_delete_do_not_deadlock(
         db.seed().user_role(&user.id, &role.id).await?;
     }
 
-    let mut gate =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects)
-            .begin(Attempt::unretried())
-            .await?;
+    let (mut gate, at) = project_gate(&db, p.project_id).await?;
     let conn = gate.get(Grant::asserted("project delete held open"));
     let current: ProjectDB = conn
         .scd2()
         .fetch_one(&ProjectName::try_from("p_gone")?)
         .await?;
-    let roles: Vec<RoleDB> = conn.fetch_all(Some(current.project_id)).await?;
-    conn.delete::<PermissionDB>(roles[0].id).await?;
-    conn.delete::<UserRoleDB>(roles[0].id).await?;
+    delete_project_roles(conn, &current.project_id).await?;
 
     let deleting_user = tokio::spawn({
         let services = services.clone();
@@ -165,42 +149,15 @@ async fn test_a_project_delete_and_a_user_delete_do_not_deadlock(
                 .await
         }
     });
-    assert!(
-        gate.get(Grant::asserted("blocking probe"))
-            .wait_until_blocking(1, BLOCKED_WITHIN)
-            .await
-            .expect("blocking probe"),
-        "the user delete never waited on the project delete"
-    );
+    assert_blocking(&mut gate, "the user delete").await;
 
     let conn = gate.get(Grant::asserted("project delete held open"));
-    let cascade: Result<(), TdError> = async {
-        for role in &roles[1..] {
-            conn.delete::<PermissionDB>(role.id).await?;
-            conn.delete::<UserRoleDB>(role.id).await?;
-        }
-        conn.delete::<RoleDB>(Some(current.project_id)).await?;
-        Ok(())
-    }
-    .await;
-    if cascade.is_ok() {
-        let mut gate = gate.enter_project(&current.project_id).await?;
-        let at = gate.locked_at();
-        let conn = gate.get(Grant::asserted("project delete held open"));
-        conn.scd2()
-            .close::<ProjectDB>(&current.project_id, at)
-            .await?;
-        gate.commit().await?;
-    } else {
-        drop(gate);
-    }
+    conn.scd2()
+        .close::<ProjectDB>(&current.project_id, at)
+        .await?;
+    gate.commit().await?;
     let user_deleted = deleting_user.await.expect("user delete task");
 
-    assert!(
-        cascade.is_ok(),
-        "the project delete failed: {:?}",
-        cascade.err()
-    );
     if let Err(error) = user_deleted {
         assert_ne!(
             error.api_error(),
@@ -231,7 +188,7 @@ async fn test_a_simple_grant_lands_in_the_resolved_projects_role(
         .user(&UserName::try_from("u_grantee")?, &UserEnabled::TRUE)
         .await?;
 
-    let mut gate = gate(&db).await?;
+    let (mut gate, _) = project_gate(&db, granted_on.project_id).await?;
     lock_table_exclusive(gate.get(Grant::asserted("role resolution held")), "roles")
         .await
         .expect("lock roles");
@@ -249,13 +206,7 @@ async fn test_a_simple_grant_lands_in_the_resolved_projects_role(
                 .await
         }
     });
-    assert!(
-        gate.get(Grant::asserted("blocking probe"))
-            .wait_until_blocking(1, BLOCKED_WITHIN)
-            .await
-            .expect("blocking probe"),
-        "the grant never waited on the gate"
-    );
+    assert_blocking(&mut gate, "the grant").await;
 
     let ctx = admin();
     let conn = gate.get(Grant::asserted("rename held open"));
@@ -273,13 +224,7 @@ async fn test_a_simple_grant_lands_in_the_resolved_projects_role(
     gate.commit().await?;
     let other_create = create("a")?;
     let other = other_create.to_dao(&ctx);
-    let mut creating =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects)
-            .in_project(&other.project_id)
-            .lock_project()
-            .begin(Attempt::unretried())
-            .await?;
-    let at = creating.locked_at();
+    let (mut creating, at) = project_gate(&db, other.project_id).await?;
     let conn = creating.get(Grant::asserted("create held open"));
     conn.topology().bump(&other.project_id, at).await?;
     conn.scd2().open(&other, at).await?;

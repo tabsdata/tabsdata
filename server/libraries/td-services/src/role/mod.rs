@@ -14,9 +14,9 @@ pub enum RoleError {
 }
 
 use td_error::TdError;
-use td_objects::dxo::role::RoleDBWithNames;
+use td_objects::dxo::role::RoleDB;
 
-pub fn assert_not_fixed(role: &RoleDBWithNames) -> Result<(), TdError> {
+pub fn assert_not_fixed(role: &RoleDB) -> Result<(), TdError> {
     if *role.fixed {
         Err(RoleError::FixedRole(role.name.clone()))?
     }

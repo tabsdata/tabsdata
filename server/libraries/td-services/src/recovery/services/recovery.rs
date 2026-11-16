@@ -20,8 +20,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_bridge::BridgeProviderHandle;
 use td_bridge::messaging::FunctionStopRequest;
-use td_database::access::SeesProjectRows;
-use td_database::access::{AccessMode, AcrossProjects, DbPool, Grant, retrying};
+use td_database::access::{AccessMode, AcrossProjects, DbPool, Grant, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_database::pool::{ServingPool, SystemPool};
 use td_error::TdError;
@@ -151,14 +150,11 @@ async fn fail_project_stray_workers<P: ServingPool>(
     project: &ProjectId,
     config: &RecoveryConfig,
 ) -> Result<Vec<FunctionStopRequest>, TdError> {
-    retrying(|attempt| async {
-        let mut trx = db.in_project(project).lock_project().begin(attempt).await?;
-        let at = trx.locked_at();
-        let stops = fail_stray_function_workers(trx.get(grant), at, config).await?;
-        trx.commit().await?;
-        Ok(stops)
-    })
-    .await
+    let mut trx = db.in_project(project).lock_project().begin().await?;
+    let at = trx.locked_at();
+    let stops = fail_stray_function_workers(trx.get(grant), at, config).await?;
+    trx.commit().await?;
+    Ok(stops)
 }
 
 /// Applies a project's verdicts in its own write transaction and returns
@@ -172,15 +168,11 @@ async fn apply_project<P: ServingPool>(
     project: &ProjectId,
     actions: &RecoveryActions,
 ) -> Result<RecoveryActions, TdError> {
-    let (committed, recorded) = retrying(|attempt| async {
-        let mut recorded = ReqCtx::default();
-        let mut trx = db.in_project(project).lock_project().begin(attempt).await?;
-        let at = trx.locked_at();
-        let committed = apply_recovery_actions(&mut recorded, trx.get(grant), at, actions).await?;
-        trx.commit().await?;
-        Ok((committed, recorded))
-    })
-    .await?;
+    let mut recorded = ReqCtx::default();
+    let mut trx = db.in_project(project).lock_project().begin().await?;
+    let at = trx.locked_at();
+    let committed = apply_recovery_actions(&mut recorded, trx.get(grant), at, actions).await?;
+    trx.commit().await?;
     msgs.merge(recorded);
     Ok(committed)
 }
@@ -195,15 +187,11 @@ async fn sweep_project<P: ServingPool>(
     project: &ProjectId,
     config: &RecoveryConfig,
 ) -> Result<Vec<FunctionStopRequest>, TdError> {
-    let (stops, recorded) = retrying(|attempt| async {
-        let mut recorded = ReqCtx::default();
-        let mut trx = db.in_project(project).lock_project().begin(attempt).await?;
-        let at = trx.locked_at();
-        let stops = sweep_stale_runs(&mut recorded, trx.get(grant), at, config).await?;
-        trx.commit().await?;
-        Ok((stops, recorded))
-    })
-    .await?;
+    let mut recorded = ReqCtx::default();
+    let mut trx = db.in_project(project).lock_project().begin().await?;
+    let at = trx.locked_at();
+    let stops = sweep_stale_runs(&mut recorded, trx.get(grant), at, config).await?;
+    trx.commit().await?;
     msgs.merge(recorded);
     Ok(stops)
 }

@@ -8,7 +8,6 @@ use crate::Services;
 use std::str::FromStr;
 use std::time::Duration;
 use td_authz::rbac::{RbacSource, Requires, SystemPermission};
-use td_database::access::Attempt;
 use td_database::access::{DbPool, Global, Grant, RO};
 use td_database::connection::PgConnectionExt;
 use td_database::domain::{Apiserver, DomainConnection, DomainPools};
@@ -96,7 +95,7 @@ async fn test_a_committed_revoke_is_enforced_when_its_request_is_dropped(
     assert!(manages_access(&services, &db, &user.id).await?);
 
     let pools = DbPool::<Global>::new(DomainPools::of_apiserver(db.clone()), Global);
-    let mut gate = pools.begin(Attempt::unretried()).await?;
+    let mut gate = pools.begin().await?;
     gate.get(Grant::asserted("membership held"))
         .for_update()
         .fetch_one::<UserRoleDB>(&membership.id)

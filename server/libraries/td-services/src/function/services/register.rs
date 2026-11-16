@@ -10,7 +10,7 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
 use td_bridge::BridgeProviderHandle;
-use td_database::access::{DbPool, InProject, retrying};
+use td_database::access::{DbPool, InProject};
 use td_error::TdError;
 use td_execution::{Concerns, ProjectWakes};
 use td_objects::FromDao;
@@ -31,46 +31,42 @@ async fn register_function(
     let (project, request) = request.into_parts();
     let (ctx, param, register) = request.into_parts();
     validate_workers(&bridge, &register.workers)?;
-    let read = retrying(|attempt| async {
-        let mut gated_trx = db.lock_project().begin(attempt).await?;
-        let grant = authz
-            .require::<Project, DevelopProject>(&mut gated_trx, &ctx, &project)
-            .await?;
-        let at = gated_trx.locked_at();
-        let conn = gated_trx.get(grant);
-        let topology_at = conn.topology().bump(&project, at).await?;
-
-        let collection: CollectionDBWithNames = conn.scd2().fetch_one(&param.collection).await?;
-
-        let function = register_one(
-            conn,
-            &ctx,
-            &bridge,
-            &collection,
-            &register,
-            None,
-            topology_at,
-        )
+    let mut gated_trx = db.lock_project().begin().await?;
+    let grant = authz
+        .require::<Project, DevelopProject>(&mut gated_trx, &ctx, &project)
         .await?;
-        reconcile_children(
-            conn,
-            &ctx,
-            &bridge,
-            &collection,
-            &function,
-            &register.child_functions,
-            register.parent_tables.as_ref(),
-            register.reuse_frozen_tables,
-            topology_at,
-        )
-        .await?;
+    let at = gated_trx.locked_at();
+    let conn = gated_trx.get(grant);
+    let topology_at = conn.topology().bump(&project, at).await?;
 
-        let with_names: FunctionDBWithNames = conn.timeline().fetch_one(&function.id).await?;
-        let read = Function::from_dao(with_names)?;
-        gated_trx.commit().await?;
-        Ok(read)
-    })
+    let collection: CollectionDBWithNames = conn.scd2().fetch_one(&param.collection).await?;
+
+    let function = register_one(
+        conn,
+        &ctx,
+        &bridge,
+        &collection,
+        &register,
+        None,
+        topology_at,
+    )
     .await?;
+    reconcile_children(
+        conn,
+        &ctx,
+        &bridge,
+        &collection,
+        &function,
+        &register.child_functions,
+        register.parent_tables.as_ref(),
+        register.reuse_frozen_tables,
+        topology_at,
+    )
+    .await?;
+
+    let with_names: FunctionDBWithNames = conn.timeline().fetch_one(&function.id).await?;
+    let read = Function::from_dao(with_names)?;
+    gated_trx.commit().await?;
 
     // Wake the dispatcher so newly registered cron/stage workers start
     // immediately instead of at the next polling tick.

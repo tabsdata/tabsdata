@@ -5,25 +5,19 @@
 //! A catalog write in c_0 that reaches into c_1 (freezing c_1's `reader`,
 //! which depends on c_0's t_gone) and a write on `reader` in c_1 must both
 //! commit, in some order, rather than surface a deadlock: the real c_0
-//! service runs again whenever the database fails it. Each test holds the c_1
-//! side open in a gate until the c_0 service waits on it, then finishes it.
+//! service queues on the project lock the c_1 side holds. Each test holds the
+//! c_1 side open in a gate until the c_0 service waits on it, then finishes it.
 
 use crate::Services;
 use crate::function::engine::{Changes, FunctionState, apply};
-use crate::tests::catalog_races::{admin, delete_t_gone, function_service_gate, setup};
-use crate::tests::fixtures::register;
+use crate::tests::catalog_races::{admin, delete_t_gone, setup};
+use crate::tests::fixtures::{assert_queued_on_lock, project_gate, register};
 use std::str::FromStr;
-use std::time::Duration;
-use td_database::access::Attempt;
-use td_database::access::{
-    AcrossProjects, DbPool, GatedConnection, Grant, InProject, ProjectLock, RW,
-};
-use td_database::connection::PgConnectionExt;
-use td_database::domain::DomainPools;
+use td_database::access::{GatedConnection, Grant, InProject, ProjectLock, RW};
 use td_database::pool::TdPool;
 use td_database::pool::scoped::ScopedExt;
 use td_error::TdError;
-use td_objects::dxo::collection::{CollectionDB, CollectionParam};
+use td_objects::dxo::collection::CollectionParam;
 use td_objects::dxo::function::{FunctionDB, FunctionParam, FunctionRegister, FunctionUpdate};
 use td_objects::dxo::trigger::TriggerDB;
 use td_objects::types::basic::{
@@ -32,17 +26,7 @@ use td_objects::types::basic::{
 };
 use td_objects::types::composed::TableDependencyDto;
 use td_queries::Queries;
-use td_queries::test_utils::probes::wait_until_queued_on_lock;
-use td_queries::test_utils::{SeedEntry, seed_instant};
-
-const BLOCKED_WITHIN: Duration = Duration::from_secs(10);
-
-async fn wait_for_the_delete(project: &ProjectId) {
-    assert!(
-        wait_until_queued_on_lock(project, BLOCKED_WITHIN).await,
-        "the table delete never waited on the gate"
-    );
-}
+use td_queries::test_utils::{SeedEntry, assert_consistent};
 
 async fn finish(
     gate: GatedConnection<RW<ProjectLock>, InProject>,
@@ -55,9 +39,9 @@ async fn finish(
 }
 
 /// `reader` is being updated, its new version written and
-/// uncommitted, when t_gone's delete freezes it. The delete waits on the
-/// update's version and then runs again on top of it: both commit, neither
-/// fails with a deadlock (40P01), and `reader` ends frozen.
+/// uncommitted, when t_gone's delete freezes it. The delete queues on the
+/// project lock and runs on top of the update: both commit, neither fails
+/// with a deadlock (40P01), and `reader` ends frozen.
 #[td_test::test(db)]
 async fn test_table_delete_and_update_of_a_dependant_do_not_deadlock(
     db: TdPool,
@@ -65,7 +49,7 @@ async fn test_table_delete_and_update_of_a_dependant_do_not_deadlock(
     let p = db.seed().test_project().await?;
     let reader = setup(&db, p.project_id).await?;
 
-    let (mut gate, at) = function_service_gate(&db, p.project_id).await?;
+    let (mut gate, at) = project_gate(&db, p.project_id).await?;
     let conn = gate.get(Grant::asserted("update held open"));
     let topology_at = conn.topology().bump(&p.project_id, at).await?;
     let current: FunctionDB = conn.scd2().fetch_one(&reader).await?;
@@ -73,7 +57,7 @@ async fn test_table_delete_and_update_of_a_dependant_do_not_deadlock(
         .open(&current.re_registered(&admin(), Enabled::TRUE), topology_at)
         .await?;
     let deleting = delete_t_gone(&db, p.project_id);
-    wait_for_the_delete(&p.project_id).await;
+    assert_queued_on_lock(&p.project_id, "the table delete").await;
     let updated = gate.commit().await;
     let deleted = deleting.await.expect("delete task");
     assert!(
@@ -85,6 +69,7 @@ async fn test_table_delete_and_update_of_a_dependant_do_not_deadlock(
 
     let after: FunctionDB = db.scd2().fetch_one(&reader).await?;
     assert_eq!(after.status, FunctionStatus::Frozen);
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -162,14 +147,14 @@ async fn test_table_delete_and_delete_of_a_dependant_do_not_deadlock(
     let p = db.seed().test_project().await?;
     let reader = setup_with_trigger(&db, p.project_id).await?;
 
-    let (mut gate, at) = function_service_gate(&db, p.project_id).await?;
+    let (mut gate, at) = project_gate(&db, p.project_id).await?;
     let conn = gate.get(Grant::asserted("function delete held open"));
     let topology_at = conn.topology().bump(&p.project_id, at).await?;
     let state = FunctionState::load(conn, &reader).await?;
     apply(conn, &Changes::for_delete(&state, &admin()), topology_at).await?;
 
     let deleting = delete_t_gone(&db, p.project_id);
-    wait_for_the_delete(&p.project_id).await;
+    assert_queued_on_lock(&p.project_id, "the table delete").await;
 
     let closed = gate
         .get(Grant::asserted("function delete held open"))
@@ -186,6 +171,7 @@ async fn test_table_delete_and_delete_of_a_dependant_do_not_deadlock(
         function_deleted.err(),
         table_deleted.err()
     );
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
@@ -199,7 +185,7 @@ async fn test_collection_delete_and_update_of_a_dependant_do_not_deadlock(
     let p = db.seed().test_project().await?;
     let reader = setup(&db, p.project_id).await?;
 
-    let (mut gate, at) = function_service_gate(&db, p.project_id).await?;
+    let (mut gate, at) = project_gate(&db, p.project_id).await?;
     let conn = gate.get(Grant::asserted("update held open"));
     let topology_at = conn.topology().bump(&p.project_id, at).await?;
     let current: FunctionDB = conn.scd2().fetch_one(&reader).await?;
@@ -216,22 +202,20 @@ async fn test_collection_delete_and_update_of_a_dependant_do_not_deadlock(
             .in_project(project);
         services.delete_collection(request).await.map(|_| ())
     });
-    assert!(
-        wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
-        "the collection delete never waited on the gate"
-    );
+    assert_queued_on_lock(&p.project_id, "the collection delete").await;
     gate.commit().await?;
     deleting.await.expect("delete task")?;
 
     let after: FunctionDB = db.scd2().fetch_one(&reader).await?;
     assert_eq!(after.status, FunctionStatus::Frozen);
+    assert_consistent(&db, false).await;
     Ok(())
 }
 
 /// c_0 is deleted while `producer` in c_1 drops t_1, which flips
 /// the trigger c_0's `g` has on t_1: a new trigger version in c_0. Both
-/// commit, whichever the database runs again, and c_0 ends with no open
-/// trigger.
+/// commit, one queued on the project lock behind the other, and c_0 ends with
+/// no open trigger.
 #[td_test::test(db)]
 async fn test_a_trigger_flip_into_a_collection_being_deleted_waits_and_completes(
     db: TdPool,
@@ -311,101 +295,6 @@ async fn test_a_trigger_flip_into_a_collection_being_deleted_waits_and_completes
         "the deleted c_0 kept {} open triggers",
         open.len()
     );
-    Ok(())
-}
-
-/// c_0 is being deleted, its version closed and uncommitted. Meanwhile
-/// `producer` in c_1 drops t_1, which flips the trigger c_0's `g` has on t_1:
-/// a new trigger version in c_0, whose FK check only shares c_0's identity
-/// row. The close must not hold that row in a mode the FK check waits on.
-#[td_test::test(db)]
-async fn test_a_collection_close_does_not_block_a_trigger_flip_into_it(
-    db: TdPool,
-) -> Result<(), TdError> {
-    let p = db.seed().test_project().await?;
-    let c_1 = db
-        .scoped(p.project_id)
-        .seed()
-        .collection(&CollectionName::try_from("c_1")?, &UserId::admin())
-        .await?;
-    db.scoped(p.project_id)
-        .seed()
-        .function(
-            &c_1,
-            &FunctionRegister {
-                tables: Some(vec![
-                    TableNameDto::try_from("t_1")?,
-                    TableNameDto::try_from("t_kept")?,
-                ]),
-                ..register("producer", None)
-            },
-        )
-        .await?;
-    let c_0 = db
-        .scoped(p.project_id)
-        .seed()
-        .collection(&CollectionName::try_from("c_0")?, &UserId::admin())
-        .await?;
-    let register_g = admin()
-        .create(
-            CollectionParam {
-                collection: CollectionIdName::from_str("c_0")?,
-            },
-            FunctionRegister {
-                dependencies: Some(vec![TableDependencyDto::try_from("c_1/t_1")?]),
-                ..register("g", None)
-            },
-        )
-        .in_project(p.project_id);
-    Services::with_defaults(db.clone())
-        .register_function(register_g)
-        .await?;
-
-    let pools =
-        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
-    let mut gate = DbPool::in_project(&pools, &p.project_id)
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await?;
-    gate.get(Grant::asserted("collection delete close held open"))
-        .scd2()
-        .close::<CollectionDB>(&c_0.collection_id, seed_instant())
-        .await?;
-
-    let services = Services::with_defaults(db.clone());
-    let project = p.project_id;
-    let mut updating = tokio::spawn(async move {
-        let request = admin()
-            .update(
-                (
-                    CollectionParam {
-                        collection: CollectionIdName::from_str("c_1")?,
-                    },
-                    FunctionParam {
-                        function: FunctionIdName::from_str("producer")?,
-                    },
-                ),
-                FunctionUpdate {
-                    tables: Some(vec![TableNameDto::try_from("t_kept")?]),
-                    ..Default::default()
-                },
-            )
-            .in_project(project);
-        services.update_function(request).await.map(|_| ())
-    });
-    let blocked = tokio::select! {
-        updated = &mut updating => {
-            updated.expect("update task")?;
-            false
-        }
-        blocked = gate
-            .get(Grant::asserted("blocking probe"))
-            .wait_until_blocking(1, BLOCKED_WITHIN) => blocked.expect("blocking probe"),
-    };
-    gate.commit().await?;
-    if blocked {
-        let _ = updating.await;
-    }
-    assert!(!blocked, "the trigger flip into c_0 waited on c_0's close");
+    assert_consistent(&db, false).await;
     Ok(())
 }

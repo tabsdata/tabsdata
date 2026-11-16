@@ -7,7 +7,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{SelfUser, User};
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
 use td_objects::dxo::crudl::DeleteRequest;
 use td_objects::dxo::service_token::TokenSlotParam;
@@ -20,18 +20,14 @@ async fn revoke_service_token(
     request: DeleteRequest<TokenSlotParam>,
 ) -> Result<(), TdError> {
     let (ctx, param) = request.into_parts();
-    let row = retrying(|attempt| async {
-        let mut trx = db.begin(attempt).await?;
-        let grant = authz
-            .require::<User, SelfUser>(&mut trx, &ctx, &ctx.user_id)
-            .await?;
-        let conn = trx.get(grant);
+    let mut trx = db.begin().await?;
+    let grant = authz
+        .require::<User, SelfUser>(&mut trx, &ctx, &ctx.user_id)
+        .await?;
+    let conn = trx.get(grant);
 
-        let row = delete_token_in_slot(conn, &ctx.user_id, &param.slot).await?;
-        trx.commit().await?;
-        Ok(row)
-    })
-    .await?;
+    let row = delete_token_in_slot(conn, &ctx.user_id, &param.slot).await?;
+    trx.commit().await?;
 
     info!(
         user_id = %row.user_id,

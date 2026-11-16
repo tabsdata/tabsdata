@@ -8,7 +8,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
-use td_database::access::{DbPool, InProject, retrying};
+use td_database::access::{DbPool, InProject};
 use td_error::TdError;
 use td_error::td_error;
 use td_objects::dxo::bundle::{Bundle, BundleInsertDB};
@@ -73,12 +73,9 @@ async fn upload_function(
         created_on: ctx.time,
         created_by_id: ctx.user_id,
     };
-    retrying(|attempt| async {
-        let mut trx = db.lock_project().begin(attempt).await?;
-        trx.get(grant).insert(&bundle).await?;
-        trx.commit().await
-    })
-    .await?;
+    let mut trx = db.lock_project().begin().await?;
+    trx.get(grant).insert(&bundle).await?;
+    trx.commit().await?;
 
     let read: Bundle = Bundle::from(&bundle);
     Ok(read)

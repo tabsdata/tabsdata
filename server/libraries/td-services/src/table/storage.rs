@@ -72,7 +72,7 @@ mod tests {
     use crate::Services;
     use std::collections::HashMap;
     use std::str::FromStr;
-    use td_database::access::{InProject, RW};
+    use td_database::access::{InProject, RO};
     use td_database::pool::TdPool;
     use td_database::pool::scoped::ScopedExt;
     use td_objects::and;
@@ -459,7 +459,7 @@ mod tests {
         uncommitted: bool,
     ) -> Result<Option<SPath>, TdError> {
         let mut connection =
-            DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
+            DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
         resolve_table_location(
             &mut connection,
             None,

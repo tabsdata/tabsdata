@@ -8,7 +8,6 @@
 use crate::dispatcher::test_wiring::dispatch_services;
 use crate::tests::fixtures::register;
 use std::str::FromStr;
-use td_database::access::Attempt;
 use td_database::access::{AcrossProjects, DbPool, Grant};
 use td_database::domain::DomainPools;
 use td_database::pool::TdPool;
@@ -67,7 +66,7 @@ async fn test_execute_after_waiting_on_a_delete_sees_the_function_gone(
         DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
     let mut gate = DbPool::in_project(&pools, &p.project_id)
         .lock_project()
-        .begin(Attempt::unretried())
+        .begin()
         .await?;
     let at = gate.locked_at();
     let conn = gate.get(Grant::asserted("function delete"));
@@ -132,7 +131,7 @@ async fn test_execute_after_waiting_on_a_disable_sees_the_function_disabled(
         DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
     let mut gate = DbPool::in_project(&pools, &p.project_id)
         .lock_project()
-        .begin(Attempt::unretried())
+        .begin()
         .await?;
     let at = gate.locked_at();
     let conn = gate.get(Grant::asserted("function disable"));

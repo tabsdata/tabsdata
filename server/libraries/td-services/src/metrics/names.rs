@@ -5,9 +5,9 @@
 //! Display names for what a `/metrics` window mentions.
 
 use std::collections::{HashMap, HashSet};
+use td_database::access::{AccessMode, SeesProjectRows};
 use td_objects::types::label::Label;
 
-use td_database::access::{AccessMode, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::TdError;
 use td_objects::dxo::collection::CollectionDB;

@@ -6,7 +6,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageProject, Project};
-use td_database::access::{DbPool, InProject, retrying};
+use td_database::access::{DbPool, InProject};
 use td_error::TdError;
 use td_objects::FromDao;
 use td_objects::dxo::crudl::{CreateRequest, WithinProject};
@@ -22,33 +22,30 @@ async fn create_group(
 ) -> Result<Group, TdError> {
     let (project, request) = request.into_parts();
     let (ctx, _, create) = request.into_parts();
-    retrying(|attempt| async {
-        let mut gated_trx = db.lock_project().begin(attempt).await?;
-        let grant = authz
-            .require::<Project, ManageProject>(&mut gated_trx, &ctx, &project)
-            .await?;
-        let at = gated_trx.locked_at();
-        let conn = gated_trx.get(grant);
+    let mut gated_trx = db.lock_project().begin().await?;
+    let grant = authz
+        .require::<Project, ManageProject>(&mut gated_trx, &ctx, &project)
+        .await?;
+    let at = gated_trx.locked_at();
+    let conn = gated_trx.get(grant);
 
-        // A duplicate live name within the project (the connection is
-        // project-scoped, matching the live-name UNIQUE index) reports a
-        // clean "already exists" error instead of the raw unique-constraint
-        // violation from the insert.
-        conn.scd2()
-            .assert_not_exists::<GroupDB>(&create.name)
-            .await?;
-        let group = create.to_dao(&ctx);
-        conn.scd2()
-            .open(&group, at)
-            .await
-            .map_err(SqlError::already_exists)?;
+    // A duplicate live name within the project (the connection is
+    // project-scoped, matching the live-name UNIQUE index) reports a
+    // clean "already exists" error instead of the raw unique-constraint
+    // violation from the insert.
+    conn.scd2()
+        .assert_not_exists::<GroupDB>(&create.name)
+        .await?;
+    let group = create.to_dao(&ctx);
+    conn.scd2()
+        .open(&group, at)
+        .await
+        .map_err(SqlError::already_exists)?;
 
-        let with_names: GroupDBWithNames = conn.scd2().fetch_one(&group.group_id).await?;
-        let read = Group::from_dao(with_names)?;
-        gated_trx.commit().await?;
-        Ok(read)
-    })
-    .await
+    let with_names: GroupDBWithNames = conn.scd2().fetch_one(&group.group_id).await?;
+    let read = Group::from_dao(with_names)?;
+    gated_trx.commit().await?;
+    Ok(read)
 }
 
 #[cfg(test)]

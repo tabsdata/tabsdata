@@ -9,7 +9,7 @@ use serde::Deserialize;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_common::execution_status::WorkerCallbackStatus;
-use td_database::access::{AcrossProjects, DbPool, Grant, Holds, InProject, ProjectLock, retrying};
+use td_database::access::{AcrossProjects, DbPool, Grant, Holds, InProject, ProjectLock};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_database::pool::SystemPool;
 use td_error::{ApiError, TdError, api_error};
@@ -21,9 +21,9 @@ use td_objects::dxo::connection_catalog::{
 use td_objects::dxo::crudl::UpdateRequest;
 use td_objects::types::basic::{
     AtTime, CatalogEntityKind, CatalogSchemaHash, CatalogTruncated, CatalogUpdatedOn, CheckError,
-    CheckStatus, CheckedOn, ConnectionEntityId, Ended, EntityCount, EntityDoc, EntityFqn, Expires,
-    FieldCount, FieldNames, MetadataError, MetadataOn, MetadataStatus, ProbeError, ProbeKind,
-    ProbeResult, ProbeStatus,
+    CheckStatus, CheckedOn, ConnectionCatalogId, ConnectionEntityId, Ended, EntityCount, EntityDoc,
+    EntityFqn, Expires, FieldCount, FieldNames, MetadataError, MetadataOn, MetadataStatus,
+    ProbeError, ProbeKind, ProbeResult, ProbeStatus,
 };
 use td_objects::types::json::Json;
 use td_queries::Queries;
@@ -88,13 +88,13 @@ async fn connection_probe_result(
     }
 
     let in_project = db.in_project(&probe.project_id);
-    let Some((probe, end)) = retrying(|attempt| async {
-        let mut trx = in_project.lock_project().begin(attempt).await?;
+    let Some((probe, end)) = async {
+        let mut trx = in_project.lock_project().begin().await?;
         let conn = trx.get(grant);
         let probe: ConnectionProbeDB = conn.for_update().fetch_one(&param.probe).await?;
         if probe.base.status.is_terminal() {
             trx.commit().await?;
-            return Ok(None);
+            return Ok::<_, TdError>(None);
         }
         let names: ConnectionCatalogDBWithNames = conn.fetch_one(&probe.base.connection_id).await?;
         let now = AtTime::now();
@@ -107,7 +107,7 @@ async fn connection_probe_result(
         }
         trx.commit().await?;
         Ok(Some((probe, end)))
-    })
+    }
     .await?
     else {
         return Ok(());
@@ -297,6 +297,7 @@ async fn write_check<M: Holds<ProjectLock>>(
     now: &AtTime,
 ) -> Result<(), TdError> {
     conn.upsert(&CatalogCheckWriteDB {
+        id: ConnectionCatalogId::default(),
         connection_id: names.connection_id,
         collection_id: names.collection_id,
         kind: names.kind.clone(),
@@ -322,6 +323,7 @@ async fn write_metadata_failure<M: Holds<ProjectLock>>(
     now: &AtTime,
 ) -> Result<(), TdError> {
     conn.upsert(&CatalogMetadataFailureWriteDB {
+        id: ConnectionCatalogId::default(),
         connection_id: names.connection_id,
         collection_id: names.collection_id,
         kind: names.kind.clone(),
@@ -376,6 +378,7 @@ async fn write_metadata<M: Holds<ProjectLock>>(
     };
 
     conn.upsert(&CatalogMetadataWriteDB {
+        id: ConnectionCatalogId::default(),
         connection_id: names.connection_id,
         collection_id: names.collection_id,
         kind: names.kind.clone(),

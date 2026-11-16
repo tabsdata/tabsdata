@@ -11,7 +11,6 @@ use crate::execution::update_status::tests::{TestExecution, TestFunction, TestTr
 use crate::metrics::fold::fold_nodes;
 use crate::metrics::names::Names;
 use td_common::execution_status::WorkerCallbackStatus;
-use td_database::access::Attempt;
 use td_database::access::{AcrossProjects, DbPool, Grant};
 use td_database::domain::DomainPools;
 use td_database::pool::TdPool;
@@ -275,7 +274,7 @@ async fn a_replaced_attempt_is_filtered_not_deducted(db: TdPool) -> Result<(), T
         DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
     let mut trx = DbPool::in_project(&pools, &p.project_id)
         .lock_project()
-        .begin(Attempt::unretried())
+        .begin()
         .await?;
     runs_reattempted(
         trx.get(Grant::asserted("metrics behavior test")),

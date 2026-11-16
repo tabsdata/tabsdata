@@ -21,8 +21,7 @@ use td_objects::types::basic::{
     TransactionStatus,
 };
 use td_queries::Queries;
-use td_queries::test_utils::SeedEntry;
-use td_queries::test_utils::derive_status_rollup;
+use td_queries::test_utils::{SeedEntry, assert_consistent, derive_status_rollup};
 
 const SIBLINGS: usize = 4;
 
@@ -77,6 +76,7 @@ async fn test_sibling_reports_racing_roll_up_like_a_recompute(db: TdPool) -> Res
                 assert_eq!(stored.ended_on, recomputed.ended_on);
                 assert_eq!(stored_execution.status, recomputed_execution.status);
                 assert_eq!(stored_execution.ended_on, recomputed_execution.ended_on);
+                assert_consistent(&db, false).await;
                 Ok(())
             }
         },

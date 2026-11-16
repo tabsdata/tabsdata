@@ -164,7 +164,7 @@ pub async fn latest_patch_or_head_batch<S: SeesProjectRows, M: AccessMode>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use td_database::access::{InProject, LockInstant, RW};
+    use td_database::access::{InProject, LockInstant, RO};
     use td_database::pool::TdPool;
     use td_error::TdError;
     use td_objects::dxo::collection::CollectionDB;
@@ -242,7 +242,7 @@ mod tests {
         let p2 = insert_patch(&db, p.project_id, &head, t2, "p2").await?;
 
         let mut conn =
-            DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
+            DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
 
         let at_t1 = latest_patch_or_head(&mut conn, &head.id, &t1).await?;
         assert_eq!(at_t1.function_version_id, head.id);
@@ -274,7 +274,7 @@ mod tests {
         let p_b = insert_patch(&db, p.project_id, &head_b, now, "p-b").await?;
 
         let mut conn =
-            DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
+            DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
         let map =
             latest_patch_or_head_batch(&mut conn, vec![head_a.id.clone(), head_b.id.clone()], &now)
                 .await?;

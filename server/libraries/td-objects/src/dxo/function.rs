@@ -463,7 +463,10 @@ impl FromDao for FunctionPatchRecord {
 #[dao(
     view = "functions__with_names",
     scd2,
-    project_scoped(unique_at(CollectionId, FunctionIdName))
+    project_scoped(
+        unique_at(CollectionId, FunctionIdName),
+        unique_at(CollectionId, FunctionName)
+    )
 )]
 pub struct FunctionDBWithNames {
     #[dao(flatten)]

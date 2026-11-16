@@ -24,7 +24,7 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
 use td_bridge::BridgeProviderHandle;
-use td_database::access::{DbPool, Holds, InProject, LockInstant, ProjectLock, retrying};
+use td_database::access::{DbPool, Holds, InProject, LockInstant, ProjectLock};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::TdError;
 use td_objects::dxo::collection::CollectionDB;
@@ -63,61 +63,58 @@ async fn delete_collection(
         (collection, grant)
     };
 
-    let connection_id = retrying(|attempt| async {
-        let mut trx = db.lock_project().begin(attempt).await?;
-        let at = trx.locked_at();
-        let conn = trx.get(grant);
-        // A raced delete loses with not-found: the timeline is already closed.
-        let collection: CollectionDB = conn.scd2().fetch_one(&collection.collection_id).await?;
-        let tables: Vec<TableDB> = conn.scd2().fetch_all(&collection.collection_id).await?;
-        let functions: Vec<FunctionDB> = conn.scd2().fetch_all(&collection.collection_id).await?;
-        // Closing the collection's functions and tables changes the graph;
-        // closing an empty collection does not.
-        if !tables.is_empty() || !functions.is_empty() {
-            let topology_at = conn.topology().bump(&project, at).await?;
-            let table_ids: Vec<TableId> = tables.iter().map(|x| x.table_id).collect();
-            // Same-collection dependants are closed with the collection below; a
-            // frozen version for them would be closed in the same instant.
-            let dependants: Vec<FunctionDB> = dependants_of_tables(conn, &table_ids)
-                .await?
-                .into_iter()
-                .filter(|f| f.collection_id != collection.collection_id)
-                .collect();
-            ensure_freezes_on_top(conn, &dependants, at).await?;
-            freeze_functions(conn, &dependants, &ctx, topology_at).await?;
-            conn.scd2()
-                .chunked()
-                .close::<TriggerDB>(&table_ids, (), topology_at)
-                .await?;
-            conn.scd2()
-                .close::<TriggerDB>(&collection.collection_id, topology_at)
-                .await?;
-            conn.scd2()
-                .chunked()
-                .close::<DependencyDB>(&table_ids, (), topology_at)
-                .await?;
-            conn.scd2()
-                .close::<DependencyDB>(&collection.collection_id, topology_at)
-                .await?;
-            conn.scd2()
-                .close::<TableDB>(&collection.collection_id, topology_at)
-                .await?;
-            conn.scd2()
-                .close::<FunctionDB>(&collection.collection_id, topology_at)
-                .await?;
-            close_tags_of(conn, &table_ids, topology_at).await?;
-            let function_ids: Vec<FunctionId> = functions.iter().map(|f| f.function_id).collect();
-            close_tags_of(conn, &function_ids, topology_at).await?;
-        }
+    let mut trx = db.lock_project().begin().await?;
+    let at = trx.locked_at();
+    let conn = trx.get(grant);
+    // A raced delete loses with not-found: the timeline is already closed.
+    let collection: CollectionDB = conn.scd2().fetch_one(&collection.collection_id).await?;
+    let tables: Vec<TableDB> = conn.scd2().fetch_all(&collection.collection_id).await?;
+    let functions: Vec<FunctionDB> = conn.scd2().fetch_all(&collection.collection_id).await?;
+    // Closing the collection's functions and tables changes the graph;
+    // closing an empty collection does not.
+    if !tables.is_empty() || !functions.is_empty() {
+        let topology_at = conn.topology().bump(&project, at).await?;
+        let table_ids: Vec<TableId> = tables.iter().map(|x| x.table_id).collect();
+        // Same-collection dependants are closed with the collection below; a
+        // frozen version for them would be closed in the same instant.
+        let dependants: Vec<FunctionDB> = dependants_of_tables(conn, &table_ids)
+            .await?
+            .into_iter()
+            .filter(|f| f.collection_id != collection.collection_id)
+            .collect();
+        ensure_freezes_on_top(conn, &dependants, at).await?;
+        freeze_functions(conn, &dependants, &ctx, topology_at).await?;
         conn.scd2()
-            .close::<CollectionDB>(&collection.collection_id, at)
+            .chunked()
+            .close::<TriggerDB>(&table_ids, (), topology_at)
             .await?;
-        close_user_tags_of(conn, &[collection.collection_id], at).await?;
-        update_deleted_workers(conn, &collection.collection_id, at).await?;
-        trx.commit().await?;
-        Ok(collection.connection_id)
-    })
-    .await?;
+        conn.scd2()
+            .close::<TriggerDB>(&collection.collection_id, topology_at)
+            .await?;
+        conn.scd2()
+            .chunked()
+            .close::<DependencyDB>(&table_ids, (), topology_at)
+            .await?;
+        conn.scd2()
+            .close::<DependencyDB>(&collection.collection_id, topology_at)
+            .await?;
+        conn.scd2()
+            .close::<TableDB>(&collection.collection_id, topology_at)
+            .await?;
+        conn.scd2()
+            .close::<FunctionDB>(&collection.collection_id, topology_at)
+            .await?;
+        close_tags_of(conn, &table_ids, topology_at).await?;
+        let function_ids: Vec<FunctionId> = functions.iter().map(|f| f.function_id).collect();
+        close_tags_of(conn, &function_ids, topology_at).await?;
+    }
+    conn.scd2()
+        .close::<CollectionDB>(&collection.collection_id, at)
+        .await?;
+    close_user_tags_of(conn, &[collection.collection_id], at).await?;
+    update_deleted_workers(conn, &collection.collection_id, at).await?;
+    trx.commit().await?;
+    let connection_id = collection.connection_id;
 
     // Only after commit: drop the store content so its secrets aren't orphaned.
     if let Some(connection_id) = &connection_id {

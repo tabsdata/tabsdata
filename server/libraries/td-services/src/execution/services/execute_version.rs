@@ -9,7 +9,7 @@ use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, Project};
-use td_database::access::{AcrossProjects, DbPool, retrying};
+use td_database::access::{AcrossProjects, DbPool};
 use td_database::pool::SystemPool;
 use td_error::TdError;
 use td_execution::{Concerns, ProjectWakes, TransactionBy};
@@ -47,9 +47,9 @@ async fn execute_function_version(
     let trigger_type = internal_request.trigger_type.clone();
     let execution_request = ExecutionRequest::from(&internal_request);
     let db = db.in_project(&project);
-    let (executed, recorded) = retrying(|attempt| async {
+    let (executed, recorded) = async {
         let mut recorded = ReqCtx::default();
-        let mut trx = db.lock_project().begin(attempt).await?;
+        let mut trx = db.lock_project().begin().await?;
         let at = trx.locked_at();
         let conn = trx.get(grant);
 
@@ -61,7 +61,7 @@ async fn execute_function_version(
         if let Some(refused) =
             trigger_gate(conn, &execution_request, &function, &trigger_type).await?
         {
-            return Ok((Err(refused), recorded));
+            return Ok::<_, TdError>((Err(refused), recorded));
         }
         let response = execute(
             conn,
@@ -76,7 +76,7 @@ async fn execute_function_version(
         .await?;
         trx.commit().await?;
         Ok((Ok(response), recorded))
-    })
+    }
     .await?;
     msgs.merge(recorded);
     let response = match executed {

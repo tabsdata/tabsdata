@@ -64,7 +64,7 @@ pub async fn rename_project_roles<S: DbScope, M: WriteMode>(
     }
 
     let by_project: Option<ProjectId> = Some(*project_id);
-    let roles: Vec<RoleDB> = conn.fetch_all::<RoleDB>(by_project).await?;
+    let roles: Vec<RoleDB> = conn.for_update().fetch_all(by_project).await?;
 
     for role in &roles {
         let Some((_, suffix, _, description_tmpl)) = PER_PROJECT_ROLES

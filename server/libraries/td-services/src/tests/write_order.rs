@@ -14,7 +14,6 @@ use crate::execution::update_status::tests::{
 use crate::tests::late_callbacks::post_callback;
 use std::time::Duration;
 use td_common::execution_status::WorkerCallbackStatus;
-use td_database::access::Attempt;
 use td_database::access::{AcrossProjects, DbPool, GatedConnection, Grant, RW};
 use td_database::connection::PgConnectionExt;
 use td_database::domain::DomainPools;
@@ -36,7 +35,7 @@ const BLOCKED_WITHIN: Duration = Duration::from_secs(10);
 
 async fn gate(db: &TdPool) -> Result<GatedConnection<RW, AcrossProjects>, TdError> {
     DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects)
-        .begin(Attempt::unretried())
+        .begin()
         .await
 }
 

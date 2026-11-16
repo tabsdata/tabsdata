@@ -41,6 +41,7 @@ pub async fn seed_project_roles<S: DbScope, M: WriteMode>(
     let entity_id = EntityId::try_from(project_id)?;
 
     let mut admin_role_id = None;
+    let mut permissions = Vec::with_capacity(PER_PROJECT_ROLES.len());
     for (kind, suffix, permission_type, description_tmpl) in PER_PROJECT_ROLES {
         let permission_type = PermissionType::try_from(permission_type)?;
         let is_admin = matches!(kind, RoleKind::ProjectAdmin);
@@ -73,11 +74,15 @@ pub async fn seed_project_roles<S: DbScope, M: WriteMode>(
         };
 
         conn.insert::<RoleDB>(&role).await?;
-        conn.insert::<PermissionDB>(&permission).await?;
+        permissions.push(permission);
 
         if is_admin {
             admin_role_id = Some(role.id);
         }
+    }
+
+    for permission in &permissions {
+        conn.insert::<PermissionDB>(permission).await?;
     }
 
     // Add the creating user to `<name>_admin`. Per-project membership is

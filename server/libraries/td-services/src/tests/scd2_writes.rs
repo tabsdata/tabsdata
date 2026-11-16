@@ -7,8 +7,7 @@
 
 use crate::tests::fixtures::register;
 use std::time::Duration;
-use td_database::access::Attempt;
-use td_database::access::{AcrossProjects, DbPool, Grant, LockInstant, retrying};
+use td_database::access::{AcrossProjects, DbPool, Grant, LockInstant};
 use td_database::domain::DomainPools;
 use td_database::pool::TdPool;
 use td_error::TdError;
@@ -22,9 +21,9 @@ use td_queries::test_utils::probes::wait_until_queued_on_lock;
 const BLOCKED_WITHIN: Duration = Duration::from_secs(10);
 
 /// A transaction opens a new version of F (closing the old one) and
-/// has not committed. A concurrent close of F waits on the old version's
-/// row; when the open commits, the close, run again, must end the new
-/// version, not update nothing and leave F open.
+/// has not committed. A concurrent close of F queues on the project lock;
+/// when the open commits, the close must end the new version, not update
+/// nothing and leave F open.
 #[td_test::test(db)]
 async fn test_close_racing_an_open_closes_the_new_version(db: TdPool) -> Result<(), TdError> {
     let p = db.seed().test_project().await?;
@@ -44,7 +43,7 @@ async fn test_close_racing_an_open_closes_the_new_version(db: TdPool) -> Result<
         DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
     let mut opening = DbPool::in_project(&pools, &p.project_id)
         .lock_project()
-        .begin(Attempt::unretried())
+        .begin()
         .await?;
     let conn = opening.get(Grant::asserted("open held uncommitted"));
     let current: FunctionDB = conn.timeline().fetch_one(&function.id).await?;
@@ -62,17 +61,14 @@ async fn test_close_racing_an_open_closes_the_new_version(db: TdPool) -> Result<
     let project = p.project_id;
     let racing = tokio::spawn(async move {
         let closing_pools = DbPool::in_project(&closing_pools, &project);
-        retrying(|attempt| async {
-            let mut closing = closing_pools.lock_project().begin(attempt).await?;
-            let at = closing.locked_at();
-            let conn = closing.get(Grant::asserted("close racing the open"));
-            let topology_at = conn.topology().bump(&project, at).await?;
-            conn.scd2()
-                .close::<FunctionDB>(&function_id, topology_at)
-                .await?;
-            closing.commit().await
-        })
-        .await
+        let mut closing = closing_pools.lock_project().begin().await?;
+        let at = closing.locked_at();
+        let conn = closing.get(Grant::asserted("close racing the open"));
+        let topology_at = conn.topology().bump(&project, at).await?;
+        conn.scd2()
+            .close::<FunctionDB>(&function_id, topology_at)
+            .await?;
+        closing.commit().await
     });
     assert!(
         wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
