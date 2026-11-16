@@ -28,7 +28,7 @@ fn tenant_predicate() -> String {
 /// RLS statements for one project-scoped table. Caller emits these in the
 /// schema build's final phase — after seeds, so `FORCE ROW LEVEL SECURITY` plus
 /// `WITH CHECK` never reject the un-scoped bootstrap inserts.
-pub(crate) fn policy_statements(table: &str) -> Vec<String> {
+pub fn policy_statements(table: &str) -> Vec<String> {
     let pred = tenant_predicate();
     vec![
         // An unset `app.project_id` yields NULL, which fails NOT NULL —

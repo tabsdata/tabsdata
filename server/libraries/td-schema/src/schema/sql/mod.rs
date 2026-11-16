@@ -8,7 +8,7 @@
 
 pub(crate) mod mint;
 pub(crate) mod partial_index;
-pub(crate) mod rls;
+pub mod rls;
 pub(crate) mod rollup;
 pub(crate) mod scd2;
 pub(crate) mod statistics;
