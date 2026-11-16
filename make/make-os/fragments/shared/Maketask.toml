@@ -138,7 +138,5 @@ extend = [
 
     { path = "./make/make-os/fragments/tasks/backends.toml", relative = "git" },
 
-    { path = "./make/make-os/fragments/tasks/docker.toml", relative = "git" },
-
     { path = "./make/make-os/fragments/tools/debug.toml", relative = "git" }
 ]
