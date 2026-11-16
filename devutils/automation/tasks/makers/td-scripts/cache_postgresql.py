@@ -2,10 +2,14 @@
 # Copyright 2026 Tabsdata Inc.
 #
 
+import hashlib
 import importlib
 import importlib.util
+import io
 import json
 import os
+import re
+import secrets
 import shlex
 import shutil
 import ssl
@@ -15,7 +19,9 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -61,6 +67,25 @@ RELEASE_DOWNLOAD = (
     "/{version}/postgresql-{version}-{target}.tar.gz"
 )
 
+GITHUB_HOSTS = frozenset({"api.github.com", "github.com"})
+
+PGVECTOR_VERSION = "0.8.6"
+PGVECTOR_MARKER = ".td-pgvector"
+HOMEBREW_PGVECTOR = "https://ghcr.io/v2/homebrew/core/pgvector"
+HOMEBREW_HEADERS = {"Authorization": "Bearer QQ=="}
+OCI_INDEX = "application/vnd.oci.image.index.v1+json"
+PGDG_PGVECTOR_BUILD = "1.pgdg22.04+2"
+PGDG_PGVECTOR_DOWNLOAD = (
+    "https://apt.postgresql.org/pub/repos/apt/pool/main/p/pgvector"
+    "/postgresql-{major}-pgvector_{version}-{build}_{arch}.deb"
+)
+WINDOWS_PGVECTOR_DOWNLOAD = (
+    "https://github.com/andreiramani/pgvector_pgsql_windows/releases/download"
+    "/{version}_{major}/vector.v{version}-pg{major}.zip"
+)
+PGVECTOR_LIBRARY = re.compile(r"\.(dll|dylib|so)$")
+PGVECTOR_EXTENSION = re.compile(r"\.(control|sql)$")
+
 DOWNLOAD_ATTEMPTS = 8
 DOWNLOAD_BACKOFF_SECONDS = 4
 DOWNLOAD_CHUNK_BYTES = 64 * 1024
@@ -90,6 +115,9 @@ class Report:
     version_marker_written: bool = False
     bundled: bool | None = None
     bundle_skipped_reason: str | None = None
+    pgvector: str | None = None
+    archive_changed: bool = False
+    embedded_cleaned: str | None = None
     outcome: str = "not started"
     error: str | None = None
     warnings: list[str] = field(default_factory=list)
@@ -160,6 +188,11 @@ class Report:
             lines.append(row("libraries bundled", "yes (self-contained)"))
         else:
             lines.append(row("libraries bundled", f"no ({self.bundle_skipped_reason})"))
+        lines.append(row("pgvector", self.pgvector or "<not attempted>"))
+        lines.append(row("archive changed", self.archive_changed))
+        lines.append(
+            row("embedded archive cleaned", self.embedded_cleaned or "<not needed>")
+        )
         lines.append(
             row("version marker path", self.version_marker_path or "<not provided>")
         )
@@ -272,12 +305,18 @@ def equivalent_curl(
     return " ".join(shlex.quote(part) for part in parts)
 
 
-def open_url(url: str, accept: str | None = None):
+def is_github_url(url: str) -> bool:
+    return urllib.parse.urlsplit(url).hostname in GITHUB_HOSTS
+
+
+def open_url(url: str, accept: str | None = None, headers: dict | None = None):
     request = urllib.request.Request(url)
     if accept:
         request.add_header("Accept", accept)
-    if GITHUB_TOKEN:
+    if GITHUB_TOKEN and is_github_url(url):
         request.add_header("Authorization", f"Bearer {GITHUB_TOKEN}")
+    for name, value in (headers or {}).items():
+        request.add_header(name, value)
     context = ssl.create_default_context()
     return urllib.request.urlopen(
         request, timeout=REQUEST_TIMEOUT_SECONDS, context=context
@@ -355,7 +394,14 @@ def fetch_latest_version(report: Report) -> str:
     )
 
 
-def download(url: str, destination: Path, report: Report) -> None:
+def download(
+    url: str,
+    destination: Path,
+    report: Report,
+    what: str = f"PostgreSQL {PINNED_VERSION}",
+    headers: dict | None = None,
+    sha256: str | None = None,
+) -> None:
     temporary = destination.with_suffix(destination.suffix + ".partial")
     if temporary.exists():
         temporary.unlink()
@@ -371,17 +417,16 @@ def download(url: str, destination: Path, report: Report) -> None:
     ) as progress:
         for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
             report.download_attempts_used = attempt
-            description = (
-                f"PostgreSQL {PINNED_VERSION} download attempt "
-                f"{attempt}/{DOWNLOAD_ATTEMPTS}"
-            )
+            description = f"{what} download attempt {attempt}/{DOWNLOAD_ATTEMPTS}"
             task = progress.add_task(description, total=None)
             logger.debug(
-                "Downloading PostgreSQL {PINNED_VERSION} archive "
-                f"(attempt {attempt}/{DOWNLOAD_ATTEMPTS}): {url}"
+                f"Downloading {what} (attempt {attempt}/{DOWNLOAD_ATTEMPTS}): {url}"
             )
             try:
-                with open_url(url) as response, open(temporary, "wb") as output_file:
+                with (
+                    open_url(url, headers=headers) as response,
+                    open(temporary, "wb") as output_file,
+                ):
                     content_length = response.headers.get("Content-Length")
                     if content_length:
                         try:
@@ -396,9 +441,15 @@ def download(url: str, destination: Path, report: Report) -> None:
                         progress.update(task, advance=len(chunk))
                 progress.update(task, description=f"{description} ok")
                 progress.stop_task(task)
+                if sha256 is not None:
+                    found = hashlib.sha256(temporary.read_bytes()).hexdigest()
+                    if found != sha256:
+                        temporary.unlink()
+                        raise RuntimeError(
+                            f"{what} from {url} has SHA-256 {found}; expected {sha256}."
+                        )
                 temporary.replace(destination)
-                report.archive_size_bytes = destination.stat().st_size
-                logger.debug(f"PostgreSQL archive cached at: {destination}")
+                logger.debug(f"{what} cached at: {destination}")
                 return
             except (urllib.error.URLError, TimeoutError, OSError) as error:
                 last_error = error
@@ -417,8 +468,7 @@ def download(url: str, destination: Path, report: Report) -> None:
         f" {equivalent_curl(url, output=destination)}"
     )
     raise RuntimeError(
-        f"Could not download PostgreSQL archive after {DOWNLOAD_ATTEMPTS} attempts:"
-        f" {last_error}"
+        f"Could not download {what} after {DOWNLOAD_ATTEMPTS} attempts: {last_error}"
     )
 
 
@@ -579,12 +629,261 @@ def cache_archive(
         url = RELEASE_DOWNLOAD.format(version=version, target=target)
         report.download_url = url
         download(url, archive_path, report)
+        report.archive_changed = True
 
     if not is_bundled(archive_path):
         bundle_archive(archive_path, target, report)
+        if report.bundled:
+            report.archive_changed = True
     else:
         report.bundled = True
         report.bundle_skipped_reason = "already bundled"
+
+    if has_pgvector(archive_path):
+        report.pgvector = f"{PGVECTOR_VERSION} (already installed)"
+    else:
+        add_pgvector(archive_path, version, target, report)
+        report.archive_changed = True
+    report.archive_size_bytes = archive_path.stat().st_size
+
+
+def major_of(version: str) -> str:
+    return version.split(".", 1)[0]
+
+
+def pgvector_archive_name(version: str, major: str, target: str) -> str:
+    if target.endswith("windows-msvc"):
+        return f"pgvector-{version}-pg{major}-{target}.zip"
+    if target.endswith("linux-gnu"):
+        return f"pgvector-{version}-pg{major}-{target}.deb"
+    return f"pgvector-{version}-{target}.bottle.tar.gz"
+
+
+def debian_architecture(target: str) -> str:
+    return "arm64" if target.startswith("aarch64") else "amd64"
+
+
+def macos_version(entry: dict) -> tuple[int, ...]:
+    text = entry.get("platform", {}).get("os.version", "")
+    return tuple(int(number) for number in re.findall(r"\d+", text)) or (0,)
+
+
+def select_bottle(index: dict, version: str, target: str) -> str:
+    architecture = debian_architecture(target)
+    found = [
+        manifest
+        for manifest in index.get("manifests", [])
+        if manifest.get("platform", {}).get("os") == "darwin"
+        and manifest.get("platform", {}).get("architecture") == architecture
+        and manifest.get("annotations", {}).get("sh.brew.bottle.digest")
+    ]
+    if not found:
+        raise RuntimeError(
+            f"Homebrew has no pgvector {version} bottle for darwin/{architecture}."
+        )
+    oldest = min(found, key=macos_version)
+    return oldest["annotations"]["sh.brew.bottle.digest"]
+
+
+def pgvector_archive(version: str, major: str, target: str, report: Report) -> Path:
+    path = cache_directory() / pgvector_archive_name(version, major, target)
+    if path.is_file() and path.stat().st_size > 0:
+        return path
+    what = f"pgvector {version} ({target})"
+    if target.endswith("windows-msvc"):
+        url = WINDOWS_PGVECTOR_DOWNLOAD.format(version=version, major=major)
+        download(url, path, report, what=what)
+    elif target.endswith("linux-gnu"):
+        url = PGDG_PGVECTOR_DOWNLOAD.format(
+            major=major,
+            version=version,
+            build=urllib.parse.quote(PGDG_PGVECTOR_BUILD),
+            arch=debian_architecture(target),
+        )
+        download(url, path, report, what=what)
+    elif target.endswith("apple-darwin"):
+        with open_url(
+            f"{HOMEBREW_PGVECTOR}/manifests/{version}",
+            accept=OCI_INDEX,
+            headers=HOMEBREW_HEADERS,
+        ) as response:
+            index = json.loads(response.read().decode("utf-8"))
+        digest = select_bottle(index, version, target)
+        download(
+            f"{HOMEBREW_PGVECTOR}/blobs/sha256:{digest}",
+            path,
+            report,
+            what=what,
+            headers=HOMEBREW_HEADERS,
+            sha256=digest,
+        )
+    else:
+        raise RuntimeError(f"No pgvector build is published for {target}.")
+    return path
+
+
+def deb_data(deb: bytes) -> bytes:
+    if not deb.startswith(b"!<arch>\n"):
+        raise RuntimeError("Not a Debian package: no ar signature.")
+    position = 8
+    while position + 60 <= len(deb):
+        header = deb[position : position + 60]
+        name = header[:16].decode("ascii", "replace").strip().rstrip("/")
+        size = int(header[48:58].decode("ascii").strip())
+        if name.startswith("data.tar"):
+            return deb[position + 60 : position + 60 + size]
+        position += 60 + size + (size & 1)
+    raise RuntimeError("A Debian package without its data.tar.")
+
+
+def tar_members(tar: tarfile.TarFile, keep: re.Pattern) -> list[tuple[str, bytes]]:
+    members = []
+    for member in tar.getmembers():
+        if member.isfile() and keep.search(member.name):
+            handle = tar.extractfile(member)
+            members.append((member.name, handle.read() if handle else b""))
+    return members
+
+
+def pgvector_members(archive: Path, major: str) -> list[tuple[str, bytes]]:
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as zip_file:
+            return [
+                (info.filename, zip_file.read(info))
+                for info in zip_file.infolist()
+                if not info.is_dir()
+            ]
+    if archive.suffix == ".deb":
+        data = io.BytesIO(deb_data(archive.read_bytes()))
+        with tarfile.open(fileobj=data, mode="r:*") as tar:
+            return tar_members(tar, re.compile(rf"/postgresql/{major}/"))
+    with tarfile.open(archive, "r:gz") as tar:
+        return tar_members(tar, re.compile(rf"/postgresql@{major}/"))
+
+
+def install_pgvector(archive: Path, major: str, tree: Path) -> list[Path]:
+    library_folder = tree / "lib"
+    extension_folder = tree / "share" / "extension"
+    placed = []
+    for name, content in pgvector_members(archive, major):
+        base = Path(name).name
+        if PGVECTOR_LIBRARY.search(base):
+            folder = library_folder
+        elif PGVECTOR_EXTENSION.search(base):
+            folder = extension_folder
+        else:
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / base).write_bytes(content)
+        placed.append(folder / base)
+    if (
+        not any(PGVECTOR_LIBRARY.search(path.name) for path in placed)
+        or not (extension_folder / "vector.control").is_file()
+    ):
+        raise RuntimeError(
+            f"{archive} has no pgvector build for PostgreSQL {major}"
+            " (a library and vector.control)."
+        )
+    return placed
+
+
+def has_pgvector(archive_path: Path) -> bool:
+    expected = f"pgvector-version={PGVECTOR_VERSION}"
+    try:
+        with tarfile.open(archive_path, "r:gz") as tar:
+            for member in tar.getmembers():
+                if Path(member.name).name != PGVECTOR_MARKER:
+                    continue
+                handle = tar.extractfile(member)
+                content = handle.read().decode("utf-8") if handle else ""
+                return expected in content.splitlines()
+    except (OSError, tarfile.TarError):
+        return False
+    return False
+
+
+def add_pgvector(archive_path: Path, version: str, target: str, report: Report) -> None:
+    major = major_of(version)
+    vector = pgvector_archive(PGVECTOR_VERSION, major, target, report)
+    work = archive_path.parent / f".work-{secrets.token_hex(8)}"
+    work.mkdir()
+    try:
+        with tarfile.open(archive_path, "r:gz") as tar:
+            tar.extractall(work, filter="data")
+        roots = [entry for entry in work.iterdir() if entry.is_dir()]
+        if len(roots) != 1 or not (roots[0] / "bin").is_dir():
+            raise RuntimeError(
+                f"{archive_path} is not a PostgreSQL tree: expected one top-level"
+                f" folder holding bin/, found {sorted(entry.name for entry in roots)}."
+            )
+        root = roots[0]
+        install_pgvector(vector, major, root)
+        (root / PGVECTOR_MARKER).write_text(
+            f"pgvector-version={PGVECTOR_VERSION}\n", encoding="utf-8"
+        )
+        rewritten = archive_path.with_suffix(archive_path.suffix + ".partial")
+        with tarfile.open(rewritten, "w:gz") as tar:
+            tar.add(root, arcname=root.name)
+        rewritten.replace(archive_path)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    report.pgvector = f"{PGVECTOR_VERSION} (installed)"
+
+
+CARGO_PROFILES_BY_FOLDER = {"debug": "dev"}
+
+
+def embedded_archives(target: str, is_host: bool) -> list[Path]:
+    pattern = "build/postgresql_embedded-*/out/postgresql.tar.gz"
+    target_folder = Path("target")
+    found = list((target_folder / target).glob(f"*/{pattern}"))
+    if is_host:
+        found += target_folder.glob(f"*/{pattern}")
+    return sorted(found)
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(DOWNLOAD_CHUNK_BYTES), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def refresh_embedded_archive(target: str, archive_path: Path, report: Report) -> None:
+    if not Path("Cargo.toml").is_file():
+        report.embedded_cleaned = "skipped (no cargo workspace here)"
+        return
+    is_host = target == report.target_triple_rustc
+    expected = file_sha256(archive_path)
+    stale = [
+        embedded
+        for embedded in embedded_archives(target, is_host)
+        if file_sha256(embedded) != expected
+    ]
+    if not stale:
+        return
+    commands = []
+    for embedded in stale:
+        profile_folder = embedded.parents[3]
+        profile = CARGO_PROFILES_BY_FOLDER.get(profile_folder.name, profile_folder.name)
+        command = ["cargo", "clean", "-p", "postgresql_embedded", "--profile", profile]
+        if profile_folder.parent.name == target:
+            command += ["--target", target]
+        if command not in commands:
+            commands.append(command)
+    for command in commands:
+        completed = subprocess.run(
+            command, capture_output=True, text=True, encoding="utf-8"
+        )
+        if completed.returncode != 0:
+            report.warn(
+                f"'{shlex.join(command)}' failed, so the next build may embed the"
+                f" previous archive: {completed.stderr.strip()}"
+            )
+            report.embedded_cleaned = "failed"
+            return
+    report.embedded_cleaned = f"yes, {len(stale)} stale copies ({Path.cwd()})"
 
 
 def run(report: Report) -> None:
@@ -596,6 +895,7 @@ def run(report: Report) -> None:
     cache_directory_path.mkdir(parents=True, exist_ok=True)
 
     cache_archive(cache_directory_path, version, target, report)
+    refresh_embedded_archive(target, report.archive_path, report)
 
     version_marker = sys.argv[1] if len(sys.argv) > 1 else None
     if version_marker:

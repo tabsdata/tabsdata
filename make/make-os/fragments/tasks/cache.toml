@@ -1,0 +1,44 @@
+#
+# Copyright 2026 Tabsdata Inc.
+#
+
+[tasks.__os__cache_postgresql]
+plugin = "td-task-tracker"
+category = "80 - Verify"
+private = true
+script_runner = "@duckscript"
+script = [
+    '''
+    !include_files ./make/make-os/libraries/log.ds
+
+    database_crate = set "${PROJECT_TABSDATA_ROOT_FOLDER}server/libraries/td-database"
+    has_database_crate = is_dir ${database_crate}
+    if not ${has_database_crate}
+        debug "♻️️ Skipping the embedded PostgreSQL archive; this project does not build td_dbmanager."
+    else
+        pg_script = set "${PROJECT_TABSDATA_ROOT_FOLDER}devutils/automation/tasks/makers/td-scripts/cache_postgresql.py"
+        pg_marker_dir = set "${PROJECT_TABSDATA_ROOT_FOLDER}target"
+        mkdir ${pg_marker_dir}
+        pg_version_marker = set "${pg_marker_dir}/.tdpostgresql.version"
+        exec --fail-on-error python ${pg_script} ${pg_version_marker}
+        pg_version_exists = is_file ${pg_version_marker}
+        if ${pg_version_exists}
+            pg_version_raw = readfile ${pg_version_marker}
+            pg_version = trim ${pg_version_raw}
+            pg_version_empty = is_empty ${pg_version}
+            if not ${pg_version_empty}
+                set_env POSTGRESQL_VERSION "=${pg_version}"
+            end
+        end
+    end
+    ''']
+
+[tasks.__os__cache]
+plugin = "td-task-tracker"
+category = "80 - Verify"
+private = true
+run_task = [
+    { name = [
+        "__os__cache_postgresql"
+    ] }
+]

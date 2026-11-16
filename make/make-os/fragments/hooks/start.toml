@@ -216,6 +216,14 @@ script = [
         end
     end
 
+    if eq ${make_task} "docs"
+        noop
+    elseif eq ${make_task} "setup"
+        noop
+    else
+        cm_run_task __os__cache
+    end
+
     td_override_build_timestamp = get_env TD_OVERRIDE_BUILD_TIMESTAMP
     if eq ${td_override_build_timestamp} "true"
         td_build_timestamp = current_time
