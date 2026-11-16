@@ -9746,22 +9746,18 @@ dependencies = [
  "strum 0.28.0",
  "ta-apiserver",
  "ta-services",
+ "td-common",
+ "td-database",
  "td-error",
  "td-objects",
+ "td-security",
+ "td-services",
  "thiserror 2.0.21",
  "tokio",
  "tower",
  "tracing",
  "utoipa",
  "utoipa-axum",
-]
-
-[[package]]
-name = "ta-edition"
-version = "2.5.0"
-dependencies = [
- "ta-apiserver",
- "td-database",
 ]
 
 [[package]]
@@ -9839,6 +9835,7 @@ dependencies = [
 name = "tabsdata"
 version = "2.5.0"
 dependencies = [
+ "ta-system",
  "td-apiserver",
  "td-build",
  "te-system",
@@ -9899,7 +9896,6 @@ dependencies = [
  "socket2",
  "strum 0.28.0",
  "ta-apiserver",
- "ta-edition",
  "ta-services",
  "td-apiforge",
  "td-apiserver",
@@ -9919,10 +9915,6 @@ dependencies = [
  "td-storage",
  "td-test",
  "te-apiserver",
- "te-authz",
- "te-database",
- "te-edition",
- "te-services",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
@@ -10085,6 +10077,7 @@ dependencies = [
  "sqlx",
  "strum 0.28.0",
  "ta-services",
+ "ta-system",
  "td-build",
  "td-common",
  "td-database",
@@ -10181,6 +10174,7 @@ dependencies = [
  "strum 0.28.0",
  "supports-color",
  "sysinfo 0.40.3",
+ "ta-system",
  "tar",
  "td-bridge",
  "td-build",
@@ -10385,7 +10379,7 @@ dependencies = [
  "path-slash",
  "serde",
  "serde_json",
- "ta-edition",
+ "ta-system",
  "td-apiserver",
  "td-build",
  "td-common",
@@ -10393,8 +10387,6 @@ dependencies = [
  "td-kubernetes",
  "td-process",
  "td-server",
- "te-database",
- "te-edition",
  "te-system",
  "tm-workspace",
  "tokio",
@@ -10535,43 +10527,13 @@ name = "te-apiserver"
 version = "2.5.0"
 dependencies = [
  "clap 4.6.7",
- "getset",
  "serde",
- "ta-services",
+ "ta-apiserver",
  "td-build",
+ "td-database",
  "td-error",
- "td-objects",
+ "td-services",
  "te-apiserver",
-]
-
-[[package]]
-name = "te-authz"
-version = "2.5.0"
-dependencies = [
- "strum 0.28.0",
- "td-authz",
- "td-database",
- "td-error",
- "td-objects",
- "td-security",
- "te-authz",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "te-database"
-version = "2.5.0"
-dependencies = [
- "td-build",
- "td-database",
-]
-
-[[package]]
-name = "te-edition"
-version = "2.5.0"
-dependencies = [
- "ta-edition",
 ]
 
 [[package]]
@@ -10589,17 +10551,6 @@ dependencies = [
  "td-test",
  "te-execution",
  "tokio",
-]
-
-[[package]]
-name = "te-services"
-version = "2.5.0"
-dependencies = [
- "td-build",
- "td-common",
- "td-database",
- "td-error",
- "te-services",
 ]
 
 [[package]]
