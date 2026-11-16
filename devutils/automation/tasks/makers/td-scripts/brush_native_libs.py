@@ -6,13 +6,11 @@ import importlib
 import importlib.util
 import os
 import sys
-import sysconfig
 import time
 from pathlib import Path
 from types import ModuleType
 
 NATIVE_SUFFIXES = (".so", ".dll", ".dylib", ".pyd")
-ABI3_SUFFIXES = (".abi3.so", ".abi3.pyd")
 
 
 # noinspection DuplicatedCode
@@ -30,21 +28,6 @@ def load(module_name) -> ModuleType:
 
 
 logger = load("log").get_logger()
-
-
-def tagged_native_libraries_enabled() -> bool:
-    return os.getenv("TD_TAGGED_NATIVE_LIBS", "").strip().lower() == "true"
-
-
-def should_delete(filename: str) -> bool:
-    if tagged_native_libraries_enabled():
-        return filename.endswith(sysconfig.get_config_var("EXT_SUFFIX"))
-    if filename.endswith(ABI3_SUFFIXES):
-        return True
-    extension_suffix = sysconfig.get_config_var("EXT_SUFFIX")
-    if filename.endswith(extension_suffix):
-        return False
-    return filename.endswith(NATIVE_SUFFIXES)
 
 
 def delete_with_retry(
@@ -79,7 +62,7 @@ def brush(root: Path) -> None:
         for file_path in root.rglob(f"*{extension}*"):
             if not file_path.is_file() and not file_path.is_symlink():
                 continue
-            if not should_delete(file_path.name):
+            if not file_path.name.endswith(NATIVE_SUFFIXES):
                 continue
             logger.info(f"🧹 Brushing file: {file_path}")
             delete_with_retry(file_path)

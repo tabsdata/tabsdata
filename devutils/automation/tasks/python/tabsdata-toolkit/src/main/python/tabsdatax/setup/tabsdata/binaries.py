@@ -9,6 +9,7 @@ import os
 from collections.abc import Mapping, Sequence
 
 from tabsdatax.setup.common.platform import (
+    get_km_dist_subpath,
     get_python_binaries_folder,
     resolve_km_project_relative,
 )
@@ -73,7 +74,7 @@ def collect_group_datafiles(
                     f"Binary group '{group_name}' km project not found; skipping."
                 )
                 continue
-            folder = os.path.join(km_root, km_subpath)
+            folder = os.path.join(km_root, get_km_dist_subpath(km_subpath))
         elif source is not None:
             folder = source
         else:

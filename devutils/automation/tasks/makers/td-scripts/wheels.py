@@ -30,17 +30,48 @@ logger = load("log").get_logger()
 
 
 EXCLUDED_FOLDERS = frozenset({"targetk"})
+EXCLUDED_PATHS = frozenset({Path("target") / "docker"})
+VERSION_FILE = Path("assets") / "manifest" / "VERSION"
+
+
+def read_version(root: Path) -> str:
+    return (root / VERSION_FILE).read_text(encoding="utf-8").strip()
+
+
+def wheel_version(wheel: Path) -> str | None:
+    parts = wheel.name.split("-")
+    return parts[1] if len(parts) >= 5 else None
 
 
 def wheels(root: Path):
+    version = read_version(root)
+    selected: dict[str, Path] = {}
     for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        relative = Path(dirpath).relative_to(root)
         dirnames[:] = sorted(
-            dirname for dirname in dirnames if dirname not in EXCLUDED_FOLDERS
+            dirname
+            for dirname in dirnames
+            if dirname not in EXCLUDED_FOLDERS
+            and relative / dirname not in EXCLUDED_PATHS
         )
         filenames.sort()
         for filename in filenames:
-            if filename.startswith("tabsdata") and filename.endswith(".whl"):
-                yield Path(dirpath) / filename
+            if not (filename.startswith("tabsdata") and filename.endswith(".whl")):
+                continue
+            wheel = Path(dirpath) / filename
+            if wheel_version(wheel) != version:
+                logger.warning(f"🙈 Skipping wheel {wheel}: not version {version}")
+                continue
+            previous = selected.get(filename)
+            if previous is None:
+                selected[filename] = wheel
+            elif previous.resolve() != wheel.resolve():
+                logger.error(
+                    f"⭕️ Two wheels named {filename}: {previous} and {wheel}."
+                    " Remove the stale one and run again."
+                )
+                sys.exit(1)
+    yield from selected.values()
 
 
 def main(wheel_profile: str, wheel_flavour: str):
@@ -48,10 +79,13 @@ def main(wheel_profile: str, wheel_flavour: str):
     tabsdata_ag_source_folder = Path("../tabsdata-ag").resolve()
     target_folder = Path("./target/wheels").resolve()
     target_folder.mkdir(parents=True, exist_ok=True)
+    cross_target = os.getenv("TD_CROSS_TARGET", "").strip()
+    archive_suffix = f"-{cross_target}" if cross_target else ""
     target_archive = os.path.join(
-        target_folder, f"tabsdata-{wheel_profile}-{wheel_flavour}.tar.gz"
+        target_folder,
+        f"tabsdata-{wheel_profile}-{wheel_flavour}{archive_suffix}.tar.gz",
     )
-    with tarfile.open(target_archive, "w:gz") as tar:
+    with tarfile.open(target_archive, "w:gz", dereference=True) as tar:
         for wheel in wheels(tabsdata_source_folder):
             logger.info(
                 f"🧲 Adding wheel from tabsdata: 🎡 {wheel} to archive 📦"

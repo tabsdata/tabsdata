@@ -38,6 +38,17 @@ script = [
         km_root = set "${PROJECT_TABSDATA_ROOT_FOLDER}../${km_alternate}"
         km_root_exists = is_directory ${km_root}
     end
+    km_target = get_env td-target
+    km_portable_linux = get_env td-portable-linux
+    km_toolchain = get_env td-toolchain
+    km_cross_target = get_env TD_CROSS_TARGET
+    if is_empty ${km_cross_target}
+        km_dist_folder = concat ${km_root} "/target/dist"
+        tdcommit_file = concat ${km_root} "/.tdcommit"
+    else
+        km_dist_folder = concat ${km_root} "/target/" ${km_cross_target} "/dist"
+        tdcommit_file = concat ${km_root} "/target/" ${km_cross_target} "/.tdcommit"
+    end
     make_task = get_env CARGO_MAKE_TASK
     skip_km_assembly = eq ${make_task} "lock"
     if not ${skip_km_assembly}
@@ -55,7 +66,6 @@ script = [
             if ${is_always}
                 run_assembly = set "true"
             elseif ${is_onchange}
-                tdcommit_file = concat ${km_root} "/.tdcommit"
                 cwd_saved = pwd
                 cd ${km_root}
                 commit_result = exec --fail-on-error git rev-parse HEAD
@@ -87,10 +97,9 @@ script = [
 
                     still_skipping = eq ${run_assembly} "false"
                     if ${still_skipping}
-                        dist_folder = concat ${km_root} "/target/dist"
                         expected_binaries = array control-plane etcd km kmc kube-apiserver kube-controller-manager pod-runner virtual-kubelet
                         for binary in ${expected_binaries}
-                            binary_path = concat ${dist_folder} "/" ${binary}
+                            binary_path = concat ${km_dist_folder} "/" ${binary}
                             binary_exists = is_file ${binary_path}
                             if not ${binary_exists}
                                 run_assembly = set "true"
@@ -111,7 +120,7 @@ script = [
                 set_env DUCKSCRIPT_LOG_LEVEL "error"
                 set_env PYTHON_LOG_LEVEL "ERROR"
                 cd ${km_root}
-                exec --fail-on-error cargo make --env profile=assembly assembly
+                exec --fail-on-error cargo make --env profile=assembly --env td-target=${km_target} --env td-portable-linux=${km_portable_linux} --env td-toolchain=${km_toolchain} assembly
                 status_after = exec --fail-on-error git status --porcelain
                 status_after_text = trim ${status_after.stdout}
                 is_clean_after = is_empty ${status_after_text}
@@ -119,13 +128,12 @@ script = [
                 if not ${is_clean_after}
                     is_dirty_after = set "true"
                 end
-                tdcommit_path = concat ${km_root} "/.tdcommit"
                 if ${is_dirty_after}
-                    writefile ${tdcommit_path} ""
+                    writefile ${tdcommit_file} ""
                 else
                     tdcommit_after = exec --fail-on-error git rev-parse HEAD
                     tdcommit_after_id = trim ${tdcommit_after.stdout}
-                    writefile ${tdcommit_path} ${tdcommit_after_id}
+                    writefile ${tdcommit_file} ${tdcommit_after_id}
                 end
                 with_permit_saved_empty = is_empty ${with_permit_saved}
                 if ${with_permit_saved_empty}

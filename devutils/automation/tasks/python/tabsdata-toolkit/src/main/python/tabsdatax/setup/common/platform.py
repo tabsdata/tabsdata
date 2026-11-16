@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import os
 import platform
-from sysconfig import get_path, get_platform
+from sysconfig import get_path
 
 from tabsdatax.setup.common.config import (
     TABSDATA_GLIBC_FLOOR,
@@ -31,32 +31,68 @@ def check_cpython() -> None:
 #     https://peps.python.org/pep-0600/
 #
 def get_platname() -> str:
+    td_target = get_td_target()
+    if td_target:
+        return get_target_platname(td_target)
+    return get_host_platname()
+
+
+def get_host_platname() -> str:
     system = platform.system()
     architecture = platform.machine().lower()
-
-    # Linux
     if system == "Linux":
-        floor = os.getenv(TABSDATA_GLIBC_FLOOR, DEFAULT_GLIBC_FLOOR)
-        manylinux = f"manylinux_{floor.replace('.', '_')}"
-        if architecture in ["x86_64", "amd64"]:
-            return f"{manylinux}_x86_64"
-        elif architecture in ["aarch64", "arm64"]:
-            return f"{manylinux}_aarch64"
-        else:
-            platname = f"{manylinux}_{architecture}"
-            return platname.replace("-", "_").replace(".", "_")
-    # macOS
+        return get_linux_platname(architecture)
     elif system == "Darwin":
-        if architecture in ["aarch64", "arm64"]:
-            return "macosx_11_0_arm64"
-        elif architecture == "x86_64":
-            return "macosx_10_15_x86_64"
-        else:
-            platname = f"macosx_11_0_{architecture}"
-            return platname.replace("-", "_").replace(".", "_")
-    # Windows
+        return get_macos_platname(architecture)
     else:
-        return get_platform().replace("-", "_").replace(".", "_")
+        return get_windows_platname(architecture)
+
+
+def get_target_platname(td_target: str) -> str:
+    architecture = td_target.split("-", 1)[0].lower()
+    if "-linux-" in td_target:
+        return get_linux_platname(architecture)
+    elif td_target.endswith("-apple-darwin"):
+        return get_macos_platname(architecture)
+    elif "-windows-" in td_target:
+        return get_windows_platname(architecture)
+    else:
+        raise ValueError(
+            f"Unsupported tabsdata target for a wheel platform tag: '{td_target}'"
+        )
+
+
+def get_linux_platname(architecture: str) -> str:
+    floor = os.getenv(TABSDATA_GLIBC_FLOOR, DEFAULT_GLIBC_FLOOR)
+    manylinux = f"manylinux_{floor.replace('.', '_')}"
+    if architecture in ["x86_64", "amd64"]:
+        return f"{manylinux}_x86_64"
+    elif architecture in ["aarch64", "arm64"]:
+        return f"{manylinux}_aarch64"
+    else:
+        return normalize_platname(f"{manylinux}_{architecture}")
+
+
+def get_macos_platname(architecture: str) -> str:
+    if architecture in ["aarch64", "arm64"]:
+        return "macosx_11_0_arm64"
+    elif architecture == "x86_64":
+        return "macosx_10_15_x86_64"
+    else:
+        return normalize_platname(f"macosx_11_0_{architecture}")
+
+
+def get_windows_platname(architecture: str) -> str:
+    if architecture in ["x86_64", "amd64"]:
+        return "win_amd64"
+    elif architecture in ["aarch64", "arm64"]:
+        return "win_arm64"
+    else:
+        return normalize_platname(f"win_{architecture}")
+
+
+def normalize_platname(platname: str) -> str:
+    return platname.replace("-", "_").replace(".", "_")
 
 
 def get_python_binaries_folder() -> str:
@@ -116,6 +152,18 @@ def get_target_release_folder() -> str:
         td_target = os.getenv("td-target", "")
 
     return os.path.join("target", td_target, profile)
+
+
+def get_cross_target() -> str:
+    return os.getenv("TD_CROSS_TARGET", "").strip()
+
+
+def get_km_dist_subpath(km_subpath: str) -> str:
+    cross_target = get_cross_target()
+    if not cross_target:
+        return km_subpath
+    parent, name = os.path.split(os.path.normpath(km_subpath))
+    return os.path.join(parent, cross_target, name)
 
 
 KM_PROJECT_PRIMARY_NAME = "tabsdata-km"

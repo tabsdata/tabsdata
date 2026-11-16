@@ -102,17 +102,30 @@ env_scripts = [
 
     if not is_empty ${td-target}
         set_env td-target ${td-target}
+        set_env TD_TARGET ${td-target}
         set_env td-target-token "--target"
         set_env td-build-target-token "--target"
         td-target-token = set "--target"
     else
         unset_env td-target
+        unset_env TD_TARGET
         unset_env td-target-token
         unset_env td-build-target-token
         td-target-token = set ""
     end
     debug "🔅 Using td target: '${td-target}'"
     debug "🔅 Using td target (token): '${td-target-token}'"
+
+    unset_env TD_CROSS_TARGET
+    if not is_empty ${td-target}
+        host_tuple_output = exec rustc --print host-tuple
+        host_tuple = trim ${host_tuple_output.stdout}
+        if not eq ${host_tuple} ${td-target}
+            set_env TD_CROSS_TARGET ${td-target}
+        end
+    end
+    td_cross_target = get_env TD_CROSS_TARGET
+    debug "🔅 Using cross target: '${td_cross_target}'"
 
     if not is_empty ${td-toolchain}
         set_env td-toolchain ${td-toolchain}

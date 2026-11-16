@@ -29,6 +29,7 @@ from tabsdatax.setup.common.paths import (
 )
 from tabsdatax.setup.common.platform import (
     check_cpython,
+    get_cross_target,
     get_platname,
     get_python_tags,
     get_target_release_folder,
@@ -194,6 +195,15 @@ LIBEXEC_COMMANDS_SOURCES: list[LibexecCommandsSource] = [
 ]
 LIBEXEC_BUILD_FOLDER = os.path.join("target", "python", "libexec", "tabsdata")
 LIBEXEC_INSTALL_FOLDER = os.path.join("libexec", "tabsdata")
+
+
+def expansion_root(component: str, kind: str, module: str) -> str:
+    cross_target = get_cross_target()
+    if cross_target:
+        return os.path.join("target", cross_target, "native", component, kind, module)
+    return os.path.join(
+        "expansions", component, kind, module, "python", "src", "main", "python"
+    )
 
 
 def discover_libexec_specs(
@@ -444,42 +454,15 @@ with global_spinner("Building package 'tabsdata' (Tabsdata)..."):
                 include=["tabsdatak.extensions.variant*"],
             ),
             *find_namespace_packages(
-                where=os.path.join(
-                    "expansions",
-                    "python",
-                    "modules",
-                    "to-foundation",
-                    "python",
-                    "src",
-                    "main",
-                    "python",
-                ),
+                where=expansion_root("python", "modules", "to-foundation"),
                 include=["tabsdata.expansions*"],
             ),
             *find_namespace_packages(
-                where=os.path.join(
-                    "expansions",
-                    "polars",
-                    "modules",
-                    "ty-tableframe",
-                    "python",
-                    "src",
-                    "main",
-                    "python",
-                ),
+                where=expansion_root("polars", "modules", "ty-tableframe"),
                 include=["tabsdata.expansions*"],
             ),
             *find_namespace_packages(
-                where=os.path.join(
-                    "expansions",
-                    "polars",
-                    "extensions",
-                    "tz-tableframe",
-                    "python",
-                    "src",
-                    "main",
-                    "python",
-                ),
+                where=expansion_root("polars", "extensions", "tz-tableframe"),
                 include=["tabsdata.expansions.extensions*"],
             ),
         ],
@@ -508,65 +491,30 @@ with global_spinner("Building package 'tabsdata' (Tabsdata)..."):
                 "tabsdatak",
             ),
             "tabsdata.expansions": os.path.join(
-                "expansions",
-                "python",
-                "modules",
-                "to-foundation",
-                "python",
-                "src",
-                "main",
-                "python",
+                expansion_root("python", "modules", "to-foundation"),
                 "tabsdata",
                 "expansions",
             ),
             "tabsdata.expansions.foundation": os.path.join(
-                "expansions",
-                "python",
-                "modules",
-                "to-foundation",
-                "python",
-                "src",
-                "main",
-                "python",
+                expansion_root("python", "modules", "to-foundation"),
                 "tabsdata",
                 "expansions",
                 "foundation",
             ),
             "tabsdata.expansions.tableframe": os.path.join(
-                "expansions",
-                "polars",
-                "modules",
-                "ty-tableframe",
-                "python",
-                "src",
-                "main",
-                "python",
+                expansion_root("polars", "modules", "ty-tableframe"),
                 "tabsdata",
                 "expansions",
                 "tableframe",
             ),
             "tabsdata.expansions.extensions": os.path.join(
-                "expansions",
-                "polars",
-                "extensions",
-                "tz-tableframe",
-                "python",
-                "src",
-                "main",
-                "python",
+                expansion_root("polars", "extensions", "tz-tableframe"),
                 "tabsdata",
                 "expansions",
                 "extensions",
             ),
             "tabsdata.expansions.extensions.tableframe": os.path.join(
-                "expansions",
-                "polars",
-                "extensions",
-                "tz-tableframe",
-                "python",
-                "src",
-                "main",
-                "python",
+                expansion_root("polars", "extensions", "tz-tableframe"),
                 "tabsdata",
                 "expansions",
                 "extensions",

@@ -104,7 +104,6 @@ category = "03 - Build"
 private = true
 run_task = [
     { name = [
-        "__os__brush_rs_expansions",
         "__os__pyo3_help_start",
         "__os__compile_all_rs_expansions",
         "__os__pyo3_help_stop",
@@ -214,7 +213,6 @@ category = "03 - Build"
 private = true
 run_task = [
     { name = [
-        "__os__brush_rs_expansions",
         "__os__pyo3_help_start",
         "__os__compile_none_rs_expansions",
         "__os__pyo3_help_stop",
@@ -686,32 +684,55 @@ script = [
 
     cd "${PROJECT_RS_TO_FOUNDATION_FOLDER}"
 
-    if eq ${TD_PORTABLE_LINUX} "true"
-        debug "🚀 maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module"
-        exec --fail-on-error maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module
+    td_cross_target = get_env TD_CROSS_TARGET
+    td_wheels_target = get_env TD_TARGET
+    if is_empty ${td_wheels_target}
+        td_wheels_target = set "host"
+    end
+    wheels_folder = join_path ${PROJECT_RS_TO_EXPANSIONS_PYTHON_FOLDER} target wheels ${td_wheels_target}
+    if is_empty ${td_cross_target}
+        python_destination = set "python/src/main/python/tabsdata"
     else
-        debug "🚀 maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module"
-        exec --fail-on-error maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module
+        native_folder = join_path ${PROJECT_TABSDATA_ROOT_FOLDER} target ${td_cross_target} native python modules to-foundation
+        if is_directory ${native_folder}
+            trace "🧹 Removing previous cross native folder ${native_folder}..."
+            rm -r ${native_folder}
+        end
+        python_destination = join_path ${native_folder} tabsdata
+    end
+
+    stale_wheels = glob_array ${wheels_folder}/to_foundation*.whl
+    for stale_wheel in ${stale_wheels}
+        trace "🧹 Removing previous maturin wheel ${stale_wheel}..."
+        rm ${stale_wheel}
+    end
+
+    if eq ${TD_PORTABLE_LINUX} "true"
+        debug "🚀 maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module --out ${wheels_folder}"
+        exec --fail-on-error maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module --out ${wheels_folder}
+    else
+        debug "🚀 maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module --out ${wheels_folder}"
+        exec --fail-on-error maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module --out ${wheels_folder}
     end
 
     info "⏳ Extracting maturin wheel to python source folder..."
-    wheels = glob_array ../../target/wheels/to_foundation*.whl
+    wheels = glob_array ${wheels_folder}/to_foundation*.whl
     q_wheels = array_length ${wheels}
     if eq ${q_wheels} 0
-        error "⚠️ No to_foundation maturin wheels found in ../../target/wheels/"
+        error "⚠️ No to_foundation maturin wheels found in ${wheels_folder}/"
         exit 1
     else
         if eq ${q_wheels} 1
             for wheel in ${wheels}
                 info "📦 Found wheel: ${wheel}"
-                if is_directory ../../target/wheels/wheel.to-foundation.tmp
-                    trace "🧹 Removing existing ../../target/wheels/wheel.to-foundation.tmp directory..."
-                    rm -r ../../target/wheels/wheel.to-foundation.tmp
+                if is_directory ${wheels_folder}/wheel.to-foundation.tmp
+                    trace "🧹 Removing existing ${wheels_folder}/wheel.to-foundation.tmp directory..."
+                    rm -r ${wheels_folder}/wheel.to-foundation.tmp
                 end
-                exec --fail-on-error python -m zipfile -e ${wheel} ../../target/wheels/wheel.to-foundation.tmp
+                exec --fail-on-error python -m zipfile -e ${wheel} ${wheels_folder}/wheel.to-foundation.tmp
 
                 trace "📂 Listing of wheel.to-foundation.tmp:"
-                wheel_items = glob_array ../../target/wheels/wheel.to-foundation.tmp/**/*
+                wheel_items = glob_array ${wheels_folder}/wheel.to-foundation.tmp/**/*
                 for wheel_item in ${wheel_items}
                     trace "   - ${wheel_item}"
                 end
@@ -730,24 +751,27 @@ script = [
                     end
                 end
 
-                if is_directory "../../target/wheels/wheel.to-foundation.tmp/tabsdata"
+                if is_directory "${wheels_folder}/wheel.to-foundation.tmp/tabsdata"
                     trace "📁 Copying tabsdata module to python/"
                     td_symlink_polars_libs_pytest = get_env TD_SYMLINK_POLARS_LIBS_PYTEST
+                    if not is_empty ${td_cross_target}
+                        td_symlink_polars_libs_pytest = set "false"
+                    end
                     os = os_family
                     if eq ${os} "mac"
                         if eq ${td_symlink_polars_libs_pytest} "true"
                             info "🍄 macOS + TD_SYMLINK_POLARS_LIBS=true → Using symbolic links to reduce space of local packages"
-                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.to-foundation.tmp/tabsdata python/src/main/python/tabsdata true"
-                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.to-foundation.tmp/tabsdata python/src/main/python/tabsdata true
+                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.to-foundation.tmp/tabsdata ${python_destination} true"
+                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.to-foundation.tmp/tabsdata ${python_destination} true
                         else
                             info "👀 macOS + TD_SYMLINK_POLARS_LIBS=false → Using regular copy"
-                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.to-foundation.tmp/tabsdata python/src/main/python/tabsdata false"
-                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.to-foundation.tmp/tabsdata python/src/main/python/tabsdata false
+                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.to-foundation.tmp/tabsdata ${python_destination} false"
+                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.to-foundation.tmp/tabsdata ${python_destination} false
                         end
                     else
                         info "🧩 Non macOS → Using regular copy"
-                        debug "🚀 python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.to-foundation.tmp/tabsdata python/src/main/python/tabsdata false"
-                        exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.to-foundation.tmp/tabsdata python/src/main/python/tabsdata false
+                        debug "🚀 python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.to-foundation.tmp/tabsdata ${python_destination} false"
+                        exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.to-foundation.tmp/tabsdata ${python_destination} false
                     end
                 else
                     error "⚠️ foundation module not found in wheel extraction: ${wheel}"
@@ -755,8 +779,8 @@ script = [
                 end
 
                 # Check native libraries of the copied expansion
-                native_files = glob_array python/src/main/python/tabsdata/expansions/foundation/*.so
-                native_pyd = glob_array python/src/main/python/tabsdata/expansions/foundation/*.pyd
+                native_files = glob_array ${python_destination}/expansions/foundation/*.so
+                native_pyd = glob_array ${python_destination}/expansions/foundation/*.pyd
                 for pyd in ${native_pyd}
                     array_push ${native_files} ${pyd}
                 end
@@ -775,7 +799,7 @@ script = [
                 trace "🐍 Successfully extracted wheel contents!"
             end
         else
-            error "⚠️ More than one to_foundation maturin wheel found in ../../target/wheels/"
+            error "⚠️ More than one to_foundation maturin wheel found in ${wheels_folder}/"
             for wheel in ${wheels}
                 error "⚠️ 📦 Found wheel: ${wheel}"
             end
@@ -796,32 +820,55 @@ script = [
 
     cd "${PROJECT_RS_TY_TABLEFRAME_FOLDER}"
 
-    if eq ${TD_PORTABLE_LINUX} "true"
-        debug "🚀 maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module"
-        exec --fail-on-error maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module
+    td_cross_target = get_env TD_CROSS_TARGET
+    td_wheels_target = get_env TD_TARGET
+    if is_empty ${td_wheels_target}
+        td_wheels_target = set "host"
+    end
+    wheels_folder = join_path ${PROJECT_RS_TY_EXPANSIONS_POLARS_FOLDER} target wheels ${td_wheels_target}
+    if is_empty ${td_cross_target}
+        python_destination = set "python/src/main/python/tabsdata"
     else
-        debug "🚀 maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module"
-        exec --fail-on-error maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module
+        native_folder = join_path ${PROJECT_TABSDATA_ROOT_FOLDER} target ${td_cross_target} native polars modules ty-tableframe
+        if is_directory ${native_folder}
+            trace "🧹 Removing previous cross native folder ${native_folder}..."
+            rm -r ${native_folder}
+        end
+        python_destination = join_path ${native_folder} tabsdata
+    end
+
+    stale_wheels = glob_array ${wheels_folder}/ty_tableframe*.whl
+    for stale_wheel in ${stale_wheels}
+        trace "🧹 Removing previous maturin wheel ${stale_wheel}..."
+        rm ${stale_wheel}
+    end
+
+    if eq ${TD_PORTABLE_LINUX} "true"
+        debug "🚀 maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module --out ${wheels_folder}"
+        exec --fail-on-error maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module --out ${wheels_folder}
+    else
+        debug "🚀 maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module --out ${wheels_folder}"
+        exec --fail-on-error maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module --out ${wheels_folder}
     end
 
     info "⏳ Extracting maturin wheel to python source folder..."
-    wheels = glob_array ../../target/wheels/ty_tableframe*.whl
+    wheels = glob_array ${wheels_folder}/ty_tableframe*.whl
     q_wheels = array_length ${wheels}
     if eq ${q_wheels} 0
-        error "⚠️ No ty_tableframe maturin wheels found in ../../target/wheels/"
+        error "⚠️ No ty_tableframe maturin wheels found in ${wheels_folder}/"
         exit 1
     else
         if eq ${q_wheels} 1
             for wheel in ${wheels}
                 info "📦 Found wheel: ${wheel}"
-                if is_directory ../../target/wheels/wheel.ty-tableframe.tmp
-                    trace "🧹 Removing existing ../../target/wheels/wheel.ty-tableframe.tmp directory..."
-                    rm -r ../../target/wheels/wheel.ty-tableframe.tmp
+                if is_directory ${wheels_folder}/wheel.ty-tableframe.tmp
+                    trace "🧹 Removing existing ${wheels_folder}/wheel.ty-tableframe.tmp directory..."
+                    rm -r ${wheels_folder}/wheel.ty-tableframe.tmp
                 end
-                exec --fail-on-error python -m zipfile -e ${wheel} ../../target/wheels/wheel.ty-tableframe.tmp
+                exec --fail-on-error python -m zipfile -e ${wheel} ${wheels_folder}/wheel.ty-tableframe.tmp
 
                 trace "📂 Listing of wheel.ty-tableframe.tmp:"
-                wheel_items = glob_array ../../target/wheels/wheel.ty-tableframe.tmp/**/*
+                wheel_items = glob_array ${wheels_folder}/wheel.ty-tableframe.tmp/**/*
                 for wheel_item in ${wheel_items}
                     trace "   - ${wheel_item}"
                 end
@@ -840,24 +887,27 @@ script = [
                     end
                 end
 
-                if is_directory "../../target/wheels/wheel.ty-tableframe.tmp/tabsdata"
+                if is_directory "${wheels_folder}/wheel.ty-tableframe.tmp/tabsdata"
                     trace "📁 Copying tabsdata module to python/"
                     td_symlink_polars_libs_pytest = get_env TD_SYMLINK_POLARS_LIBS_PYTEST
+                    if not is_empty ${td_cross_target}
+                        td_symlink_polars_libs_pytest = set "false"
+                    end
                     os = os_family
                     if eq ${os} "mac"
                         if eq ${td_symlink_polars_libs_pytest} "true"
                             info "🍄 macOS + TD_SYMLINK_POLARS_LIBS=true → Using symbolic links to reduce space of local packages"
-                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.ty-tableframe.tmp/tabsdata python/src/main/python/tabsdata true"
-                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.ty-tableframe.tmp/tabsdata python/src/main/python/tabsdata true
+                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.ty-tableframe.tmp/tabsdata ${python_destination} true"
+                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.ty-tableframe.tmp/tabsdata ${python_destination} true
                         else
                             info "👀 macOS + TD_SYMLINK_POLARS_LIBS=false → Using regular copy"
-                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.ty-tableframe.tmp/tabsdata python/src/main/python/tabsdata false"
-                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.ty-tableframe.tmp/tabsdata python/src/main/python/tabsdata false
+                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.ty-tableframe.tmp/tabsdata ${python_destination} false"
+                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.ty-tableframe.tmp/tabsdata ${python_destination} false
                         end
                     else
                         info "🧩 Non macOS → Using regular copy"
-                        debug "🚀 python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.ty-tableframe.tmp/tabsdata python/src/main/python/tabsdata false"
-                        exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.ty-tableframe.tmp/tabsdata python/src/main/python/tabsdata false
+                        debug "🚀 python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.ty-tableframe.tmp/tabsdata ${python_destination} false"
+                        exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.ty-tableframe.tmp/tabsdata ${python_destination} false
                     end
                 else
                     error "⚠️ tabsdata module not found in wheel extraction: ${wheel}"
@@ -865,8 +915,8 @@ script = [
                 end
 
                 # Check native libraries of the copied expansion
-                native_files = glob_array python/src/main/python/tabsdata/expansions/tableframe/*.so
-                native_pyd = glob_array python/src/main/python/tabsdata/expansions/tableframe/*.pyd
+                native_files = glob_array ${python_destination}/expansions/tableframe/*.so
+                native_pyd = glob_array ${python_destination}/expansions/tableframe/*.pyd
                 for pyd in ${native_pyd}
                     array_push ${native_files} ${pyd}
                 end
@@ -885,7 +935,7 @@ script = [
                 trace "🐍 Successfully extracted wheel contents!"
             end
         else
-            error "⚠️ More than one ty_tableframe maturin wheel found in ../../target/wheels/"
+            error "⚠️ More than one ty_tableframe maturin wheel found in ${wheels_folder}/"
             for wheel in ${wheels}
                 error "⚠️ 📦 Found wheel: ${wheel}"
             end
@@ -906,32 +956,55 @@ script = [
 
     cd "${PROJECT_RS_TZ_TABLEFRAME_FOLDER}"
 
-    if eq ${TD_PORTABLE_LINUX} "true"
-        debug "🚀 maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module"
-        exec --fail-on-error maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module
+    td_cross_target = get_env TD_CROSS_TARGET
+    td_wheels_target = get_env TD_TARGET
+    if is_empty ${td_wheels_target}
+        td_wheels_target = set "host"
+    end
+    wheels_folder = join_path ${PROJECT_RS_TY_EXPANSIONS_POLARS_FOLDER} target wheels ${td_wheels_target}
+    if is_empty ${td_cross_target}
+        python_destination = set "python/src/main/python/tabsdata"
     else
-        debug "🚀 maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module"
-        exec --fail-on-error maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module
+        native_folder = join_path ${PROJECT_TABSDATA_ROOT_FOLDER} target ${td_cross_target} native polars extensions tz-tableframe
+        if is_directory ${native_folder}
+            trace "🧹 Removing previous cross native folder ${native_folder}..."
+            rm -r ${native_folder}
+        end
+        python_destination = join_path ${native_folder} tabsdata
+    end
+
+    stale_wheels = glob_array ${wheels_folder}/tz_tableframe*.whl
+    for stale_wheel in ${stale_wheels}
+        trace "🧹 Removing previous maturin wheel ${stale_wheel}..."
+        rm ${stale_wheel}
+    end
+
+    if eq ${TD_PORTABLE_LINUX} "true"
+        debug "🚀 maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module --out ${wheels_folder}"
+        exec --fail-on-error maturin build %{td-rust-quiet} --locked --zig %{td-target-token} %{td-target} --compatibility ${td-manylinux-tag} --profile ${td-profile} --features extension-module --out ${wheels_folder}
+    else
+        debug "🚀 maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module --out ${wheels_folder}"
+        exec --fail-on-error maturin build %{td-rust-quiet} --locked %{td-target-token} %{td-target} --profile ${td-profile} --features extension-module --out ${wheels_folder}
     end
 
     info "⏳ Extracting maturin wheel to python source folder..."
-    wheels = glob_array ../../target/wheels/tz_tableframe*.whl
+    wheels = glob_array ${wheels_folder}/tz_tableframe*.whl
     q_wheels = array_length ${wheels}
     if eq ${q_wheels} 0
-        error "⚠️ No tz_tableframe maturin wheels found in ../../target/wheels/"
+        error "⚠️ No tz_tableframe maturin wheels found in ${wheels_folder}/"
         exit 1
     else
         if eq ${q_wheels} 1
             for wheel in ${wheels}
                 info "📦 Found wheel: ${wheel}"
-                if is_directory ../../target/wheels/wheel.tz-tableframe.tmp
-                    trace "🧹 Removing existing ../../target/wheels/wheel.tz-tableframe.tmp directory..."
-                    rm -r ../../target/wheels/wheel.tz-tableframe.tmp
+                if is_directory ${wheels_folder}/wheel.tz-tableframe.tmp
+                    trace "🧹 Removing existing ${wheels_folder}/wheel.tz-tableframe.tmp directory..."
+                    rm -r ${wheels_folder}/wheel.tz-tableframe.tmp
                 end
-                exec --fail-on-error python -m zipfile -e ${wheel} ../../target/wheels/wheel.tz-tableframe.tmp
+                exec --fail-on-error python -m zipfile -e ${wheel} ${wheels_folder}/wheel.tz-tableframe.tmp
 
                 trace "📂 Listing of wheel.tz-tableframe.tmp:"
-                wheel_items = glob_array ../../target/wheels/wheel.tz-tableframe.tmp/**/*
+                wheel_items = glob_array ${wheels_folder}/wheel.tz-tableframe.tmp/**/*
                 for wheel_item in ${wheel_items}
                     trace "   - ${wheel_item}"
                 end
@@ -950,24 +1023,27 @@ script = [
                     end
                 end
 
-                if is_directory "../../target/wheels/wheel.tz-tableframe.tmp/tabsdata"
+                if is_directory "${wheels_folder}/wheel.tz-tableframe.tmp/tabsdata"
                     trace "📁 Copying tabsdata module to python/"
                     td_symlink_polars_libs_pytest = get_env TD_SYMLINK_POLARS_LIBS_PYTEST
+                    if not is_empty ${td_cross_target}
+                        td_symlink_polars_libs_pytest = set "false"
+                    end
                     os = os_family
                     if eq ${os} "mac"
                         if eq ${td_symlink_polars_libs_pytest} "true"
                             info "🍄 macOS + TD_SYMLINK_POLARS_LIBS=true → Using symbolic links to reduce space of local packages"
-                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.tz-tableframe.tmp/tabsdata python/src/main/python/tabsdata true"
-                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.tz-tableframe.tmp/tabsdata python/src/main/python/tabsdata true
+                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.tz-tableframe.tmp/tabsdata ${python_destination} true"
+                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.tz-tableframe.tmp/tabsdata ${python_destination} true
                         else
                             info "👀 macOS + TD_SYMLINK_POLARS_LIBS=false → Using regular copy"
-                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.tz-tableframe.tmp/tabsdata python/src/main/python/tabsdata false"
-                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.tz-tableframe.tmp/tabsdata python/src/main/python/tabsdata false
+                            debug "🚀 python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.tz-tableframe.tmp/tabsdata ${python_destination} false"
+                            exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.tz-tableframe.tmp/tabsdata ${python_destination} false
                         end
                     else
                         info "🧩 Non macOS → Using regular copy"
-                        debug "🚀 python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.tz-tableframe.tmp/tabsdata python/src/main/python/tabsdata false"
-                        exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ../../target/wheels/wheel.tz-tableframe.tmp/tabsdata python/src/main/python/tabsdata false
+                        debug "🚀 python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.tz-tableframe.tmp/tabsdata ${python_destination} false"
+                        exec --fail-on-error python ${SYMLINK_SO_SCRIPT} ${wheels_folder}/wheel.tz-tableframe.tmp/tabsdata ${python_destination} false
                     end
                 else
                     error "⚠️ tabsdata module not found in wheel extraction: ${wheel}"
@@ -975,8 +1051,8 @@ script = [
                 end
 
                 # Check native libraries of the copied expansion
-                native_files = glob_array python/src/main/python/tabsdata/expansions/extensions/tableframe/*.so
-                native_pyd = glob_array python/src/main/python/tabsdata/expansions/extensions/tableframe/*.pyd
+                native_files = glob_array ${python_destination}/expansions/extensions/tableframe/*.so
+                native_pyd = glob_array ${python_destination}/expansions/extensions/tableframe/*.pyd
                 for pyd in ${native_pyd}
                     array_push ${native_files} ${pyd}
                 end
@@ -995,7 +1071,7 @@ script = [
                 trace "🐍 Successfully extracted wheel contents!"
             end
         else
-            error "⚠️ More than one tz_tableframe maturin wheel found in ../../target/wheels/"
+            error "⚠️ More than one tz_tableframe maturin wheel found in ${wheels_folder}/"
             for wheel in ${wheels}
                 error "⚠️ 📦 Found wheel: ${wheel}"
             end

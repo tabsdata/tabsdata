@@ -7,7 +7,6 @@ import importlib.util
 import os
 import shutil
 import sys
-import sysconfig
 from pathlib import Path
 from types import ModuleType
 
@@ -29,41 +28,30 @@ def load(module_name) -> ModuleType:
 logger = load("log").get_logger()
 
 NATIVE_SUFFIXES = (".so", ".pyd")
-ABI3_SUFFIXES = (".abi3.so", ".abi3.pyd")
 
 
 def is_native_library(filename: str) -> bool:
     return filename.endswith(NATIVE_SUFFIXES)
 
 
-def tagged_native_libraries_enabled() -> bool:
-    return os.getenv("TD_TAGGED_NATIVE_LIBS", "").strip().lower() == "true"
-
-
-def tag_native_library_name(filename: str) -> str:
-    if not tagged_native_libraries_enabled():
-        return filename
-    extension_suffix = sysconfig.get_config_var("EXT_SUFFIX")
-    if filename.endswith(extension_suffix):
-        return filename
-    for suffix in ABI3_SUFFIXES:
-        if filename.endswith(suffix):
-            return filename[: -len(suffix)] + extension_suffix
-    for suffix in NATIVE_SUFFIXES:
-        if filename.endswith(suffix):
-            return filename[: -len(suffix)] + extension_suffix
-    return filename
+def remove_variants(target_file: Path) -> None:
+    stem = target_file.name.split(".", 1)[0]
+    for sibling in target_file.parent.glob(f"{stem}.*"):
+        if sibling.name != target_file.name and is_native_library(sibling.name):
+            logger.info(f"🧹 Removing other variant {sibling}")
+            sibling.unlink()
 
 
 def copy(source: Path, target: Path, link: bool) -> None:
     def ignore_native(_src: str, names: list[str]) -> set[str]:
         return {name for name in names if is_native_library(name)}
 
-    def renaming_copy(
+    def replacing_copy(
         source_path: str, destination_path: str, *, follow_symlinks: bool = True
     ) -> str:
         destination = Path(destination_path)
-        destination = destination.with_name(tag_native_library_name(destination.name))
+        if is_native_library(destination.name):
+            remove_variants(destination)
         if destination.exists() or destination.is_symlink():
             destination.unlink()
         return shutil.copy2(source_path, destination, follow_symlinks=follow_symlinks)
@@ -79,7 +67,7 @@ def copy(source: Path, target: Path, link: bool) -> None:
             target,
             symlinks=True,
             dirs_exist_ok=True,
-            copy_function=renaming_copy,
+            copy_function=replacing_copy,
         )
 
 
@@ -95,13 +83,12 @@ def symlink(source: Path, target: Path):
             if not is_native_library(file):
                 continue
             source_relative = (root_path / file).relative_to(source_absolute)
-            target_file = (
-                target_absolute / source_relative.parent / tag_native_library_name(file)
-            )
+            target_file = target_absolute / source_relative.parent / file
             source_file = (root_path / file).resolve()
             target_file.parent.mkdir(parents=True, exist_ok=True)
             try:
                 logger.info(f"🔗 Hard linking {source_file} to {target_file}")
+                remove_variants(target_file)
                 if target_file.exists() or target_file.is_symlink():
                     target_file.unlink()
                 os.symlink(source_file, target_file)
