@@ -38,21 +38,18 @@ from testi_tabsdatak.conn.common.monkey.entities import (
     settle,
 )
 from testi_tabsdatak.conn.common.monkey.progress import (
-    FAILED,
-    PASSED,
     SETTLE,
     SETUP,
     Progress,
     counted,
-    spoken,
 )
+from testi_tabsdatak.conn.common.monkey.storm import conclude
 
 OPERATIONS = int(os.environ.get("TD_MONKEY_OPERATIONS", "96"))
 LANES = int(os.environ.get("TD_MONKEY_LANES", "4"))
 SEED = os.environ.get("TD_MONKEY_SEED")
 RUN_TIMEOUT_SECONDS = int(os.environ.get("TD_MONKEY_RUN_TIMEOUT_SECONDS", "900"))
 PROGRESS = os.environ.get("TD_MONKEY_PROGRESS")
-REPORTED_PROBLEMS = 30
 FUNCTIONS = Path(__file__).parent / "functions"
 lifecycle = function_module(FUNCTIONS, "lifecycle")
 
@@ -161,16 +158,4 @@ def test_entities_hold_under_a_monkey_run(
         problems = settle(server, project, model)
     finally:
         clean_up(server, model)
-    if problems:
-        progress(
-            f"{counted(len(problems), 'problem')} after "
-            f"{spoken(time.monotonic() - started)}",
-            FAILED,
-        )
-        shown = problems[:REPORTED_PROBLEMS]
-        if len(problems) > REPORTED_PROBLEMS:
-            shown.append(f"And {len(problems) - REPORTED_PROBLEMS} more problems")
-        pytest.fail(
-            "\n".join([f"Entity run (seed {seed}) failed:", *shown]), pytrace=False
-        )
-    progress(f"Settled after {spoken(time.monotonic() - started)}", PASSED)
+    conclude(progress, problems, started, f"Entity run (seed {seed}) failed:")
