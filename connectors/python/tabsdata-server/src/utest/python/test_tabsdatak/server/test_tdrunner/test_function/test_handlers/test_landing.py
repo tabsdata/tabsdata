@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import json
+from dataclasses import fields
 from datetime import date
 from pathlib import Path
 from urllib.parse import urlparse
@@ -17,6 +18,7 @@ import pytest
 
 from tabsdatak.common._storage.failures import recorded
 from tabsdatak.common._storage.landed import (
+    MetadataKind,
     StoredMetadata,
     StoredMetadataError,
     decode_dtype,
@@ -467,6 +469,12 @@ def test_metadata_stored_by_earlier_versions_reads_and_stores_the_same():
     assert stored == {
         kind: json.loads(content) for kind, content in LEGACY_STORED_METADATA.items()
     }
+
+
+def test_each_frame_metadata_field_is_stored_as_the_kind_named_after_it():
+    assert [kind.value for kind in MetadataKind] == [
+        field.name for field in fields(FrameMetadata)
+    ]
 
 
 def test_a_type_that_cannot_be_stored_is_refused_at_landing(tmp_path):
