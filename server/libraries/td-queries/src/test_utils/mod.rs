@@ -11,6 +11,7 @@ pub use seed::{Seed, SeedEntry, Seeds, SeedsGlobals};
 pub use seed_run::{SeededRun, seed_project_viewer, seed_run};
 pub use status_rollup::derive_status_rollup;
 pub use topology::{commit_topology_write, seed_instant, topology_write, topology_write_at};
+pub use unique_keys::assert_unique_keys_are_index_backed;
 
 mod lock_order;
 mod locked;
@@ -36,3 +37,4 @@ mod seed_user_role;
 mod seed_worker;
 mod status_rollup;
 mod topology;
+mod unique_keys;

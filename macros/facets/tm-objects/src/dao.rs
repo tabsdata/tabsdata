@@ -968,8 +968,8 @@ fn expand(parsed: &DaoArguments, item: &ItemStruct) -> syn::Result<proc_macro2::
         })
         .transpose()?;
 
-    let addressing = if is_update {
-        quote! {}
+    let (addressing, unique_keys) = if is_update {
+        (quote! {}, quote! {})
     } else {
         let as_types = |list: &PathList| -> Vec<Type> {
             list.iter().map(|p| syn::parse_quote! { #p }).collect()
@@ -1060,11 +1060,31 @@ fn expand(parsed: &DaoArguments, item: &ItemStruct) -> syn::Result<proc_macro2::
             }
             _ => quote! {},
         };
-        quote! { #row #project_row #version }
+        let keys = unique_sets
+            .iter()
+            .map(|set| (set, false))
+            .chain(project_sets.iter().map(|set| (set, true)))
+            .map(|(set, in_project)| {
+                quote! {
+                    ta_objects::UniqueKey::of(
+                        [#(<Self as ta_objects::HasColumn<#set>>::COL),*],
+                        #in_project,
+                    )
+                }
+            });
+        let unique_keys = quote! {
+            impl ta_objects::UniqueKeys for #ident {
+                fn unique_keys() -> Vec<ta_objects::UniqueKey> {
+                    vec![#(#keys),*]
+                }
+            }
+        };
+        (quote! { #row #project_row #version }, unique_keys)
     };
 
     // `cfg(not(test))` keeps a crate's own test fixtures out of the registry
     // while dependency crates still register.
+    let unique_keys = ops.select.is_present().then_some(unique_keys);
     let registration = ops.select.is_present().then(|| {
         let describe = if is_project_scoped {
             quote! { ta_objects::scoped_dao_projection }
@@ -1090,6 +1110,7 @@ fn expand(parsed: &DaoArguments, item: &ItemStruct) -> syn::Result<proc_macro2::
         #insertable
         #pk_impl
         #addressing
+        #unique_keys
         #select_impl
         #insert_impl
         #unversioned_impl

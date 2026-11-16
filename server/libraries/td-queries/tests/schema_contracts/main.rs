@@ -7,3 +7,4 @@
 mod lock_order;
 mod project_scoping;
 mod schema_consistency;
+mod unique_keys;

@@ -25,7 +25,8 @@ mod unique;
 pub use {
     composed_string::ComposedString,
     dao_registry::{
-        DaoProjection, RegisteredDao, dao_projection, registered_daos, scoped_dao_projection,
+        DaoProjection, RegisteredDao, UniqueKey, UniqueKeys, dao_projection, registered_daos,
+        scoped_dao_projection,
     },
     dxo::*,
     entity_tags::{NoTags, SomeTags, Taggable},
