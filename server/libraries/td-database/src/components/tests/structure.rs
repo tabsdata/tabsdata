@@ -194,6 +194,7 @@ async fn assert_indices(db: &TdPool) {
         "project_topologies___project_id__valid_from___uidx",
         "ptdv___logical_table_data_version_id___current_uidx",
         "ptdv___logical_table_data_version_id__valid_from__id___idx",
+        "ptdv___physical_function_run_id__name___uidx",
         "ptdv___physical_function_run_id__table_id___uidx",
         "roles___name___uidx",
         "roles___project_id___idx",

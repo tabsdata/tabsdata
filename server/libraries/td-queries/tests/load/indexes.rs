@@ -397,6 +397,10 @@ const INDEX_CASES: &[IndexCase] = &[
         served_by: Queries(TIMELINE),
     },
     IndexCase {
+        index: "ptdv___physical_function_run_id__name___uidx",
+        served_by: Constraint,
+    },
+    IndexCase {
         index: "ptdv___physical_function_run_id__table_id___uidx",
         served_by: Constraint,
     },

@@ -183,6 +183,15 @@ impl Entity for Defs {
                 .col(PhysicalTableDataVersions::TableId)
                 .unique()
                 .to_owned(),
+            // The output tables of a function have distinct names, so a run's
+            // versions are addressed by name too.
+            Index::create()
+                .name("ptdv___physical_function_run_id__name___uidx")
+                .table(PhysicalTableDataVersions::Table)
+                .col(PhysicalTableDataVersions::PhysicalFunctionRunId)
+                .col(PhysicalTableDataVersions::Name)
+                .unique()
+                .to_owned(),
             // One open interval per logical version.
             Index::create()
                 .name("ptdv___logical_table_data_version_id___current_uidx")
