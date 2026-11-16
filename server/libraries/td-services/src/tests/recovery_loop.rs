@@ -6,7 +6,7 @@
 //! does with attempts whose workloads ran long, vanished or went quiet.
 
 use crate::Services;
-use crate::scheduler::test_wiring::{dispatch_services, sending_to};
+use crate::dispatcher::test_wiring::{dispatch_services, sending_to};
 use crate::tests::fixtures::register;
 use chrono::Utc;
 use std::collections::HashSet;

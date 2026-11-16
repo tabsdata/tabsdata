@@ -58,7 +58,7 @@ async fn delete_function(
     })
     .await?;
 
-    // Wake the scheduler so cron/stage workers stop immediately instead of at
+    // Wake the dispatcher so cron/stage workers stop immediately instead of at
     // the next polling tick.
     wakes.wake(&project, Concerns::RUNS | Concerns::TRIGGERS);
 

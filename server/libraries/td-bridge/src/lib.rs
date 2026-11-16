@@ -77,7 +77,7 @@ pub trait BridgeProvider: Send + Sync {
         ProjectSecrets::new(self.secret_store())
     }
 
-    /// Queue the scheduler puts worker requests on for the orchestrator to
+    /// Queue the dispatcher puts worker requests on for the orchestrator to
     /// execute.
     fn message_queue(&self) -> &dyn OrchestratorMessageQueue;
 

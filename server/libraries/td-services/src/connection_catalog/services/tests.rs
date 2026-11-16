@@ -11,7 +11,7 @@ use crate::connection_catalog::{
     ConnectionCatalog, MAX_ENTITIES, MAX_ENTITIES_BYTES, MAX_QUEUED_PER_PROJECT, SubmitLimiter,
     dedupe_key,
 };
-use crate::scheduler::test_wiring::dispatch_services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};

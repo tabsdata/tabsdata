@@ -5,24 +5,24 @@
 use crate::knob::{count_knob, seconds_knob};
 
 #[derive(Debug, Clone, Copy, Default)]
-pub struct SchedulerConfig {
-    pub check_frequency: SchedulerCheckFrequency,
+pub struct DispatcherConfig {
+    pub check_frequency: CheckFrequency,
     pub max_functions_per_tick: MaxFunctionsPerTick,
-    pub tick_timeout: SchedulerTickTimeout,
+    pub tick_timeout: DispatcherTickTimeout,
 }
 
 seconds_knob!(
-    /// Failover polling interval for the scheduler loops (the timer cannot
-    /// be disabled).
-    SchedulerCheckFrequency,
+    /// Failover polling interval of the background loops (the timer cannot be
+    /// disabled).
+    CheckFrequency,
     60
 );
 
 seconds_knob!(
-    /// Budget for one project's scheduler pass (and one connection-probe
+    /// Budget for one project's pass (and one connection-probe
     /// dispatch): a timeout cancels the pass, rolls it back and raises the
     /// project's budget by this much, up to ten times this.
-    SchedulerTickTimeout,
+    DispatcherTickTimeout,
     10
 );
 
@@ -39,34 +39,25 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn test_scheduler_check_frequency_from_secs() {
-        assert_eq!(
-            SchedulerCheckFrequency::from_secs(30).0,
-            Duration::from_secs(30)
-        );
-        assert_eq!(
-            SchedulerCheckFrequency::from_secs(0).0,
-            SchedulerCheckFrequency::DEFAULT
-        );
-        assert_eq!(
-            SchedulerCheckFrequency::from_secs(-1).0,
-            SchedulerCheckFrequency::DEFAULT
-        );
+    fn test_check_frequency_from_secs() {
+        assert_eq!(CheckFrequency::from_secs(30).0, Duration::from_secs(30));
+        assert_eq!(CheckFrequency::from_secs(0).0, CheckFrequency::DEFAULT);
+        assert_eq!(CheckFrequency::from_secs(-1).0, CheckFrequency::DEFAULT);
     }
 
     #[test]
-    fn test_scheduler_tick_timeout_from_secs() {
+    fn test_dispatcher_tick_timeout_from_secs() {
         assert_eq!(
-            SchedulerTickTimeout::from_secs(30).0,
+            DispatcherTickTimeout::from_secs(30).0,
             Duration::from_secs(30)
         );
         assert_eq!(
-            SchedulerTickTimeout::from_secs(0).0,
-            SchedulerTickTimeout::DEFAULT
+            DispatcherTickTimeout::from_secs(0).0,
+            DispatcherTickTimeout::DEFAULT
         );
         assert_eq!(
-            SchedulerTickTimeout::from_secs(-1).0,
-            SchedulerTickTimeout::DEFAULT
+            DispatcherTickTimeout::from_secs(-1).0,
+            DispatcherTickTimeout::DEFAULT
         );
     }
 

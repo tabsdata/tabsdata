@@ -2,10 +2,10 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
+use crate::dispatcher::stats;
 use crate::execution::update_status::{
     update_function_run_status, update_table_data_version_status, update_worker_status,
 };
-use crate::scheduler::stats;
 use ta_services::ctx_service::ReqCtx;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;

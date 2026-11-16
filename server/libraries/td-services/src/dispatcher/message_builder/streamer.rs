@@ -13,12 +13,9 @@ use td_queries::Queries;
 use td_storage::Storage;
 use td_storage::location::StorageLocation;
 
-/// Build the lean k8s streamer `request.yaml` from a stage-trigger worker:
-/// identity + bundle/stage storage locations, callback-free (the streamer
-/// reads its callbacks from env). The streamer counterpart of
-/// `build_function_v2` — needs only `conn` + `storage`, no jwt / server
-/// addresses, so the resolve endpoint can call it from its request-serving
-/// context.
+/// A stage trigger's `request.yaml`: its identity and its bundle and stage
+/// locations. It carries no callbacks: the streamer reads them from its
+/// environment.
 pub(crate) async fn build_streamer_input<S: DbScope, M: AccessMode>(
     conn: &mut DomainConnection<Apiserver, S, M>,
     storage: &Storage,
@@ -60,7 +57,6 @@ pub(crate) async fn build_streamer_input<S: DbScope, M: AccessMode>(
 
     let storage_location = StorageLocation::from(&f.storage_version);
 
-    // Function bundle (stamped bundle_base_path + bundle_id).
     let (path, _) = storage_location
         .builder(&f.bundle_base_path)
         .collection(&f.collection_id)
@@ -68,7 +64,8 @@ pub(crate) async fn build_streamer_input<S: DbScope, M: AccessMode>(
         .build()?;
     let (function_bundle, _) = build_external_location(storage, &path)?;
 
-    // Function stage (stamped stage_base_path + stage_id).
+    // The function's own stamped stage_base_path, so the stage doesn't move
+    // when the collection's base_path changes.
     let (path, _) = storage_location
         .builder(&f.stage_base_path)
         .collection(&f.collection_id)

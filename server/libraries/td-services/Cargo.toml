@@ -102,7 +102,7 @@ url = { workspace = true }
 
 [dev-dependencies]
 # Test-only, and deliberately cyclic (td-apiserver depends on td-services):
-# cargo permits dev-dependency cycles. The scheduler's dispatch tests assert on
+# cargo permits dev-dependency cycles. The dispatcher tests assert on
 # the callbacks and token scopes it builds, so they read the apiserver's served
 # route templates instead of a second copy of them.
 td-apiserver = { workspace = true }

@@ -5,7 +5,7 @@
 //! Settling transactions: a transaction publishes all its tables or none.
 //! One whose runs are all Done commits; Done runs beside a Canceled one are
 //! discarded. The Done callback settles its own executions at once, and the
-//! scheduler tick settles whatever any other path left behind.
+//! dispatcher tick settles whatever any other path left behind.
 
 use crate::execution::cancellation::cancel_runs;
 use td_bridge::messaging::FunctionStopRequest;

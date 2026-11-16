@@ -88,7 +88,7 @@ async fn update_function(
     })
     .await?;
 
-    // Wake the scheduler so worker rotations (stop old / start new cron/stage
+    // Wake the dispatcher so worker rotations (stop old / start new cron/stage
     // workers) are picked up immediately.
     wakes.wake(&project, Concerns::RUNS | Concerns::TRIGGERS);
 

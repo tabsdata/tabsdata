@@ -2,7 +2,7 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! What the scheduler settles on every tick: transactions left holding Done
+//! What the dispatcher settles on every tick: transactions left holding Done
 //! runs. A transaction publishes all its tables or none, so Done runs beside a
 //! Canceled one are discarded, and an all-Done transaction is committed.
 

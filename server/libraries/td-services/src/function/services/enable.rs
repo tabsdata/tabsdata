@@ -75,7 +75,7 @@ async fn enable_function(
     })
     .await?;
 
-    // Wake the scheduler so worker state changes (cron Stop/Start) are picked
+    // Wake the dispatcher so worker state changes (cron Stop/Start) are picked
     // up immediately.
     wakes.wake(&project, Concerns::TRIGGERS);
 

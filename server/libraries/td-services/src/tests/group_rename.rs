@@ -4,7 +4,7 @@
 
 //! Renaming a group does not hold up the rows that merely reference it.
 
-use crate::scheduler::test_wiring::dispatch_services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use crate::tests::fixtures::register;
 use std::str::FromStr;
 use std::time::Duration;

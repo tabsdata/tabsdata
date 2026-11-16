@@ -13,7 +13,7 @@ use td_authz::token_provider::ServiceTokens;
 use td_bridge::BridgeProviderHandle;
 use td_database::components::ServingPools;
 use td_error::TdError;
-use td_execution::{ProjectWakes, RecoveryConfig, SchedulerConfig};
+use td_execution::{DispatcherConfig, ProjectWakes, RecoveryConfig};
 use td_objects::types::addresses::InternalServerEndpoint;
 use td_objects::types::basic::InstanceId;
 use td_services::Services;
@@ -106,7 +106,7 @@ impl ApiServerCtx {
             instance_id,
             transaction_by: Ctx::new(config.transaction_by.clone()),
             wakes: Ctx::new(ProjectWakes::default()),
-            scheduler_config: Ctx::new(SchedulerConfig {
+            dispatcher_config: Ctx::new(DispatcherConfig {
                 check_frequency: config.check_frequency,
                 max_functions_per_tick: config.max_functions_per_tick,
                 tick_timeout: config.tick_timeout,

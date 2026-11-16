@@ -40,9 +40,6 @@ pub(crate) fn build_function_info(
         .build()?;
     let (stage_location, _) = build_external_location(storage, &path)?;
 
-    // Patch if resolved, otherwise head — drives the worker's data uri
-    // and the yaml `function_version_id` so reads/writes go under the
-    // patched identity.
     let effective_fvid = match &f.function_version_patch_id {
         Some(patch) => (**patch).clone(),
         None => f.function_version_id.clone(),

@@ -7,7 +7,7 @@ pub mod partial;
 pub mod services;
 pub mod stats;
 
-pub(crate) mod request;
+pub(crate) mod workers;
 
 #[cfg(test)]
 pub(crate) mod test_wiring;

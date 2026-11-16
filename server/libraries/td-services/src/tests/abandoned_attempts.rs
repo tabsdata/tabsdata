@@ -6,10 +6,10 @@
 //! and stops its workload.
 
 use crate::Services;
+use crate::dispatcher::test_wiring::sending_to;
 use crate::execution::update_status::tests::{
     TestExecution, TestFunction, TestTransaction, run_status_scenario,
 };
-use crate::scheduler::test_wiring::sending_to;
 use td_bridge::Orchestrator;
 use td_bridge::messaging::memory::InMemoryOrchestratorMessageQueue;
 use td_bridge::messaging::{FunctionRequest, OrchestratorMessagePayload};

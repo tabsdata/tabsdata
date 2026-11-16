@@ -2,8 +2,8 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-use crate::scheduler::message_builder::{
-    build_cron_input, build_function_v2, build_streamer_input, prefetch_dispatch,
+use crate::dispatcher::message_builder::{
+    build_cron_input, build_function_input, build_streamer_input, prefetch_dispatch,
 };
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
@@ -47,13 +47,10 @@ async fn resolve_worker_message(
     .await
 }
 
-/// Resolve any worker's message on demand: the single yaml generator the
-/// kubernetes pull path uses (the replacement for the supervisor dispatch
-/// tick — the pod pulls its message here instead of the scheduler renaming
-/// a queue file). Dispatches on the worker's type to build the matching
-/// `WorkerInput`.
+/// A worker's message, built when its pod asks for it: the one `request.yaml`
+/// generator for every worker type.
 #[instrument(
-    name = "scheduler.resolve_worker_message",
+    name = "worker.resolve_message",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
@@ -101,7 +98,7 @@ pub async fn resolve_worker_message<S: SeesProjectRows, M: WriteMode>(
                 ));
             }
 
-            // A deleted function's run is ended by the scheduler; until then,
+            // A deleted function's run is ended by the dispatcher; until then,
             // its pod gets a clean not-found rather than inputs that may
             // reference tables deleted with it.
             let function: Option<FunctionDB> = conn
@@ -132,7 +129,7 @@ pub async fn resolve_worker_message<S: SeesProjectRows, M: WriteMode>(
             // Resolve as of the request time — late binding against the
             // upstream versions committed by the time the pod asked.
             let prefetch = prefetch_dispatch(&mut *conn, std::slice::from_ref(&f), at).await?;
-            let function_input = build_function_v2(&mut *conn, storage, &f, &prefetch).await?;
+            let function_input = build_function_input(&mut *conn, storage, &f, &prefetch).await?;
             WorkerInput::Function(Box::new(function_input))
         }
         WorkerType::StageTrigger | WorkerType::CronTrigger => {

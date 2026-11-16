@@ -6,7 +6,7 @@
 //! committed after the plan never shows in it.
 
 use crate::Services;
-use crate::scheduler::test_wiring::dispatch_services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use crate::tests::catalog_races::admin;
 use crate::tests::fixtures::register;
 use std::collections::{HashMap, HashSet};

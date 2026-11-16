@@ -12,7 +12,7 @@ use td_bridge::test::TestBridgeProvider;
 use td_database::pool::TdPool;
 use td_objects::Route;
 
-/// `Services` for the scheduler tests, carrying the apiserver's real internal
+/// `Services` for the dispatcher tests, carrying the apiserver's real internal
 /// route templates so the callbacks and token scopes minted are the ones
 /// production mints.
 pub(crate) fn dispatch_services(db: &TdPool) -> Services {

@@ -2,10 +2,10 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
+use crate::dispatcher::message_builder::build_external_location;
+use crate::dispatcher::partial::Partial;
+use crate::dispatcher::workers::function_runner::WorkerMessages;
 use crate::internal_api::InternalApi;
-use crate::scheduler::message_builder::build_external_location;
-use crate::scheduler::partial::Partial;
-use crate::scheduler::request::function_runner::WorkerMessages;
 use std::collections::HashMap;
 use td_bridge::messaging::{
     OrchestratorMessagePayload, StageTriggerRequest, StageTriggerStartRequest,
@@ -28,12 +28,12 @@ use td_storage::location::StorageLocation;
 use tracing::instrument;
 
 #[instrument(
-    name = "scheduler.create_stage_trigger_workers_start",
+    name = "dispatcher.start_stage_trigger_workers",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
 )]
-pub async fn create_locked_stage_trigger_workers_start_request<S: DbScope, M: AccessMode>(
+pub async fn start_stage_trigger_workers<S: DbScope, M: AccessMode>(
     orchestrator: Orchestrator,
     storage: &Storage,
     internal_api: &InternalApi,
@@ -41,15 +41,6 @@ pub async fn create_locked_stage_trigger_workers_start_request<S: DbScope, M: Ac
     stage_trigger_workers: Vec<WorkerDBWithNames>,
     messages: &mut WorkerMessages,
 ) -> Result<Vec<WorkerDBWithNames>, TdError> {
-    // Both orchestrators need the function's external storage locations
-    // (bundle / stage / checkpoint), so pre-fetch every function record —
-    // joined with its effective bundle's stamped base_path — in one chunked
-    // query instead of per-worker round-trips inside the loop. The bundle
-    // base_path is frozen on the bundle row; stage/checkpoint use the function's
-    // own stamped stage_base_path + stage_id (carried on FunctionDB), so they
-    // don't relocate when the collection base_path later changes. The supervisor
-    // resolves the full message here; the kubernetes path ships a lean request
-    // carrying just the callbacks, the locations, and the worker-row identity.
     let fvids: Vec<FunctionVersionId> = stage_trigger_workers
         .iter()
         .map(|w| w.function_version_id.clone())
@@ -95,9 +86,6 @@ pub(crate) fn stage_trigger_start_message(
 
     let function_version_id = &stage_trigger_worker.function_version_id;
 
-    // POST endpoint to trigger the function (tokenized). Needed by both
-    // orchestrators (supervisor embeds it in the resolved message; the
-    // kubernetes lean request carries it directly).
     let fn_trigger = internal_api.function_version_execute(function_version_id, HashMap::new())?;
 
     let f = function_by_fvid
@@ -111,9 +99,6 @@ pub(crate) fn stage_trigger_start_message(
         })?;
 
     let payload = if kubernetes {
-        // Kubernetes: lean request carrying the worker-lifecycle
-        // callbacks + worker-row identity. The pod fetches its
-        // request.yaml from the worker-scoped resolver endpoint.
         let resolver = internal_api.worker_resolver(&stage_trigger_worker.id)?;
         OrchestratorMessagePayload::OrchestratorStageTriggerRequestMessagePayload(
             StageTriggerRequest::Start(StageTriggerStartRequest {
@@ -139,13 +124,7 @@ pub(crate) fn stage_trigger_start_message(
             }),
         )
     } else {
-        // Supervisor: resolve the full message here -- including the
-        // external locations the k8s path leaves to the resolve endpoint.
-        // fn_state / fn_status are only embedded in the eagerly-resolved
-        // message.
         let storage_location = StorageLocation::from(&f.storage_version);
-        // Bundle: stamped base_path on the durable bundle row, joined onto
-        // the function row in `with_bundle_base_path`.
         let bundle_base_path = f.bundle_base_path.clone();
 
         let (path, _) = storage_location
@@ -172,7 +151,6 @@ pub(crate) fn stage_trigger_start_message(
         let fn_state = internal_api.download_function_state(function_version_id)?;
         let fn_status = internal_api.function_version_execution_status(function_version_id)?;
 
-        // TODO Urls are wrong as of now
         let info = stage_trigger::Info {
             worker_id: stage_trigger_worker.id.clone(),
             project_id: stage_trigger_worker.project_id,
@@ -193,7 +171,6 @@ pub(crate) fn stage_trigger_start_message(
         let stage_trigger_input = StageTriggerInput { info };
         let context = WorkerInput::StageTrigger(Box::new(stage_trigger_input));
 
-        // TODO ADD get_states to states
         let message_payload = RequestMessagePayload::<serde_yaml::Value> {
             class: WorkerClass::Ephemeral,
             worker: WorkerName::StageTrigger.as_ref().to_string(),
@@ -214,7 +191,6 @@ pub(crate) fn stage_trigger_start_message(
     Ok((worker_id, payload))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn put_stage_trigger_start(
     bridge: &BridgeProviderHandle,
     storage: &Storage,
@@ -235,12 +211,12 @@ pub(crate) async fn put_stage_trigger_start(
 }
 
 #[instrument(
-    name = "scheduler.create_stage_trigger_workers_stop",
+    name = "dispatcher.stop_stage_trigger_workers",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
 )]
-pub fn create_locked_stage_trigger_workers_stop_request(
+pub fn stop_stage_trigger_workers(
     orchestrator: Orchestrator,
     stage_trigger_workers: Vec<WorkerDBWithNames>,
     messages: &mut WorkerMessages,
@@ -252,9 +228,8 @@ pub fn create_locked_stage_trigger_workers_stop_request(
         let message = (|| {
             let worker_id = stage_trigger_worker.id.to_string();
 
-            // Kubernetes ships a lean Stop keyed by the worker id (so the
-            // gateway can derive the pod to delete); supervisor ships a flat
-            // Stop on the file queue under a distinct message id.
+            // Keyed by the worker id, from which the gateway derives the
+            // workload to delete.
             let (message_id, payload) = if kubernetes {
                 (
                     worker_id,

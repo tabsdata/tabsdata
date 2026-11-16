@@ -2,7 +2,7 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! Scheduler-side LFR queries: readiness, commit, blocked inputs, the
+//! Dispatcher-side LFR queries: readiness, commit, blocked inputs, the
 //! downstream cascade hop and the previous-run lookup.
 
 use crate::QueryExecutor;

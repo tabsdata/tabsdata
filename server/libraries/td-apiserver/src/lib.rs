@@ -8,8 +8,8 @@ use crate::apiserver::internal::InternalServer;
 use crate::apiserver::{ApiServer, ApiServerCtx};
 use crate::bridge::ServerBridgeFactory;
 use crate::config::{Config, Params};
+use crate::dispatcher::{ProbeDispatcher, WorkerDispatcher};
 use crate::recovery::WorkerRecoverer;
-use crate::scheduler::{FunctionRequester, ProbeDispatcher};
 use std::sync::Arc;
 use std::time::Duration;
 use ta_edition::Edition;
@@ -31,14 +31,14 @@ use tracing::{error, info};
 mod apiserver;
 mod bridge;
 pub mod config;
+mod dispatcher;
 mod layers;
 mod recovery;
 mod router;
-mod scheduler;
 pub mod tdmanager;
 
 /// The internal API's route templates, as this server serves them. Exported so
-/// the scheduler that builds callbacks against them — and its tests — read the
+/// the dispatcher that builds callbacks against them — and its tests — read the
 /// served routes rather than a second copy.
 ///
 /// The templates are exported as bare `&'static str` rather than as the
@@ -209,14 +209,14 @@ pub fn run(edition: Edition) {
                     ExitStatus::GeneralError
                 })?;
 
-            let function_request_server = FunctionRequester::new(&server_context.services).await;
+            let worker_dispatch_server = WorkerDispatcher::new(&server_context.services).await;
             let worker_recovery_server = WorkerRecoverer::new(&server_context.services).await;
             let probe_dispatch_server = ProbeDispatcher::new(&server_context.services).await;
 
             let tasks = TaskGroup::new(SHUTDOWN_GRACE)
                 .task(api_server)
                 .task(internal_server)
-                .task(function_request_server)
+                .task(worker_dispatch_server)
                 .task(worker_recovery_server)
                 .task(probe_dispatch_server);
             let outcome = te_services::extended_tasks(&server_context.extended_services, tasks)

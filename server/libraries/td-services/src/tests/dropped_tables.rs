@@ -6,7 +6,7 @@
 //! frozen on the function, and dispatch mints the outputs the run's plan has.
 
 use crate::Services;
-use crate::scheduler::test_wiring::dispatch_services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use std::str::FromStr;
 use std::sync::Arc;
 use ta_services::service::Ctx;

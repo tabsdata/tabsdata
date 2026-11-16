@@ -18,7 +18,7 @@ use td_bridge::BridgeProviderHandle;
 use td_common::jwt::JwtConfig;
 use td_database::access::{DbPool, Global};
 use td_database::domain::DomainPools;
-use td_execution::{ProjectWakes, RecoveryConfig, SchedulerConfig, TransactionBy};
+use td_execution::{DispatcherConfig, ProjectWakes, RecoveryConfig, TransactionBy};
 use td_objects::types::addresses::ApiServerAddresses;
 use td_objects::types::basic::InstanceId;
 use td_objects::types::catalog::CatalogConfig;
@@ -31,6 +31,7 @@ use td_storage::Storage;
 pub mod auth;
 pub mod collection;
 pub mod connection_catalog;
+pub mod dispatcher;
 pub mod execution;
 pub mod function;
 pub mod function_run;
@@ -43,7 +44,6 @@ pub mod permission;
 pub mod project;
 pub mod recovery;
 pub mod role;
-pub mod scheduler;
 pub mod simple_permission;
 pub mod system;
 pub mod table;
@@ -79,7 +79,7 @@ pub struct Services {
     pub instance_id: Ctx<InstanceId>,
     pub transaction_by: Ctx<TransactionBy>,
     pub wakes: Ctx<ProjectWakes>,
-    pub scheduler_config: Ctx<SchedulerConfig>,
+    pub dispatcher_config: Ctx<DispatcherConfig>,
     pub recovery_config: Ctx<RecoveryConfig>,
     pub bridge: Ctx<BridgeProviderHandle>,
     pub internal_api: Ctx<InternalApi>,
@@ -96,9 +96,9 @@ impl FromRef<Services> for DbPool<Global> {
 }
 
 #[cfg(feature = "test-utils")]
-use crate::internal_api::InternalRoutes;
+use crate::dispatcher::services::ProjectPass;
 #[cfg(feature = "test-utils")]
-use crate::scheduler::services::ProjectPass;
+use crate::internal_api::InternalRoutes;
 #[cfg(feature = "test-utils")]
 use td_database::pool::TdPool;
 #[cfg(feature = "test-utils")]
@@ -128,7 +128,7 @@ impl Default for Services {
             ),
             transaction_by: Ctx::new(TransactionBy::default()),
             wakes: Ctx::new(ProjectWakes::default()),
-            scheduler_config: Ctx::new(SchedulerConfig::default()),
+            dispatcher_config: Ctx::new(DispatcherConfig::default()),
             recovery_config: Ctx::new(RecoveryConfig::default()),
             bridge: Ctx::new(BridgeProviderHandle::default()),
             internal_api: Ctx::new(InternalApi::new(

@@ -7,7 +7,7 @@
 //! stops its project's pass. What becomes of a parked item is the step's:
 //! left as it is for the next pass, or ended.
 
-use crate::scheduler::stats;
+use crate::dispatcher::stats;
 use td_error::TdError;
 use tracing::warn;
 
@@ -60,7 +60,7 @@ impl<T, I> Partial<T, I> {
                 step,
                 item = %id(&parked.item),
                 error = ?parked.error,
-                "scheduler.pass: item parked, left for the next pass"
+                "dispatcher.pass: item parked, left for the next pass"
             );
         }
         self.built

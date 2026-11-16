@@ -6,7 +6,7 @@
 //! they were still pending or on their way to a pod.
 
 use crate::Services;
-use crate::scheduler::test_wiring::dispatch_services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use std::str::FromStr;
 use std::sync::Arc;
 use ta_services::service::Ctx;

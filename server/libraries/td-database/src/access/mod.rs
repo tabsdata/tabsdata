@@ -147,7 +147,7 @@ impl DbScope for Global {
 
 /// Every project at once, on purpose: RLS is bypassed and the tenant boundary
 /// moves into the query, which must narrow by `project_id` itself (see
-/// `NarrowsProjects`). What the cross-project metrics and the scheduler's
+/// `NarrowsProjects`). What the cross-project metrics and the dispatcher's
 /// project sweep run under.
 #[derive(Debug, Clone, Copy)]
 pub struct AcrossProjects;

@@ -4,7 +4,7 @@
 
 //! Token gate for the internal API router (replaces the loopback-IP filter).
 //!
-//! Every internal `HttpRequest` the scheduler embeds in a worker message
+//! Every internal `HttpRequest` the dispatcher embeds in a worker message
 //! carries an `Authorization: Bearer` internal-endpoint token bound to its
 //! `(method, scope, bindings)`. This layer verifies the token's signature and
 //! validates it against the actual request, then injects the internal
@@ -216,7 +216,7 @@ mod tests {
     async fn nested_router_authorizes_matching_token() {
         let jwt = Ctx::new(JwtConfig::new("test-secret".to_string(), 3600));
 
-        // Mint the token the same way the scheduler does for this endpoint.
+        // Mint the token the same way the dispatcher does for this endpoint.
         let scope = format!("{BASE_URL}{FUNCTION_RUN_CALLBACK_PATH}");
         let bindings = BTreeMap::from([
             ("function_run".to_string(), "F".to_string()),

@@ -4,7 +4,7 @@
 
 //! Cross-module test fixtures for the mint/dispatch object graph.
 
-use crate::scheduler::test_wiring::dispatch_services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use std::str::FromStr;
 use td_database::pool::TdPool;
 use td_database::pool::scoped::ScopedExt as _;

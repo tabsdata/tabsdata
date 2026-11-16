@@ -5,7 +5,7 @@
 //! A unit decides on the state committed when it runs, not as of when its
 //! request arrived.
 
-use crate::scheduler::test_wiring::dispatch_services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use crate::tests::fixtures::register;
 use std::str::FromStr;
 use td_database::access::Attempt;

@@ -9,7 +9,7 @@
 //! competing write, never under it, beside it or resurrecting it.
 
 use crate::Services;
-use crate::scheduler::test_wiring::dispatch_services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use crate::tests::fixtures::register;
 use chrono::TimeDelta;
 use std::str::FromStr;

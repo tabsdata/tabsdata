@@ -6,7 +6,7 @@
 //! late report and no later stop request moves it back.
 
 use crate::Services;
-use crate::scheduler::test_wiring::{dispatch_services, sending_to};
+use crate::dispatcher::test_wiring::{dispatch_services, sending_to};
 use crate::tests::fixtures::register;
 use std::collections::HashMap;
 use std::str::FromStr;

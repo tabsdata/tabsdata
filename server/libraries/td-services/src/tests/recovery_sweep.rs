@@ -7,7 +7,7 @@
 //! with it, or the pod runs on for an attempt nothing expects.
 
 use crate::Services;
-use crate::scheduler::test_wiring::{dispatch_services, sending_to};
+use crate::dispatcher::test_wiring::{dispatch_services, sending_to};
 use crate::tests::fixtures::dispatched_publisher;
 use std::time::Duration;
 use ta_services::service::Ctx;

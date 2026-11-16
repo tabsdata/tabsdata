@@ -5,7 +5,6 @@
 use super::{build_external_location, partition_and_sort};
 use std::collections::HashMap;
 use td_error::TdError;
-use td_objects::dxo::physical_function_run::PhysicalFunctionRunToExecute;
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDBWithNames;
 use td_objects::dxo::worker_input::function::{OutputTable, OutputTableVersion};
 use td_storage::Storage;
@@ -15,9 +14,6 @@ use td_storage::location::StorageLocation;
 /// minted output PTDVs, partitioned into (system, user) by param position.
 pub(crate) fn build_output_tables(
     storage: &Storage,
-    // Output table paths use each PTDV's own stamped base_path, so the FR itself
-    // is no longer needed here.
-    _f: &PhysicalFunctionRunToExecute,
     tables: &[PhysicalTableDataVersionDBWithNames],
 ) -> Result<(Vec<OutputTable>, Vec<OutputTable>), TdError> {
     let mut output_tables_map = HashMap::new();

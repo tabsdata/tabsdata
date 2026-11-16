@@ -2,14 +2,14 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
+use crate::dispatcher_config::CheckFrequency;
 use crate::knob::{count_knob, seconds_knob};
-use crate::scheduler_config::SchedulerCheckFrequency;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RecoveryConfig {
-    pub check_frequency: SchedulerCheckFrequency,
+    pub check_frequency: CheckFrequency,
     pub tick_timeout: RecoveryTickTimeout,
     pub stuck_requested_timeout: StuckRequestedTimeout,
     pub dispatch_grace: DispatchGrace,
@@ -20,8 +20,8 @@ pub struct RecoveryConfig {
 }
 
 seconds_knob!(
-    /// Budget for one recovery tick, adaptive like the scheduler's tick
-    /// budget (`SchedulerTickTimeout`). Recovery lists orchestrator workloads
+    /// Budget for one recovery tick, adaptive like the dispatcher's tick
+    /// budget (`DispatcherTickTimeout`). Recovery lists orchestrator workloads
     /// and acts on the divergent ones, so it needs a larger budget than the
     /// request tick.
     RecoveryTickTimeout,

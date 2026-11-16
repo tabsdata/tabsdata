@@ -31,7 +31,7 @@ impl Grant {
     /// The only constructor. Every call is an auditable claim that
     /// authorization was decided outside the type system: td-authz's own
     /// vocabulary plus the named paths that have no requester to check
-    /// (credential verification, scheduler ticks, unauthenticated probes).
+    /// (credential verification, dispatcher ticks, unauthenticated probes).
     /// `grep Grant::asserted` is the review checklist.
     pub fn asserted(reason: &'static str) -> Self {
         tracing::trace!(reason, "db.grant: asserted");

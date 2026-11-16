@@ -5,10 +5,10 @@
 //! A logical run has at most one attempt in flight, and what an attempt
 //! settles reaches the runs waiting on it.
 
+use crate::dispatcher::test_wiring::dispatch_services;
 use crate::execution::update_status::tests::{
     TestExecution, TestFunction, TestTransaction, run_status_scenario, test_status_update,
 };
-use crate::scheduler::test_wiring::dispatch_services;
 use crate::tests::fixtures::register;
 use crate::tests::late_callbacks::post_callback;
 use td_common::execution_status::WorkerCallbackStatus;

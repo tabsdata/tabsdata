@@ -65,7 +65,7 @@ pub struct LogicalFunctionRunInsertDB {
 
 /// The row as the database holds it: `project_id` is the `project_isolation`
 /// policy's, defaulted from the connection the insert ran on. The
-/// cross-project scheduler reads it back.
+/// cross-project dispatcher reads it back.
 #[ta_objects::Dao]
 #[dao(
     table = "logical_function_runs",

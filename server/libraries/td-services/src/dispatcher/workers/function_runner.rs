@@ -2,12 +2,12 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
+use crate::dispatcher::message_builder::{build_function_input, prefetch_dispatch};
+use crate::dispatcher::partial::Partial;
 use crate::function::topology::RunnableVersion;
 use crate::internal_api::InternalApi;
 use crate::logical::dispatch_mint::MintedDispatch;
 use crate::logical::index_lfrs_by_exec_fn;
-use crate::scheduler::message_builder::{build_function_v2, prefetch_dispatch};
-use crate::scheduler::partial::Partial;
 use std::collections::HashMap;
 use td_bridge::messaging::{FunctionRequest, FunctionStartRequest, OrchestratorMessagePayload};
 use td_bridge::{BridgeProviderHandle, Orchestrator};
@@ -15,7 +15,7 @@ use td_common::worker::{MessageAction, RequestMessagePayload, WorkerClass, Worke
 use td_database::access::{AccessMode, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::{ApiError, TdError, api_error};
-use td_execution::SchedulerConfig;
+use td_execution::DispatcherConfig;
 use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::physical_function_run::{PhysicalFunctionRunDB, PhysicalFunctionRunToExecute};
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDB;
@@ -30,10 +30,10 @@ use td_queries::Queries;
 use td_storage::Storage;
 use tracing::{debug, info, instrument, warn};
 
-/// LFR-rooted readiness fetch for the no-pre-mint dispatch path. Oldest
-/// first, capped at `max_functions_per_tick`.
+/// Logical runs ready to dispatch, oldest first, capped at
+/// `max_functions_per_tick`.
 #[instrument(
-    name = "scheduler.fetch_lfr_to_dispatch",
+    name = "dispatcher.fetch_lfr_to_dispatch",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
@@ -41,74 +41,71 @@ use tracing::{debug, info, instrument, warn};
 pub async fn fetch_lfr_to_dispatch<S: SeesProjectRows, M: AccessMode>(
     conn: &mut DomainConnection<Apiserver, S, M>,
     at: &AtTime,
-    config: &SchedulerConfig,
+    config: &DispatcherConfig,
     saturated: &mut bool,
 ) -> Result<Vec<LogicalFunctionRunDB>, TdError> {
     let limit = config.max_functions_per_tick.0;
     let result = conn.logical_runs().to_execute(at, limit).await?;
     if result.is_empty() {
-        debug!("scheduler.dispatch_tick: 0 LFRs ready");
+        debug!("dispatcher.dispatch: 0 LFRs ready");
     } else {
         debug!(
             ready_count = result.len(),
-            "scheduler.dispatch_tick: {} LFR(s) ready to dispatch",
+            "dispatcher.dispatch: {} LFR(s) ready to dispatch",
             result.len()
         );
     }
     if result.len() as u64 >= limit {
         info!(
             limit,
-            "scheduler.dispatch_tick: LFR readiness fetch returned a full batch; \
-             the backlog continues on the next tick"
+            "dispatcher.dispatch: LFR readiness fetch returned a full batch; \
+             the backlog continues on the next pass"
         );
         *saturated = true;
     }
     Ok(result)
 }
 
-/// Replay-side readiness fetch: PFRs in `Requested` status with no
-/// `WorkerDB` row yet — what the replay endpoint left behind for the
-/// scheduler to pick up. Returns the PFRs directly; the next layer
-/// resolves LFRs + output PTDVs to assemble `MintedDispatch`. Oldest
-/// first, capped at `max_functions_per_tick`.
+/// Attempts in `Requested` with no worker yet: those the replay endpoint
+/// minted, and those whose message a pass parked. Oldest first, capped at
+/// `max_functions_per_tick`.
 #[instrument(
-    name = "scheduler.fetch_pfrs_to_dispatch",
+    name = "dispatcher.fetch_pfrs_to_dispatch",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
 )]
 pub async fn fetch_pfrs_to_dispatch<S: SeesProjectRows, M: AccessMode>(
     conn: &mut DomainConnection<Apiserver, S, M>,
-    config: &SchedulerConfig,
+    config: &DispatcherConfig,
     saturated: &mut bool,
 ) -> Result<Vec<PhysicalFunctionRunDB>, TdError> {
     let limit = config.max_functions_per_tick.0;
     let result = conn.physical_runs().to_dispatch(limit).await?;
     if result.is_empty() {
-        debug!("scheduler.dispatch_tick: 0 replay PFRs ready");
+        debug!("dispatcher.dispatch: 0 replay PFRs ready");
     } else {
         debug!(
             ready_count = result.len(),
-            "scheduler.dispatch_tick: {} replay PFR(s) ready",
+            "dispatcher.dispatch: {} replay PFR(s) ready",
             result.len()
         );
     }
     if result.len() as u64 >= limit {
         info!(
             limit,
-            "scheduler.dispatch_tick: replay readiness fetch returned a full batch; \
-             the backlog continues on the next tick"
+            "dispatcher.dispatch: replay readiness fetch returned a full batch; \
+             the backlog continues on the next pass"
         );
         *saturated = true;
     }
     Ok(result)
 }
 
-/// Materialize already-minted replay PFRs into `MintedDispatch` shape.
-/// No inserts — the FR and its output TDVs were created by the replay
-/// endpoint; this layer just gathers LFR + output PTDVs and zips them.
+/// Already-minted attempts as `MintedDispatch`: reads their LFRs and output
+/// PTDVs, inserts nothing.
 #[instrument(
-    name = "scheduler.materialize_replay_dispatch",
+    name = "dispatcher.materialize_replay_dispatch",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
@@ -178,16 +175,15 @@ pub async fn materialize_replay_dispatch<S: SeesProjectRows, M: AccessMode>(
 
     debug!(
         replay_count = output.len(),
-        "scheduler.dispatch: materialized replay PFRs for dispatch"
+        "dispatcher.dispatch: materialized replay PFRs for dispatch"
     );
     Ok(output)
 }
 
-/// Project the minted FRs into the denormalized `PhysicalFunctionRunToExecute`
-/// shape the worker-yaml builder consumes. One round-trip via the shared
-/// dispatch projection (patch-aware COALESCE for patch fvids).
+/// The minted runs as `PhysicalFunctionRunToExecute`, the shape their worker
+/// messages are built from.
 #[instrument(
-    name = "scheduler.enrich_minted_dispatch",
+    name = "dispatcher.enrich_minted_dispatch",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
@@ -204,19 +200,15 @@ pub async fn enrich_minted_dispatch<S: SeesProjectRows, M: AccessMode>(
     Ok(result)
 }
 
-/// Extract the LFR ids from the minted dispatch set so the requested
-/// status flip can update_chunked across them.
 pub fn lfr_ids_from_minted_dispatch(
     minted: &[MintedDispatch],
 ) -> Result<Vec<LogicalFunctionRunId>, TdError> {
     Ok(minted.iter().map(|m| m.lfr.id.clone()).collect())
 }
 
-/// Extract the PFR ids from the successfully dispatched workers so the
-/// `Requested → Dispatched` status flip only covers runs whose start message
-/// was enqueued; a skipped run's PFR stays `Requested` (with no WorkerDB) and
-/// is re-picked by the replay-side readiness next tick. Used by both initial
-/// and replay pipelines after WorkerDB insert.
+/// The runs that got a worker, the only ones to flip `Requested → Dispatched`:
+/// a parked run stays `Requested` with no worker, and the next pass picks it
+/// up again.
 pub fn pfr_ids_from_dispatched_workers(
     workers: &[WorkerInsertDB],
 ) -> Result<Vec<PhysicalFunctionRunId>, TdError> {
@@ -226,13 +218,8 @@ pub fn pfr_ids_from_dispatched_workers(
         .collect())
 }
 
-// The argument list is the full dependency set of the request build:
-// each `Ref<T>` / `MutRef<T>` is extracted from the layer context by type.
-// Bundling them into a struct would just rebuild the same 7 extractions
-// behind one layer of indirection without simplifying the call site.
-#[allow(clippy::too_many_arguments)]
-/// Queue puts reach the orchestrator's API, so they are collected while the
-/// connection is open and enqueued once it is released.
+/// Queue puts reach the orchestrator's API, so a step collects them inside its
+/// transaction and puts them once it commits.
 pub type WorkerMessages = Vec<(String, OrchestratorMessagePayload<serde_yaml::Value>)>;
 
 /// A failed put leaves the run `Dispatched` with no callback, or the trigger
@@ -242,7 +229,7 @@ pub async fn put_worker_messages(bridge: &BridgeProviderHandle, messages: Worker
         if let Err(e) = bridge.message_queue().put(id.clone(), payload).await {
             warn!(
                 worker_id = %id,
-                "request: worker message put failed after commit; \
+                "dispatcher.dispatch: worker message put failed after commit; \
                  recovery will re-dispatch or recreate it: {e:#?}"
             );
         }
@@ -250,15 +237,12 @@ pub async fn put_worker_messages(bridge: &BridgeProviderHandle, messages: Worker
 }
 
 #[instrument(
-    name = "scheduler.create_function_runner_workers",
+    name = "dispatcher.start_function_runner_workers",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
 )]
-pub async fn create_locked_function_runner_workers_start_request<
-    S: SeesProjectRows,
-    M: AccessMode,
->(
+pub async fn start_function_runner_workers<S: SeesProjectRows, M: AccessMode>(
     orchestrator: Orchestrator,
     storage: &Storage,
     internal_api: &InternalApi,
@@ -267,10 +251,6 @@ pub async fn create_locked_function_runner_workers_start_request<
     physical_function_runs: &Vec<PhysicalFunctionRunToExecute>,
     messages: &mut WorkerMessages,
 ) -> Result<Vec<WorkerInsertDB>, TdError> {
-    // Supervisor resolves the message eagerly at the dispatch tick; the
-    // kubernetes path defers resolution to the resolve endpoint (the pod
-    // pulls its message), so it skips the tick-wide prefetch + build and
-    // ships a lean message carrying only a resolver callback.
     let prefetch = match orchestrator {
         Orchestrator::Supervisor => {
             Some(prefetch_dispatch(&mut *conn, physical_function_runs.as_slice(), at).await?)
@@ -283,18 +263,13 @@ pub async fn create_locked_function_runner_workers_start_request<
         let result = async {
             let worker_id = WorkerId::new();
 
-            // Responder: where the worker POSTs its status back (both paths).
             let responder = internal_api.function_run_responder(&f.id, &worker_id)?;
 
-            // The message kind differs by orchestrator: supervisor ships a flat
-            // request carrying the fully-resolved Function context; kubernetes
-            // ships a per-action FunctionRequest carrying the decorator + resolver,
-            // resolved later via the endpoint.
             let payload = match prefetch.as_ref() {
                 Some(prefetch) => {
-                    let function_input_v2 =
-                        build_function_v2(&mut *conn, storage, f, prefetch).await?;
-                    let function_input = WorkerInput::Function(Box::new(function_input_v2));
+                    let function_input =
+                        build_function_input(&mut *conn, storage, f, prefetch).await?;
+                    let function_input = WorkerInput::Function(Box::new(function_input));
                     let context = serde_yaml::to_value(&function_input).map_err(|e| {
                         api_error!(
                             ApiError::InternalError,
@@ -335,8 +310,7 @@ pub async fn create_locked_function_runner_workers_start_request<
                 }
             };
 
-            // Create worker message. The worker inherits the function-run's
-            // project so its callbacks land in the right RLS scope.
+            // The worker takes the run's project, which scopes its callbacks.
             let message = WorkerInsertDB {
                 id: worker_id,
                 collection_id: f.collection_id,
@@ -375,7 +349,7 @@ pub async fn create_locked_function_runner_workers_start_request<
     if !results.is_empty() {
         debug!(
             dispatched_count = results.len(),
-            "scheduler.request_tick: dispatched {} worker(s)",
+            "dispatcher.dispatch: dispatched {} worker(s)",
             results.len()
         );
     }

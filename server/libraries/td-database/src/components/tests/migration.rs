@@ -331,7 +331,7 @@ async fn assert_destructive_delta_clears_standing_views(new_db: impl AsyncFn() -
 }
 
 /// Two upgraders racing the same fresh schema never reach a raw DDL error.
-/// Whether they overlap at all is up to the scheduler, so the guard is on the
+/// Whether they overlap at all is up to the dispatcher, so the guard is on the
 /// failure mode, not on a loser existing.
 #[td_test::domain("apiserver_postgres_internals")]
 #[tokio::test]

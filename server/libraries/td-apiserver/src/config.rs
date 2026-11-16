@@ -18,8 +18,8 @@ use td_database::components::propagate_server_target;
 use td_database::config::{ComponentConfig, DatabaseComponents};
 use td_error::{TdError, td_error};
 use td_execution::{
-    DispatchGrace, MaxCompletionTime, MaxFunctionsPerTick, MaxPreRunningTime, MaxRecoveriesPerTick,
-    MaxRunningTime, RecoveryTickTimeout, SchedulerCheckFrequency, SchedulerTickTimeout,
+    CheckFrequency, DispatchGrace, DispatcherTickTimeout, MaxCompletionTime, MaxFunctionsPerTick,
+    MaxPreRunningTime, MaxRecoveriesPerTick, MaxRunningTime, RecoveryTickTimeout,
     StuckRequestedTimeout, TransactionBy,
 };
 use td_objects::types::addresses::{
@@ -82,13 +82,13 @@ pub struct Config {
     pub service_tokens: ServiceTokenConfig,
     pub request_timeout: i64, // in seconds
     #[serde(default)]
-    pub check_frequency: SchedulerCheckFrequency,
+    pub check_frequency: CheckFrequency,
     #[serde(default)]
     pub stuck_requested_timeout: StuckRequestedTimeout,
     #[serde(default)]
     pub max_functions_per_tick: MaxFunctionsPerTick,
     #[serde(default)]
-    pub tick_timeout: SchedulerTickTimeout,
+    pub tick_timeout: DispatcherTickTimeout,
     #[serde(default)]
     pub recovery_tick_timeout: RecoveryTickTimeout,
     #[serde(default)]
@@ -173,10 +173,10 @@ impl Default for Config {
             jwt: JwtConfig::default(),
             service_tokens: ServiceTokenConfig::default(),
             request_timeout: 60,
-            check_frequency: SchedulerCheckFrequency::default(),
+            check_frequency: CheckFrequency::default(),
             stuck_requested_timeout: StuckRequestedTimeout::default(),
             max_functions_per_tick: MaxFunctionsPerTick::default(),
-            tick_timeout: SchedulerTickTimeout::default(),
+            tick_timeout: DispatcherTickTimeout::default(),
             recovery_tick_timeout: RecoveryTickTimeout::default(),
             dispatch_grace: DispatchGrace::default(),
             max_pre_running_time: MaxPreRunningTime::default(),
@@ -262,19 +262,19 @@ pub struct Params {
     /// Request timeout in seconds
     request_timeout: Option<i64>,
     #[clap(long)]
-    /// Failover polling interval in seconds for the scheduler loops
+    /// Failover polling interval in seconds for the dispatcher loops
     check_frequency: Option<i64>,
     #[clap(long)]
     /// Seconds a dispatched function run may go without a worker callback
-    /// before the scheduler auto-recovers it; `<= 0` falls back to the
+    /// before recovery takes it over; `<= 0` falls back to the
     /// default (the sweep cannot be disabled)
     stuck_requested_timeout: Option<i64>,
     #[clap(long)]
-    /// Maximum function runs dispatched per scheduler tick; `<= 0` falls
+    /// Maximum function runs dispatched per project pass; `<= 0` falls
     /// back to the default
     max_functions_per_tick: Option<i64>,
     #[clap(long)]
-    /// Seconds a scheduler tick may run before it is cancelled and retried;
+    /// Seconds a dispatcher pass may run before it is cancelled and retried;
     /// `<= 0` falls back to the default
     tick_timeout: Option<i64>,
     #[clap(long)]
@@ -367,7 +367,7 @@ impl Params {
             request_timeout: self.request_timeout.unwrap_or(config.request_timeout),
             check_frequency: self
                 .check_frequency
-                .map(SchedulerCheckFrequency::from_secs)
+                .map(CheckFrequency::from_secs)
                 .unwrap_or(config.check_frequency),
             stuck_requested_timeout: self
                 .stuck_requested_timeout
@@ -379,7 +379,7 @@ impl Params {
                 .unwrap_or(config.max_functions_per_tick),
             tick_timeout: self
                 .tick_timeout
-                .map(SchedulerTickTimeout::from_secs)
+                .map(DispatcherTickTimeout::from_secs)
                 .unwrap_or(config.tick_timeout),
             recovery_tick_timeout: self
                 .recovery_tick_timeout

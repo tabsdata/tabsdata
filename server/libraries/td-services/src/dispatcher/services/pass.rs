@@ -2,23 +2,20 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
+use crate::dispatcher::stats;
+use crate::dispatcher::workers::{
+    WorkerMessages, enrich_minted_dispatch, fetch_lfr_to_dispatch, fetch_pfrs_to_dispatch,
+    lfr_ids_from_minted_dispatch, materialize_replay_dispatch, pfr_ids_from_dispatched_workers,
+    put_worker_messages, start_cron_trigger_workers, start_function_runner_workers,
+    start_stage_trigger_workers, stop_cron_trigger_workers, stop_stage_trigger_workers,
+    stop_worker_update,
+};
 use crate::execution::cancellation::{cancel_runs, stop_function_workers};
 use crate::execution::release::release_unblocked;
 use crate::execution::settlement::settle_transactions;
 use crate::internal_api::InternalApi;
 use crate::logical::dispatch_mint::mint_function_runs_on_dispatch;
 use crate::project::active::active_project_ids;
-use crate::scheduler::request::{
-    WorkerMessages, create_locked_cron_trigger_workers_start_request,
-    create_locked_cron_trigger_workers_stop_request,
-    create_locked_function_runner_workers_start_request,
-    create_locked_stage_trigger_workers_start_request,
-    create_locked_stage_trigger_workers_stop_request, enrich_minted_dispatch,
-    fetch_lfr_to_dispatch, fetch_pfrs_to_dispatch, lfr_ids_from_minted_dispatch,
-    materialize_replay_dispatch, pfr_ids_from_dispatched_workers, put_worker_messages,
-    stop_worker_update,
-};
-use crate::scheduler::stats;
 use futures_util::FutureExt;
 use std::future::Future;
 use std::time::Instant;
@@ -31,7 +28,7 @@ use td_database::access::{
 use td_database::domain::{Apiserver, DomainConnection};
 use td_database::pool::SystemPool;
 use td_error::TdError;
-use td_execution::{Concerns, ProjectWakes, SchedulerConfig};
+use td_execution::{Concerns, DispatcherConfig, ProjectWakes};
 use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::project::ProjectDB;
 use td_objects::dxo::worker::{WorkerDB, WorkerDBWithNames, WorkerUpdateDB};
@@ -55,7 +52,7 @@ async fn sweep(
     db: DbPool<AcrossProjects, SystemPool>,
     _request: (),
 ) -> Result<(), TdError> {
-    let grant = Grant::asserted("scheduler sweep");
+    let grant = Grant::asserted("dispatcher sweep");
     let live = active_project_ids(&db, grant).await?;
     let draining = {
         let mut conn = db.read().await?;
@@ -74,17 +71,17 @@ async fn pass(
     storage: Ctx<Storage>,
     bridge: Ctx<BridgeProviderHandle>,
     internal_api: Ctx<InternalApi>,
-    config: Ctx<SchedulerConfig>,
+    config: Ctx<DispatcherConfig>,
     db: DbPool<AcrossProjects, SystemPool>,
     request: ProjectPass,
 ) -> Result<Concerns, TdError> {
-    let grant = Grant::asserted("scheduler pass");
+    let grant = Grant::asserted("dispatcher pass");
     let ProjectPass { project, concerns } = request;
     let live: Option<ProjectDB> = {
         let mut conn = db.read().await?;
         conn.get(grant).scd2().fetch_optional(&project).await?
     };
-    let pass = ProjectTick {
+    let pass = PassSteps {
         project: &project,
         storage: &storage,
         bridge: &bridge,
@@ -103,17 +100,17 @@ async fn pass(
 /// that unit's own instant, and sends its worker messages once it commits:
 /// housekeeping first, so dispatch reads what it decided, then each dispatch
 /// path. A step that fails rolls back alone and the rest go on.
-struct ProjectTick<'a> {
+struct PassSteps<'a> {
     project: &'a ProjectId,
     storage: &'a Storage,
     bridge: &'a BridgeProviderHandle,
     internal_api: &'a InternalApi,
-    config: &'a SchedulerConfig,
+    config: &'a DispatcherConfig,
     db: DbPool<InProject, SystemPool>,
     grant: Grant,
 }
 
-impl ProjectTick<'_> {
+impl PassSteps<'_> {
     async fn run(&self, concerns: Concerns) -> Concerns {
         stats::pass_ran();
         let mut again = Concerns::NONE;
@@ -206,7 +203,7 @@ impl ProjectTick<'_> {
                 project_id = %self.project,
                 step,
                 elapsed_us = elapsed.as_micros() as u64,
-                "scheduler.pass: step done"
+                "dispatcher.pass: step done"
             );
             stats::step_took(step, elapsed);
             self.left(owed, step, outcome)
@@ -218,18 +215,18 @@ impl ProjectTick<'_> {
         match outcome {
             Ok(false) => Concerns::NONE,
             Ok(true) => {
-                debug!(project_id = %project, step, "scheduler.pass: capped, running again");
+                debug!(project_id = %project, step, "dispatcher.pass: capped, running again");
                 owed
             }
             Err(e) if conflicted(&e) => {
-                debug!(project_id = %project, step, "scheduler.pass: step conflicted: {e}");
+                debug!(project_id = %project, step, "dispatcher.pass: step conflicted: {e}");
                 owed
             }
             Err(e) => {
                 error!(
                     project_id = %project,
                     step,
-                    "scheduler.pass: step failed, continuing with the rest: {e:?}"
+                    "dispatcher.pass: step failed, continuing with the rest: {e:?}"
                 );
                 stats::step_failed(step);
                 Concerns::NONE
@@ -298,7 +295,7 @@ impl ProjectTick<'_> {
                         error!(
                             lfr_id = %parked.item.id,
                             error = ?parked.error,
-                            "scheduler.dispatch: cannot mint the run's attempt, cancelling the run"
+                            "dispatcher.dispatch: cannot mint the run's attempt, cancelling the run"
                         );
                         parked.item.clone()
                     })
@@ -308,7 +305,7 @@ impl ProjectTick<'_> {
             }
             let minted = dispatch.minted;
             let enriched = enrich_minted_dispatch(conn, &minted).await?;
-            let workers = create_locked_function_runner_workers_start_request(
+            let workers = start_function_runner_workers(
                 self.bridge.orchestrator(),
                 self.storage,
                 self.internal_api,
@@ -350,7 +347,7 @@ impl ProjectTick<'_> {
             let replay_pfrs = fetch_pfrs_to_dispatch(conn, self.config, &mut filled).await?;
             let minted = materialize_replay_dispatch(conn, &replay_pfrs).await?;
             let enriched = enrich_minted_dispatch(conn, &minted).await?;
-            let workers = create_locked_function_runner_workers_start_request(
+            let workers = start_function_runner_workers(
                 self.bridge.orchestrator(),
                 self.storage,
                 self.internal_api,
@@ -411,7 +408,7 @@ impl ProjectTick<'_> {
                 WorkerDB::triggers_to_schedule(WorkerType::CronTrigger),
             )
             .await?;
-            let to_start = create_locked_cron_trigger_workers_start_request(
+            let to_start = start_cron_trigger_workers(
                 orchestrator,
                 self.internal_api,
                 to_start,
@@ -449,7 +446,7 @@ impl ProjectTick<'_> {
                 WorkerDB::triggers_to_schedule(WorkerType::StageTrigger),
             )
             .await?;
-            let to_start = create_locked_stage_trigger_workers_start_request(
+            let to_start = start_stage_trigger_workers(
                 orchestrator,
                 self.storage,
                 self.internal_api,
@@ -479,10 +476,8 @@ async fn stop_triggers(
 ) -> Result<(), TdError> {
     let to_stop = trigger_workers(conn, WorkerDB::triggers_to_stop(worker_type)).await?;
     let to_stop = match worker_type {
-        WorkerType::StageTrigger => {
-            create_locked_stage_trigger_workers_stop_request(orchestrator, to_stop, messages)?
-        }
-        _ => create_locked_cron_trigger_workers_stop_request(orchestrator, to_stop, messages)?,
+        WorkerType::StageTrigger => stop_stage_trigger_workers(orchestrator, to_stop, messages)?,
+        _ => stop_cron_trigger_workers(orchestrator, to_stop, messages)?,
     };
     update_worker_statuses(conn, orchestrator, at, &to_stop, true).await
 }
@@ -503,8 +498,7 @@ async fn trigger_workers(
     Ok(workers)
 }
 
-/// Flip the trigger workers' status: Requested, or the orchestrator-specific
-/// stop status.
+/// Flip the trigger workers' status: Requested, or their stop status.
 async fn update_worker_statuses(
     conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
     orchestrator: Orchestrator,
@@ -526,7 +520,7 @@ async fn update_worker_statuses(
 mod tests {
     use super::*;
     use crate::Services;
-    use crate::scheduler::test_wiring::{dispatch_services, sending_to};
+    use crate::dispatcher::test_wiring::{dispatch_services, sending_to};
     use http::Method;
     use std::collections::HashSet;
     use std::str::FromStr;
@@ -632,7 +626,7 @@ mod tests {
         let service = dispatch_services(&db);
         let execution = service.execute_function(request).await?.data;
 
-        let (context, sent) = supervisor_scheduler_context(&db);
+        let (context, sent) = supervisor_dispatcher_context(&db);
         context.clone().tick().await?;
 
         let created_message = sent.messages();
@@ -791,7 +785,7 @@ mod tests {
     }
 
     /// End-to-end: seed a sticky-Committed LFR + its initial FR/LTDV rows,
-    /// call the replay service to mint a new PFR, then run the request tick
+    /// call the replay service to mint a new PFR, then run a tick
     /// and verify it dispatches a worker message for the fresh PFR.
     /// LFR.status must remain Committed; PFR count must be two.
     #[td_test::test(db)]
@@ -874,7 +868,7 @@ mod tests {
             .await?;
         assert_eq!(frs.len(), 2);
 
-        let (context, sent) = supervisor_scheduler_context(&db);
+        let (context, sent) = supervisor_dispatcher_context(&db);
         context.clone().tick().await?;
 
         let messages = sent.messages();
@@ -940,9 +934,8 @@ mod tests {
         Ok(())
     }
 
-    /// In kubernetes mode the request path emits the per-action
-    /// `FunctionRequest::Start` kind (not the flat request), carrying the
-    /// decorator + resolver, with no pre-resolved context.
+    /// A function run's start message is a `FunctionRequest::Start` carrying
+    /// the decorator and the resolver, with no resolved input.
     #[td_test::test(db)]
     async fn test_schedule_request_kubernetes(db: TdPool) -> Result<(), TdError> {
         let p = db.seed().test_project().await?;
@@ -998,7 +991,7 @@ mod tests {
             .in_project(p.project_id);
         dispatch_services(&db).execute_function(request).await?;
 
-        let (context, sent) = kubernetes_scheduler_context(&db);
+        let (context, sent) = kubernetes_dispatcher_context(&db);
         context.clone().tick().await?;
 
         let created = sent.messages();
@@ -1110,7 +1103,7 @@ mod tests {
             )
             .await?;
 
-        let (context, sent) = kubernetes_scheduler_context(&db);
+        let (context, sent) = kubernetes_dispatcher_context(&db);
         context.clone().tick().await?;
 
         assert!(sent.messages().is_empty());
@@ -1129,10 +1122,9 @@ mod tests {
         Ok(())
     }
 
-    /// Work ready in two projects dispatches in the same tick. The tick is a
-    /// loop over projects now — each with its own transaction and its own write
-    /// lock — so a bug that ticked only the first would strand the second
-    /// forever, and every single-project test above would still pass.
+    /// Work ready in two projects dispatches in the same tick: each project
+    /// runs its own pass, so a bug that ran only the first would strand the
+    /// second while every single-project test above still passes.
     #[td_test::test(db)]
     async fn test_tick_dispatches_every_project(db: TdPool) -> Result<(), TdError> {
         let mut executions = Vec::new();
@@ -1195,7 +1187,7 @@ mod tests {
             executions.push(dispatch_services(&db).execute_function(request).await?.data);
         }
 
-        let (context, sent) = kubernetes_scheduler_context(&db);
+        let (context, sent) = kubernetes_dispatcher_context(&db);
         context.clone().tick().await?;
 
         assert_eq!(
@@ -1213,9 +1205,8 @@ mod tests {
         Ok(())
     }
 
-    /// `Services` wired to the kubernetes orchestrator with an
-    /// in-memory queue (the file queue only accepts flat request messages).
-    fn kubernetes_scheduler_context(db: &TdPool) -> (Services, InMemoryOrchestratorMessageQueue) {
+    /// `Services` on the kubernetes orchestrator, sending to an in-memory queue.
+    fn kubernetes_dispatcher_context(db: &TdPool) -> (Services, InMemoryOrchestratorMessageQueue) {
         sending_to(
             dispatch_services(db),
             TestBridgeProvider::default().with_orchestrator(Orchestrator::Kubernetes),
@@ -1223,11 +1214,11 @@ mod tests {
     }
 
     /// The default orchestrator's `Services`, with the queue its messages go to.
-    fn supervisor_scheduler_context(db: &TdPool) -> (Services, InMemoryOrchestratorMessageQueue) {
+    fn supervisor_dispatcher_context(db: &TdPool) -> (Services, InMemoryOrchestratorMessageQueue) {
         sending_to(dispatch_services(db), TestBridgeProvider::default())
     }
 
-    fn kubernetes_scheduler_context_with_queue(
+    fn kubernetes_dispatcher_context_with_queue(
         db: &TdPool,
         queue: impl OrchestratorMessageQueue + 'static,
     ) -> Services {
@@ -1341,7 +1332,7 @@ mod tests {
     }
 
     /// Seed a collection + function and a worker of `worker_type` in
-    /// `worker_status`, then run the request tick against the kubernetes
+    /// `worker_status`, then run a tick on the kubernetes
     /// orchestrator with an in-memory queue. Returns the single enqueued
     /// message plus the seeded worker.
     async fn schedule_trigger_kubernetes(
@@ -1362,7 +1353,7 @@ mod tests {
             seed_trigger_worker(db, project_id, collection_name, worker_type, worker_status)
                 .await?;
 
-        let (context, sent) = kubernetes_scheduler_context(db);
+        let (context, sent) = kubernetes_dispatcher_context(db);
         context.clone().tick().await?;
 
         let mut created = sent.messages();
@@ -1371,10 +1362,10 @@ mod tests {
         Ok((message.payload, message.id, worker))
     }
 
-    /// Stop messages are enqueued post-commit: a poisoned put neither aborts
-    /// the tick nor holds back the remaining puts, so both rows commit
-    /// `Stopped` (the kubernetes stop is synchronous) while only the healthy
-    /// message reaches the queue. The pod the lost put leaves is recovery's job.
+    /// Stop messages are put after commit: a poisoned put neither aborts the
+    /// tick nor holds back the remaining puts, so both rows commit `Stopped`
+    /// while only the healthy message reaches the queue. The pod the lost put
+    /// leaves is recovery's job.
     #[td_test::test(db)]
     async fn test_stop_stage_trigger_put_failure_does_not_abort_tick_kubernetes(
         db: TdPool,
@@ -1399,7 +1390,7 @@ mod tests {
 
         let queue = FailPutQueue::failing_ids([poisoned.id.to_string()]);
         let sent = queue.inner.clone();
-        let context = kubernetes_scheduler_context_with_queue(&db, queue);
+        let context = kubernetes_dispatcher_context_with_queue(&db, queue);
         context.clone().tick().await?;
 
         for id in [&poisoned.id, &healthy.id] {
@@ -1414,9 +1405,6 @@ mod tests {
         Ok(())
     }
 
-    /// The supervisor stop is asynchronous: the row waits in `StopRequested`
-    /// for the exiting worker's callback (unlike the kubernetes synchronous
-    /// stop, which lands in `Stopped`).
     #[td_test::test(db)]
     async fn test_stop_stage_trigger_supervisor_awaits_callback(db: TdPool) -> Result<(), TdError> {
         let p = db.seed().test_project().await?;
@@ -1438,12 +1426,11 @@ mod tests {
         Ok(())
     }
 
-    /// Worker-message puts run post-commit, so a failing put neither aborts
-    /// the tick nor loses the run: its rows are already committed (PFR
-    /// `Dispatched`, a WorkerDB) — there is just no pod, so no
-    /// callback ever arrives and the stuck-dispatched sweep re-dispatches
-    /// the run under a fresh worker id. A failing put must not stop the
-    /// remaining puts either.
+    /// Worker-message puts run after commit, so a failing put neither aborts
+    /// the tick nor loses the run: its PFR is `Dispatched` with a worker but no
+    /// pod, so no callback arrives; recovery fails the attempt and the next
+    /// tick dispatches a new one. A failing put must not stop the other puts
+    /// either.
     #[td_test::test(db)]
     async fn test_function_dispatch_put_failure_recovered_by_sweep_kubernetes(
         db: TdPool,
@@ -1513,7 +1500,7 @@ mod tests {
         // other run's put goes through, and BOTH runs' rows are committed.
         let queue = FailPutQueue::failing_first(1);
         let sent = queue.inner.clone();
-        let context = kubernetes_scheduler_context_with_queue(&db, queue);
+        let context = kubernetes_dispatcher_context_with_queue(&db, queue);
         context.clone().tick().await?;
         let created = sent.messages();
         assert_eq!(created.len(), 1);
@@ -1532,20 +1519,19 @@ mod tests {
 
         // The run with the lost put is NOT re-picked by the readiness
         // queries (its WorkerDB exists): a normal tick dispatches nothing.
-        let (context, sent) = kubernetes_scheduler_context(&db);
+        let (context, sent) = kubernetes_dispatcher_context(&db);
         context.clone().tick().await?;
         assert!(sent.messages().is_empty());
 
-        // The stuck-dispatched sweep (recovery tick) is the recovery path:
-        // it fails the pod-less attempts; the next request tick
-        // re-dispatches fresh ones.
+        // Recovery fails the pod-less attempts; the next tick dispatches new
+        // ones.
         let mut recovery = Services::with_defaults(db.clone());
         recovery.recovery_config = Ctx::new(RecoveryConfig {
             stuck_requested_timeout: StuckRequestedTimeout(Duration::ZERO),
             ..RecoveryConfig::default()
         });
         recovery.recovery(()).await?;
-        let (context, sent) = kubernetes_scheduler_context(&db);
+        let (context, sent) = kubernetes_dispatcher_context(&db);
         context.clone().tick().await?;
         for execution in &executions {
             let pfrs: Vec<PhysicalFunctionRunDB> = db
@@ -1627,10 +1613,10 @@ mod tests {
             executions.push(execution);
         }
 
-        let (mut context, sent) = kubernetes_scheduler_context(&db);
-        context.scheduler_config = Ctx::new(SchedulerConfig {
+        let (mut context, sent) = kubernetes_dispatcher_context(&db);
+        context.dispatcher_config = Ctx::new(DispatcherConfig {
             max_functions_per_tick: MaxFunctionsPerTick(1),
-            ..SchedulerConfig::default()
+            ..DispatcherConfig::default()
         });
         context.tick().await?;
         assert_eq!(sent.messages().len(), 1);
@@ -1677,7 +1663,7 @@ mod tests {
         Ok(())
     }
 
-    /// Kubernetes stage-trigger start: lean `StageTriggerRequest::Start`
+    /// Kubernetes stage-trigger start: `StageTriggerRequest::Start`
     /// carrying the decorator, the resolver it fetches its `request.yaml`
     /// from, and the POST trigger + responder callbacks.
     #[td_test::test(db)]
@@ -1706,7 +1692,7 @@ mod tests {
         assert_http_post(&start.trigger);
         assert_http_post(&start.responder);
 
-        // The lean k8s message embeds no external locations; the pod fetches
+        // The message embeds no external locations; the pod fetches
         // its request.yaml from the resolver (a tokenized HTTP GET).
         let Callback::Http(resolver) = &start.resolver;
         assert_eq!(resolver.method, Method::GET);
@@ -1714,7 +1700,7 @@ mod tests {
         Ok(())
     }
 
-    /// Kubernetes stage-trigger stop: lean `StageTriggerRequest::Stop` keyed by
+    /// Kubernetes stage-trigger stop: `StageTriggerRequest::Stop` keyed by
     /// the worker id (so the gateway can derive the pod to delete).
     #[td_test::test(db)]
     async fn test_stop_stage_trigger_kubernetes(db: TdPool) -> Result<(), TdError> {
@@ -1740,7 +1726,7 @@ mod tests {
         Ok(())
     }
 
-    /// Kubernetes cron-trigger start: lean `CronRequest::Start` carrying the
+    /// Kubernetes cron-trigger start: `CronRequest::Start` carrying the
     /// POST trigger + responder and the worker-row identity (no fetch, no
     /// external locations).
     #[td_test::test(db)]
@@ -1774,7 +1760,7 @@ mod tests {
         Ok(())
     }
 
-    /// Kubernetes cron-trigger stop: lean `CronRequest::Stop` keyed by the
+    /// Kubernetes cron-trigger stop: `CronRequest::Stop` keyed by the
     /// worker id.
     #[td_test::test(db)]
     async fn test_stop_cron_trigger_kubernetes(db: TdPool) -> Result<(), TdError> {

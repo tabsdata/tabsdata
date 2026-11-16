@@ -7,9 +7,7 @@ use td_objects::dxo::worker_input::location::Location;
 use td_objects::types::basic::EnvPrefix;
 use td_storage::{SPath, Storage};
 
-/// Resolve `path` through `storage` and wrap it into the worker-facing
-/// `Location`, returning the `EnvPrefix` separately so callers can register
-/// it in their `get_states` set when needed.
+/// Resolves `path` through `storage` into the worker-facing `Location`.
 pub(crate) fn build_external_location(
     storage: &Storage,
     path: &SPath,

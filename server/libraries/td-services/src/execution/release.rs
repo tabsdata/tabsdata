@@ -3,7 +3,7 @@
 //
 
 //! Releasing runs held on hold. A run is on hold only while an upstream run is
-//! Failed or on hold; once none is, it goes back to the scheduler. A replay
+//! Failed or on hold; once none is, it goes back to the dispatcher. A replay
 //! that heals a failed run releases its readers at once, and the project's
 //! pass releases whatever any other path left held.
 

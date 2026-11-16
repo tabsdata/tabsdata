@@ -2,11 +2,11 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! A project deleted right after its last collection, before the scheduler
+//! A project deleted right after its last collection, before the dispatcher
 //! ended that collection's runs and stopped its triggers.
 
 use crate::Services;
-use crate::scheduler::test_wiring::{dispatch_services, sending_to};
+use crate::dispatcher::test_wiring::{dispatch_services, sending_to};
 use crate::tests::fixtures::register;
 use std::str::FromStr;
 use td_bridge::Orchestrator;

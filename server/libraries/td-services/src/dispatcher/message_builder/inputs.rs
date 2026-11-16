@@ -32,13 +32,10 @@ use td_queries::Queries;
 use td_storage::Storage;
 use td_storage::location::StorageLocation;
 
-/// Tick-wide batches the per-FR input/output build reads from: the LFR
-/// index (for `(execution_id, function_id) → LFR`), output PTDVs, LFR
-/// input rows, and the input TDVs current at `at`.
-///
-/// Resolved once per dispatch (a batch for the supervisor request stage,
-/// a batch-of-one for the resolve endpoint) so the per-FR loop is pure
-/// map lookups except for the cold dep-fallback / has-data-chase paths.
+/// What building runs' inputs and outputs reads, fetched once for all of them:
+/// each run's LFR, its output PTDVs, the LFR input rows and the input TDVs
+/// current at `at`. Building a run then only looks these up, except on the
+/// dep-fallback and has-data-chase paths.
 pub(crate) struct DispatchPrefetch {
     lfr_by_fr_key: HashMap<ExecutionId, HashMap<FunctionId, LogicalFunctionRunDB>>,
     output_tables_by_fr: HashMap<PhysicalFunctionRunId, Vec<PhysicalTableDataVersionDBWithNames>>,
@@ -67,7 +64,6 @@ impl DispatchPrefetch {
     }
 }
 
-/// Pre-fetch the tick-wide batches the per-FR builder reads from.
 pub(crate) async fn prefetch_dispatch<S: SeesProjectRows, M: AccessMode>(
     conn: &mut DomainConnection<Apiserver, S, M>,
     physical_function_runs: &[PhysicalFunctionRunToExecute],

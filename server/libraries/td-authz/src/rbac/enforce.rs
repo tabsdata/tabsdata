@@ -403,7 +403,7 @@ impl<S: RbacSource> VisibleProjectsResolver<S> {
 /// | [`projects_with`](Self::projects_with) | narrow a cross-project read to where the requester satisfies `R` | `projects_with::<` |
 /// | [`none`](Self::none) | this connection carries NO entity check | `.none(` |
 ///
-/// Where no requester exists at all (credential verification, scheduler
+/// Where no requester exists at all (credential verification, dispatcher
 /// ticks, unauthenticated probes) the service claims a grant directly with
 /// [`Grant::asserted`] and its reason.
 impl SqlRbacSource {

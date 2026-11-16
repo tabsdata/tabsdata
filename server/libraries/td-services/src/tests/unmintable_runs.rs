@@ -6,7 +6,7 @@
 //! dispatch step, and the project's other runs still dispatch.
 
 use crate::Services;
-use crate::scheduler::test_wiring::dispatch_services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use sqlx::PgConnection;
 use std::str::FromStr;
 use std::sync::Arc;

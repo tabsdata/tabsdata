@@ -15,8 +15,8 @@ use td_execution::{Concerns, ProjectWakes};
 use td_objects::types::basic::ProjectId;
 use td_services::Services;
 use td_services::connection_catalog::ConnectionCatalog;
-use td_services::scheduler::services::ProjectPass;
-use td_services::scheduler::stats;
+use td_services::dispatcher::services::ProjectPass;
+use td_services::dispatcher::stats;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio::time::MissedTickBehavior;
@@ -25,7 +25,7 @@ use tracing::{Instrument, debug, error, info_span, warn};
 
 /// Runs one pass per runnable project, at most `slots` at once, and sweeps
 /// every project at the check frequency.
-pub struct FunctionRequester {
+pub struct WorkerDispatcher {
     services: Services,
     wakes: Ctx<ProjectWakes>,
     check_frequency: Duration,
@@ -33,20 +33,20 @@ pub struct FunctionRequester {
     slots: usize,
 }
 
-impl FunctionRequester {
+impl WorkerDispatcher {
     pub async fn new(services: &Services) -> Self {
-        FunctionRequester {
+        WorkerDispatcher {
             services: services.clone(),
             wakes: services.wakes.clone(),
-            check_frequency: services.scheduler_config.check_frequency.0,
-            budgets: PassBudgets::new(services.scheduler_config.tick_timeout.0),
+            check_frequency: services.dispatcher_config.check_frequency.0,
+            budgets: PassBudgets::new(services.dispatcher_config.tick_timeout.0),
             slots: pass_slots(services),
         }
     }
 
     async fn sweep(&self) {
         if let Err(e) = self.services.sweep(()).await {
-            error!("scheduler.sweep: failed: {e:#?}");
+            error!("dispatcher.sweep: failed: {e:#?}");
         }
     }
 
@@ -66,8 +66,8 @@ impl FunctionRequester {
     }
 }
 
-impl GroupTask for FunctionRequester {
-    const NAME: &'static str = "function_requester";
+impl GroupTask for WorkerDispatcher {
+    const NAME: &'static str = "worker_dispatcher";
 
     async fn run(self, shutdown: CancellationToken) -> Result<(), BoxError> {
         let slots = Arc::new(Semaphore::new(self.slots));
@@ -78,7 +78,7 @@ impl GroupTask for FunctionRequester {
             self.start_runnable(&slots, &mut passes);
             tokio::select! {
                 _ = shutdown.cancelled() => {
-                    debug!("scheduler: shutting down");
+                    debug!("dispatcher: shutting down");
                     break;
                 }
                 _ = self.wakes.runnable() => {}
@@ -91,7 +91,8 @@ impl GroupTask for FunctionRequester {
     }
 }
 
-/// Half the pass pool: callbacks, recovery and the probe dispatcher share it.
+/// Half the system pool's connections: callbacks, recovery and the probe
+/// dispatcher share the rest.
 fn pass_slots(services: &Services) -> usize {
     services
         .pools
@@ -109,15 +110,15 @@ async fn run_pass(
     let mut budget = budgets.take(&project);
     let pass = services
         .pass(ProjectPass { project, concerns })
-        .instrument(info_span!("scheduler.pass", project_id = %project));
+        .instrument(info_span!("dispatcher.pass", project_id = %project));
     let again = match budget.within(pass).await {
         Some(Ok(again)) => again.data,
         Some(Err(e)) => {
-            error!(project_id = %project, "scheduler.pass: failed: {e:#?}");
+            error!(project_id = %project, "dispatcher.pass: failed: {e:#?}");
             Concerns::NONE
         }
         None => {
-            warn!(project_id = %project, "scheduler.pass: timed out, running again");
+            warn!(project_id = %project, "dispatcher.pass: timed out, running again");
             stats::pass_timed_out();
             concerns
         }
@@ -201,7 +202,7 @@ impl TickBudget {
         let tick = self.tick;
         self.within(fut).map(move |outcome| match outcome {
             Some(result) => result.map_err(Into::into),
-            None => Err(format!("scheduler {tick} tick timed out").into()),
+            None => Err(format!("{tick} tick timed out").into()),
         })
     }
 
@@ -219,7 +220,7 @@ impl TickBudget {
                     tick,
                     elapsed_ms = elapsed.as_millis() as u64,
                     tick_timeout_ms = budget.as_millis() as u64,
-                    "slow scheduler tick"
+                    "slow tick"
                 );
             }
             self.settle(elapsed, timed_out);
@@ -228,14 +229,14 @@ impl TickBudget {
                     tick,
                     from_ms = budget.as_millis() as u64,
                     to_ms = self.current.as_millis() as u64,
-                    "scheduler tick budget raised"
+                    "tick budget raised"
                 );
             } else if self.current < budget {
                 debug!(
                     tick,
                     from_ms = budget.as_millis() as u64,
                     to_ms = self.current.as_millis() as u64,
-                    "scheduler tick budget lowered"
+                    "tick budget lowered"
                 );
             }
             result
@@ -257,8 +258,8 @@ impl ProbeDispatcher {
         ProbeDispatcher {
             services: services.clone(),
             catalog: services.connection_catalog.clone(),
-            check_frequency: services.scheduler_config.check_frequency.0,
-            budget: TickBudget::new("probe dispatch", services.scheduler_config.tick_timeout.0),
+            check_frequency: services.dispatcher_config.check_frequency.0,
+            budget: TickBudget::new("probe dispatch", services.dispatcher_config.tick_timeout.0),
         }
     }
 
@@ -343,7 +344,7 @@ mod tests {
             Ok::<_, BoxError>(())
         };
         let err = budget.run(slow()).await.unwrap_err();
-        assert_eq!(err.to_string(), "scheduler t tick timed out");
+        assert_eq!(err.to_string(), "t tick timed out");
         assert_eq!(budget.current(), Duration::from_secs(20));
         budget.run(slow()).await.unwrap();
         assert_eq!(budget.current(), Duration::from_secs(30));

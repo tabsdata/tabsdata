@@ -65,7 +65,7 @@ async fn replay_logical_function_run(
     })
     .await?;
 
-    // Wake the scheduler so the next tick fires immediately instead of
+    // Wake the dispatcher so the next tick fires immediately instead of
     // waiting for the periodic interval.
     wakes.wake(&project, Concerns::REPLAYS);
     Ok(response)
@@ -200,7 +200,7 @@ mod tests {
 
     /// Replay against a Committed LFR — happy path: a new
     /// PhysicalFunctionRunDB is minted under the same LFR and becomes its
-    /// current attempt, LFR.status stays Committed, and the scheduler picks
+    /// current attempt, LFR.status stays Committed, and the dispatcher picks
     /// the new PFR up via `PhysicalRuns::to_dispatch`.
     #[td_test::test(db)]
     async fn test_replay_committed_mints_new_fr(db: TdPool) -> Result<(), TdError> {

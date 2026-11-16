@@ -246,7 +246,7 @@ mod races;
 mod tests {
     use super::*;
     use crate::Services;
-    use crate::scheduler::test_wiring::{dispatch_services, sending_to};
+    use crate::dispatcher::test_wiring::{dispatch_services, sending_to};
     use std::str::FromStr;
     use std::time::Duration;
     use td_bridge::Orchestrator;
@@ -296,9 +296,9 @@ mod tests {
         )
     }
 
-    /// The recovery tick sweeps, then a request tick re-dispatches what it
-    /// recovered. Returns the queue the request tick sent its messages to.
-    async fn recovery_and_request_tick(
+    /// The recovery tick sweeps, then a dispatcher pass re-dispatches what it
+    /// recovered. Returns the queue the pass sent its messages to.
+    async fn recovery_and_dispatch(
         db: &TdPool,
         timeout: StuckRequestedTimeout,
     ) -> Result<InMemoryOrchestratorMessageQueue, TdError> {
@@ -308,8 +308,8 @@ mod tests {
             ..RecoveryConfig::default()
         });
         recovery.recovery(()).await?;
-        let (request, sent) = sending_to(dispatch_services(db), TestBridgeProvider::default());
-        request.tick().await?;
+        let (dispatcher, sent) = sending_to(dispatch_services(db), TestBridgeProvider::default());
+        dispatcher.tick().await?;
         Ok(sent)
     }
 
@@ -384,7 +384,7 @@ mod tests {
 
         // A freshly-dispatched run is well within the default timeout — the
         // sweep must not touch it.
-        let sent_fresh = recovery_and_request_tick(&db, StuckRequestedTimeout::default()).await?;
+        let sent_fresh = recovery_and_dispatch(&db, StuckRequestedTimeout::default()).await?;
         let pfr: PhysicalFunctionRunDB = db
             .timeline()
             .fetch_one::<PhysicalFunctionRunDB>(&pfr_old.id)
@@ -392,7 +392,7 @@ mod tests {
         assert_eq!(pfr.status, PhysicalFunctionRunStatus::Dispatched);
         assert!(sent_fresh.messages().is_empty());
 
-        let sent_2 = recovery_and_request_tick(&db, StuckRequestedTimeout(Duration::ZERO)).await?;
+        let sent_2 = recovery_and_dispatch(&db, StuckRequestedTimeout(Duration::ZERO)).await?;
 
         let pfr_failed: PhysicalFunctionRunDB = db
             .timeline()
@@ -512,7 +512,7 @@ mod tests {
         assert_eq!(pfr.status, PhysicalFunctionRunStatus::Dispatched);
         assert!(pfr.dispatched_on.is_some());
 
-        let sent_2 = recovery_and_request_tick(&db, StuckRequestedTimeout(Duration::ZERO)).await?;
+        let sent_2 = recovery_and_dispatch(&db, StuckRequestedTimeout(Duration::ZERO)).await?;
 
         let pfr: PhysicalFunctionRunDB = db
             .timeline()

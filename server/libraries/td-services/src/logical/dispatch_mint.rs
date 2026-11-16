@@ -10,9 +10,9 @@
 use td_database::access::LockInstant;
 use td_database::access::{Holds, InProject, ProjectLock};
 
+use crate::dispatcher::partial::{Parked, Partial};
 use crate::function::topology::{RunnableVersion, latest_patch_or_head_batch};
 use crate::logical::mint::{build_function_run, build_output_table_data_versions};
-use crate::scheduler::partial::{Parked, Partial};
 use std::collections::{HashMap, HashSet};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::{ApiError, TdError, api_error};
@@ -48,7 +48,7 @@ pub struct Dispatch {
 }
 
 #[instrument(
-    name = "scheduler.mint_function_runs_on_dispatch",
+    name = "dispatcher.mint_function_runs_on_dispatch",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
@@ -254,7 +254,7 @@ pub async fn mint_function_runs_on_dispatch(
     debug!(
         minted = output.len(),
         unmintable = unmintable.len(),
-        "scheduler.dispatch: minted FR + TDVs"
+        "dispatcher.dispatch: minted FR + TDVs"
     );
     Ok(Dispatch {
         minted: output,

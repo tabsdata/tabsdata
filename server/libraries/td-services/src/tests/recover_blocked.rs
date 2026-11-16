@@ -4,10 +4,10 @@
 
 //! A plan only reads Running while something in it can progress.
 
+use crate::dispatcher::test_wiring::dispatch_services;
 use crate::execution::update_status::tests::{
     TestExecution, TestFunction, TestTransaction, run_status_scenario,
 };
-use crate::scheduler::test_wiring::dispatch_services;
 use td_database::pool::TdPool;
 use td_error::TdError;
 use td_objects::dxo::crudl::RequestContext;

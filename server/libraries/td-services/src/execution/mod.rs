@@ -66,7 +66,7 @@ pub(crate) async fn trigger_gate(
 /// The full trigger flow shared by both trigger services, once
 /// [`trigger_gate`] let the trigger through: plan, and insert the execution +
 /// its transactions and (logical) function runs. Yields the
-/// `ExecutionResponse`; the caller commits and then notifies the scheduler of
+/// `ExecutionResponse`; the caller commits and then notifies the dispatcher of
 /// the new runs.
 ///
 /// The caller has already authorized `DevelopProject` on the request's project,

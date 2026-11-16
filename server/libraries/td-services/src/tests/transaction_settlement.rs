@@ -4,13 +4,13 @@
 
 //! A transaction publishes all its tables or none: Done runs beside a
 //! Canceled one are discarded, and an all-Done transaction commits, whichever
-//! path left it so. The scheduler tick settles what no event did.
+//! path left it so. The dispatcher tick settles what no event did.
 
 use crate::Services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use crate::execution::update_status::tests::{
     TestExecution, TestFunction, TestTransaction, run_status_scenario,
 };
-use crate::scheduler::test_wiring::dispatch_services;
 use crate::tests::late_callbacks::post_callback;
 use td_common::execution_status::WorkerCallbackStatus;
 use td_database::pool::TdPool;

@@ -594,7 +594,7 @@ const INDEX_CASES: &[IndexCase] = &[
     },
     IndexCase {
         index: "workers___enabled__worker_type__status__project_id__id___idx",
-        served_by: Path("scheduler: enabled trigger workers by type and status, across projects"),
+        served_by: Path("dispatcher: enabled trigger workers by type and status, across projects"),
     },
 ];
 

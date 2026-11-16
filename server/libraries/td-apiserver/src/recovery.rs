@@ -2,7 +2,7 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-use crate::scheduler::TickBudget;
+use crate::dispatcher::TickBudget;
 use std::time::Duration;
 use td_common::task_group::{BoxError, GroupTask};
 use td_services::Services;

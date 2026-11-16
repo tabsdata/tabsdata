@@ -585,7 +585,7 @@ conn.insert(&collection).await?;
 `Grant(())` has one constructor, so every mint is an auditable claim that
 authorization was decided outside the type system — td-authz's own vocabulary,
 plus the named paths with no requester to check (credential verification,
-scheduler ticks, unauthenticated probes).
+dispatcher ticks, unauthenticated probes).
 
 A write is lost unless it is committed — `GatedConnection` is `#[must_use]` and
 only a write mode has `commit`:

@@ -97,6 +97,6 @@ fn count(event: impl FnOnce(&mut Counts)) {
         reports_applied = c.reports_applied,
         reports_stale = c.reports_stale,
         cancelled_unmintable = c.cancelled_unmintable,
-        "scheduler.pass: summary"
+        "dispatcher.pass: summary"
     );
 }

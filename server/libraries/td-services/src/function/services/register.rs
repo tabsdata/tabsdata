@@ -72,7 +72,7 @@ async fn register_function(
     })
     .await?;
 
-    // Wake the scheduler so newly registered cron/stage workers start
+    // Wake the dispatcher so newly registered cron/stage workers start
     // immediately instead of at the next polling tick.
     wakes.wake(&project, Concerns::TRIGGERS);
 

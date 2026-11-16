@@ -733,7 +733,7 @@ output:
     }
 
     #[test]
-    fn test_function_input_v2_locations() -> Result<(), TdError> {
+    fn test_function_input_locations() -> Result<(), TdError> {
         let locations = vec![
             Location {
                 uri: Url::parse("file:///foo0").unwrap(),

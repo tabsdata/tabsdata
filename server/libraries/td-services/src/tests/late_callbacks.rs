@@ -7,10 +7,10 @@
 //! must not move any row of the run they belonged to.
 
 use crate::Services;
+use crate::dispatcher::test_wiring::dispatch_services;
 use crate::execution::update_status::tests::{
     TestExecution, TestFunction, TestTransaction, test_status_update,
 };
-use crate::scheduler::test_wiring::dispatch_services;
 use crate::tests::fixtures::register;
 use std::str::FromStr;
 use std::time::Duration;

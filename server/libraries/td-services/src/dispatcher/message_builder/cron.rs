@@ -7,10 +7,9 @@ use td_objects::dxo::worker::{WorkerDB, WorkerDBWithNames, WorkerInsertDB};
 use td_objects::dxo::worker_input::cron::{CronInfo, CronInput};
 use td_objects::types::basic::{AtTime, WorkerConfig};
 
-/// Build the lean k8s cron `request.yaml` from a cron-trigger worker:
-/// identity + the cron `config` (schedule), no `task` callback (the pod
-/// gets its trigger via env). Needs only the worker row -- no jwt, server
-/// addresses, or storage -- so the resolve endpoint can call it directly.
+/// A cron trigger's `request.yaml`, from the worker row alone: its identity
+/// and its cron `config`. It carries no `task`: the pod gets its trigger from
+/// its environment.
 pub(crate) fn build_cron_input(worker: WorkerDBWithNames) -> Result<CronInput, TdError> {
     let WorkerDBWithNames {
         base:

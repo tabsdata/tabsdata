@@ -2,9 +2,9 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
+use crate::dispatcher::partial::Partial;
+use crate::dispatcher::workers::function_runner::WorkerMessages;
 use crate::internal_api::InternalApi;
-use crate::scheduler::partial::Partial;
-use crate::scheduler::request::function_runner::WorkerMessages;
 use std::collections::HashMap;
 use td_bridge::messaging::{
     CronRequest, CronStartRequest, CronStopRequest, OrchestratorMessagePayload,
@@ -20,21 +20,17 @@ use td_objects::types::basic::{AtTime, WorkerConfig};
 use tracing::instrument;
 
 #[instrument(
-    name = "scheduler.create_cron_trigger_workers_start",
+    name = "dispatcher.start_cron_trigger_workers",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
 )]
-pub fn create_locked_cron_trigger_workers_start_request(
+pub fn start_cron_trigger_workers(
     orchestrator: Orchestrator,
     internal_api: &InternalApi,
     cron_trigger_workers: Vec<WorkerDBWithNames>,
     messages: &mut WorkerMessages,
 ) -> Result<Vec<WorkerDBWithNames>, TdError> {
-    // Supervisor resolves the full cron-trigger message eagerly here; the
-    // kubernetes path defers resolution to the gateway/pod and ships a lean
-    // request built entirely from the worker row. Both shapes are assembled
-    // from `WorkerDBWithNames` alone — no extra fetch.
     let kubernetes = matches!(orchestrator, Orchestrator::Kubernetes);
 
     let mut kept = Vec::with_capacity(cron_trigger_workers.len());
@@ -58,21 +54,16 @@ pub(crate) fn cron_trigger_start_message(
     let worker_id = cron_trigger_worker.id.to_string();
     let callback = internal_api.worker_responder(&cron_trigger_worker.id)?;
 
-    // Build trigger task (tokenized POST to the execute endpoint).
     let task = internal_api.function_version_execute(
         &cron_trigger_worker.function_version_id,
         HashMap::from([("content-type".to_string(), "application/json".to_string())]),
     )?;
 
     let payload = if kubernetes {
-        // Kubernetes: lean request built entirely from the worker
-        // row. The pod resolves its message from the resolver.
         let resolver = internal_api.worker_resolver(&cron_trigger_worker.id)?;
-        // The CronJob's schedule must be known when the gateway
-        // creates it, so the mask travels in the start request
-        // rather than being resolved in-pod later. It is not a
-        // worker row field: it is nested in the worker's serialized
-        // `CronTriggerConfig`, so deserialize it to reach the mask.
+        // The gateway needs the schedule to create the CronJob, so it travels
+        // in the start message, read from the worker's serialized
+        // `CronTriggerConfig`.
         let cron_config: CronTriggerConfig = cron_trigger_worker
             .base
             .base
@@ -116,8 +107,6 @@ pub(crate) fn cron_trigger_start_message(
             },
         ))
     } else {
-        // Supervisor: resolve the full message here.
-        // TODO ADD get_states to states
         let info = cron_trigger::Info {
             worker_id: cron_trigger_worker.id.clone(),
             collection_id: cron_trigger_worker.collection_id,
@@ -163,12 +152,12 @@ pub(crate) async fn put_cron_trigger_start(
 }
 
 #[instrument(
-    name = "scheduler.create_cron_trigger_workers_stop",
+    name = "dispatcher.stop_cron_trigger_workers",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
 )]
-pub fn create_locked_cron_trigger_workers_stop_request(
+pub fn stop_cron_trigger_workers(
     orchestrator: Orchestrator,
     cron_trigger_workers: Vec<WorkerDBWithNames>,
     messages: &mut WorkerMessages,
@@ -180,9 +169,8 @@ pub fn create_locked_cron_trigger_workers_stop_request(
         let message = (|| {
             let worker_id = cron_trigger_worker.id.to_string();
 
-            // Kubernetes ships a lean Stop keyed by the worker id (so the
-            // gateway can derive the pod to delete); supervisor ships a flat
-            // Stop on the file queue under a distinct message id.
+            // Keyed by the worker id, from which the gateway derives the
+            // workload to delete.
             let (message_id, payload) = if kubernetes {
                 (
                     worker_id,

@@ -23,7 +23,7 @@
 //! ### Canceled/Yanked-produced LTDVs disappear
 //!
 //! The planner pins the latest LTDV whatever its producer's status; the
-//! scheduler's readiness and initial-status queries judge what that status
+//! dispatcher's readiness and initial-status queries judge what that status
 //! means. A Canceled/Yanked *producer* produced no data, so its LTDV
 //! disappears: all reads go through `logical_table_data_versions__active`, so
 //! `Head(0)` falls back to the previous live version and a `Fixed` pin to

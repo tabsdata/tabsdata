@@ -102,7 +102,7 @@ pub async fn fetch_stale_dispatched_runs<S: SeesProjectRows, M: AccessMode>(
     debug!(
         stuck_count = stuck_lfrs.len(),
         abandoned_count = abandoned_pfr_ids.len(),
-        "scheduler.fetch_stale_dispatched_runs: stale Dispatched PFR(s) past timeout"
+        "recovery.fetch_stale_dispatched_runs: stale Dispatched PFR(s) past timeout"
     );
     Ok(StaleDispatchedRuns {
         stuck_lfrs,
@@ -113,7 +113,7 @@ pub async fn fetch_stale_dispatched_runs<S: SeesProjectRows, M: AccessMode>(
 /// Late callbacks from the failed attempts drop at the in-flight filter.
 /// Returns the stops for their workers.
 #[instrument(
-    name = "scheduler.fail_stale_abandoned_attempts",
+    name = "recovery.fail_stale_abandoned_attempts",
     skip_all,
     level = "debug",
     err(Debug, level = "debug")
@@ -132,7 +132,7 @@ pub async fn fail_stale_abandoned_attempts(
         .await?;
     debug!(
         failed_count = stale.abandoned_pfr_ids.len(),
-        "scheduler.fail_stale_abandoned_attempts: terminalized stale attempt(s)"
+        "recovery.fail_stale_abandoned_attempts: terminalized stale attempt(s)"
     );
     function_stops(conn, workers).await
 }
