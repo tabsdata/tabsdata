@@ -97,7 +97,6 @@ td-process = { workspace = true }
 
 ## Extensions
 
-te-database = { workspace = true }
 te-edition = { workspace = true }
 te-system = { workspace = true }
 

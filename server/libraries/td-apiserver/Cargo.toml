@@ -51,7 +51,6 @@ td-test = [
     "td-services/td-test",
     "td-storage/td-test",
     "te-apiserver/td-test",
-    "te-services/td-test",
 ]
 dummy = []
 mock-env = []
@@ -99,9 +98,6 @@ td-security = { workspace = true }
 td-services = { workspace = true }
 td-storage = { workspace = true }
 te-apiserver = { workspace = true }
-te-authz = { workspace = true }
-te-database = { workspace = true }
-te-services = { workspace = true }
 
 # External dependencies
 

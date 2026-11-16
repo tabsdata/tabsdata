@@ -64,11 +64,8 @@ members = [
     "server/libraries/td-tdd",
     "server/libraries/td-test",
     "extensions/rust/te-apiserver",
-    "extensions/rust/te-authz",
-    "extensions/rust/te-database",
     "extensions/rust/te-edition",
     "extensions/rust/te-execution",
-    "extensions/rust/te-services",
     "extensions/rust/te-system",
     "extensions/rust/te-tableframe",
     "server/binaries/td-server",
@@ -234,17 +231,8 @@ path = "server/libraries/td-kubernetes"
 [workspace.dependencies.td-log-archive]
 path = "server/libraries/td-log-archive"
 
-[workspace.dependencies.te-authz]
-path = "extensions/rust/te-authz"
-
-[workspace.dependencies.te-database]
-path = "extensions/rust/te-database"
-
 [workspace.dependencies.te-edition]
 path = "extensions/rust/te-edition"
-
-[workspace.dependencies.te-services]
-path = "extensions/rust/te-services"
 
 [workspace.dependencies.te-system]
 path = "extensions/rust/te-system"

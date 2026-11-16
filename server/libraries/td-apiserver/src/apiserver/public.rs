@@ -160,19 +160,19 @@ impl GroupTask for ApiServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ExtState;
     use crate::router::collections::LIST_COLLECTIONS_PATH;
     use crate::router::server_status::STATUS_PATH;
     use crate::router::users::LIST_USERS_PATH;
     use ta_apiserver::router::SecurityMode;
     use td_services::Services;
-    use te_services::ExtendedServices;
 
     /// Folding a registry position yields the routes AND their utoipa docs.
     #[test]
     fn flat_position_carries_routes_and_docs() {
         let states = RouterStates::default()
             .with(Services::default())
-            .with(ExtendedServices::default());
+            .with(ExtState::default());
         let flat = ta_apiserver::router::Routes::new(&[]).mount_router(
             Position {
                 server: Listener::Public,

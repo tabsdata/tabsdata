@@ -4,7 +4,9 @@
 
 use crate::config::Config;
 use crate::router::internal::internal_routes;
+use crate::{Ext, ExtState};
 use std::sync::Arc;
+use ta_apiserver::extension::ServerExtension;
 use ta_apiserver::router::Routes;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
@@ -22,7 +24,6 @@ use td_services::execution::services::runtime_info::RuntimeContext;
 use td_services::internal_api::InternalApi;
 use td_services::table::sample::TableSampler;
 use td_storage::Storage;
-use te_services::{ContextExt, ExtendedServices};
 
 pub mod internal;
 mod public;
@@ -61,7 +62,7 @@ pub(crate) fn normalize_catch_all_paths(openapi: &mut utoipa::openapi::OpenApi) 
 pub struct ApiServerCtx {
     pub config: Config,
     pub services: Services,
-    pub extended_services: ExtendedServices,
+    pub extended_services: ExtState,
     pub routes: Arc<Routes>,
 }
 
@@ -88,7 +89,6 @@ impl ApiServerCtx {
                 internal_endpoint,
             )),
             jwt_config,
-            // Built-in authz kinds plus extensions (e.g. te-authz's `ai`).
             auth_context: Ctx::new(AuthzContext::with_registry(authz_registry)),
             tokens: Ctx::new(ServiceTokens::default()),
             token_settings: Ctx::new(config.service_tokens.clone()),
@@ -125,7 +125,7 @@ impl ApiServerCtx {
             connection_catalog: Ctx::new(ConnectionCatalog::default()),
             catalog_config: Ctx::new(config.catalog.clone()),
         };
-        let extended_services = services.extend(&pools, &config.extended_config).await?;
+        let extended_services = Ext::state(&services, &pools, &config.extended_config).await?;
 
         Ok(Self {
             config,

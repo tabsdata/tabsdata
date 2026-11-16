@@ -2,6 +2,7 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
+use crate::{Ext, ExtParams};
 use clap::Args;
 use http::uri::Authority;
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ use std::net::{AddrParseError, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
 use strum::ParseError;
+use ta_apiserver::extension::ServerExtension;
 use ta_apiserver::router::SecurityMode;
 use ta_services::factory::FieldAccessors;
 use td_bridge::Orchestrator;
@@ -28,7 +30,7 @@ use td_objects::types::catalog::CatalogConfig;
 use td_security::config::PasswordHashingConfig;
 use td_security::token::config::ServiceTokenConfig;
 use td_storage::{MountDef, StorageError};
-use te_apiserver::config::{ExtendedConfig, ExtendedParams};
+use te_apiserver::config::ExtendedConfig;
 
 fn deserialize_optional_authority<'de, D>(deserializer: D) -> Result<Option<Authority>, D::Error>
 where
@@ -311,7 +313,7 @@ pub struct Params {
     /// Security view the apiserver exposes: `simple` (default) or `rbac`.
     security_mode: Option<SecurityMode>,
     #[clap(flatten)]
-    extended_params: ExtendedParams,
+    extended_params: ExtParams,
 }
 
 impl Params {
@@ -412,9 +414,7 @@ impl Params {
                 .unwrap_or_else(|| config.transaction_by.clone()),
             orchestrator: self.orchestrator.unwrap_or(config.orchestrator),
             security_mode: self.security_mode.unwrap_or(config.security_mode),
-            extended_config: self
-                .extended_params
-                .resolve(config.extended_config.clone())?,
+            extended_config: Ext::resolve(&self.extended_params, config.extended_config.clone())?,
         };
 
         if config.storage_mounts()?.is_empty() {
@@ -730,7 +730,7 @@ storage:
             msg: None,
             orchestrator: None,
             security_mode: None,
-            extended_params: ExtendedParams::default(),
+            extended_params: ExtParams::default(),
         };
 
         let resolved_config = params.resolve(default_config.clone()).unwrap();
@@ -797,7 +797,7 @@ storage:
             msg: None,
             orchestrator: None,
             security_mode: None,
-            extended_params: ExtendedParams::default(),
+            extended_params: ExtParams::default(),
         };
 
         let partially_resolved_config = partial_params.resolve(default_config.clone()).unwrap();
@@ -850,7 +850,7 @@ storage:
             msg: None,
             orchestrator: None,
             security_mode: None,
-            extended_params: ExtendedParams::default(),
+            extended_params: ExtParams::default(),
         };
 
         let result = params.resolve(config);

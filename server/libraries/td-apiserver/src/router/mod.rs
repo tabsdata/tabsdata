@@ -34,6 +34,7 @@ mod openapi_refs;
 
 #[cfg(test)]
 mod tests {
+    use crate::ExtState;
     use crate::router::roles::LIST_ROLE_PATH;
     use crate::router::simple_permissions::LIST_BY_USER_PATH;
     use axum::body::Body;
@@ -49,7 +50,6 @@ mod tests {
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::types::basic::{AccessTokenId, UserId};
     use td_services::Services;
-    use te_services::ExtendedServices;
     use tower::ServiceExt;
     use utoipa::openapi::RefOr;
     use utoipa::openapi::path::ParameterIn;
@@ -165,7 +165,7 @@ mod tests {
     fn all_doc_paths() -> Vec<String> {
         let states = RouterStates::default()
             .with(Services::default())
-            .with(ExtendedServices::default());
+            .with(ExtState::default());
         let mut paths: Vec<String> = all_positions()
             .into_iter()
             .flat_map(|p| {
@@ -211,7 +211,7 @@ mod tests {
     async fn test_each_mode_exposes_only_its_own_routes(db: TdPool) {
         let states = RouterStates::default()
             .with(Services::with_defaults(db))
-            .with(ExtendedServices::default());
+            .with(ExtState::default());
 
         let (router, openapi) = flat(SecurityMode::Simple, &states);
         assert!(!openapi.paths.paths.contains_key(LIST_ROLE_PATH));
@@ -242,7 +242,7 @@ mod tests {
     async fn test_a_page_longer_than_the_cap_is_a_bad_request(db: TdPool) {
         let states = RouterStates::default()
             .with(Services::with_defaults(db))
-            .with(ExtendedServices::default());
+            .with(ExtState::default());
         let (router, _) = flat(SecurityMode::Rbac, &states);
         for (len, status) in [
             ("0", StatusCode::OK),
@@ -627,7 +627,7 @@ mod tests {
     fn path_params_match_url_placeholders() {
         let states = RouterStates::default()
             .with(Services::default())
-            .with(ExtendedServices::default());
+            .with(ExtState::default());
         let mut checked = 0;
         for position in all_positions() {
             let (_, api) = routes().mount_router(position, &states).split_for_parts();

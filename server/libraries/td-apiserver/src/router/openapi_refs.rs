@@ -2,11 +2,11 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
+use crate::ExtState;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use ta_apiserver::router::{AuthClass, Position, RouterStates, Routes};
 use td_services::Services;
-use te_services::ExtendedServices;
 
 const SCHEMA_REF: &str = "#/components/schemas/";
 
@@ -74,7 +74,7 @@ fn walk(
 fn every_schema_ref_resolves() {
     let states = RouterStates::default()
         .with(Services::default())
-        .with(ExtendedServices::default());
+        .with(ExtState::default());
     let mut failures = Vec::new();
     let routes = Routes::new(&[]);
     for (label, position) in positions(&routes) {

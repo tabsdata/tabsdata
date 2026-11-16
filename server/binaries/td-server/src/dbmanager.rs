@@ -10,9 +10,7 @@
 //! entry that administers each one.
 //!
 //! Import rule: the components come from the edition (`te_edition`), and the
-//! operations over them go through `te_database` (the edition facade, aliased
-//! `dbm`); server lifecycle and config types come from `td_database` directly
-//! (edition-agnostic).
+//! operations over them go through `td_database::components` (aliased `dbm`).
 
 #![allow(linker_messages)]
 
@@ -28,14 +26,15 @@ use td_common::crypto::install_crypto_provider;
 use td_common::signal::Signals;
 use td_common::status::ExitStatus;
 use td_common::{about, logging};
+use td_database::components::{
+    self as dbm, AdministeredComponents, ResolvedComponents, UpgradeAction,
+};
 use td_database::config::{DatabaseComponents, DatabaseServers};
 use td_database::error::DbError;
 use td_database::server;
 use td_process::launcher::cli::Cli;
 use td_process::launcher::hooks;
 use td_process::pathenv::extend_path;
-use te_database as dbm;
-use te_database::{AdministeredComponents, ResolvedComponents, UpgradeAction};
 use tracing::{debug, error, info};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");

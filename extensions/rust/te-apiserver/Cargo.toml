@@ -29,7 +29,6 @@ td-test = [
     "dummy",
     "mock-env",
     "test-utils",
-    "ta-services/td-test",
     "td-error/td-test",
 ]
 dummy = []
@@ -58,14 +57,14 @@ td-build = { workspace = true }
 
 ## Libraries
 
-ta-services = { workspace = true }
+ta-apiserver = { workspace = true }
+td-database = { workspace = true }
 td-error = { workspace = true }
-td-objects = { workspace = true }
+td-services = { workspace = true }
 
 # External dependencies
 
 clap = { workspace = true, features = ["derive"] }
-getset = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
