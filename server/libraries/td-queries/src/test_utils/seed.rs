@@ -37,7 +37,7 @@ use crate::test_utils::topology::topology_write;
 use crate::{QueryExecutor, Writes};
 use std::borrow::Borrow;
 use ta_objects::errors::SqlError;
-use td_database::access::{Holds, InProject, ProjectLock, RW, SeesProjectRows};
+use td_database::access::{AccessMode, Holds, InProject, ProjectLock, RW, SeesProjectRows};
 use td_database::domain::DomainConnection;
 use td_database::domain::{Apiserver, Domained};
 use td_database::pool::TdPool;
@@ -85,9 +85,15 @@ impl<E: QueryExecutor> SeedEntry for E {}
 
 /// What a project's seeds are written on: an apiserver unit in that
 /// project, holding its lock.
-pub trait Seeds: Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>> {}
+pub trait Seeds:
+    Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock> + AccessMode>
+{
+}
 
-impl<E> Seeds for E where E: Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>> {}
+impl<E> Seeds for E where
+    E: Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock> + AccessMode>
+{
+}
 
 /// What the rows no project owns (users, roles, permissions) are seeded on.
 pub trait SeedsGlobals: Writes<Domain = Apiserver, Scope: SeesProjectRows> {}
@@ -98,7 +104,9 @@ pub struct Seed<E> {
     pub(crate) executor: E,
 }
 
-impl<E: Writes<Domain = Apiserver, Scope: SeesProjectRows, Mode: Holds<ProjectLock>>> Seed<E> {
+impl<E: Writes<Domain = Apiserver, Scope: SeesProjectRows, Mode: Holds<ProjectLock> + AccessMode>>
+    Seed<E>
+{
     // Project seeding uses its executor only to scope into the freshly-created
     // project, so the write bound is on the scoped view; `&TdPool` is the only
     // executor that scopes to one.

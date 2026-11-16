@@ -36,6 +36,13 @@ pub trait PgConnectionExt {
         key: &str,
     ) -> impl Future<Output = Result<bool, Error>> + Send;
 
+    /// [`try_advisory_xact_lock_text`](Self::try_advisory_xact_lock_text),
+    /// waiting for the key instead, bounded by the session's `lock_timeout`.
+    fn advisory_xact_lock_text(
+        &mut self,
+        key: &str,
+    ) -> impl Future<Output = Result<(), Error>> + Send;
+
     /// Bound as a parameter, so the value reaches no SQL text — client batch
     /// logs, server statement logs and wire captures see only `set_config`.
     fn set_local_secret(
@@ -96,6 +103,18 @@ impl PgConnectionExt for PgConnection {
             .build_query_scalar()
             .fetch_one(self)
             .await
+    }
+
+    async fn advisory_xact_lock_text(&mut self, key: &str) -> Result<(), Error> {
+        Query::select()
+            .expr(
+                Func::cust("pg_advisory_xact_lock")
+                    .arg(Func::cust("hashtextextended").args([Expr::val(key), Expr::val(0)])),
+            )
+            .build_query()
+            .execute(self)
+            .await
+            .map(|_| ())
     }
 
     async fn set_local_secret(&mut self, name: &str, value: &str) -> Result<(), Error> {

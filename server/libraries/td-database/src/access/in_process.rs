@@ -7,7 +7,7 @@
 
 #[cfg(any(test, feature = "test-utils"))]
 use crate::access::ProjectKey;
-use crate::access::lock::{Held, Locker, ProjectLockKey};
+use crate::access::lock::{LockGuard, Locker, ProjectLockKey};
 #[cfg(any(test, feature = "test-utils"))]
 use crate::domain::DbDomain;
 use futures_util::FutureExt;
@@ -38,8 +38,8 @@ impl Locker for InProcessLocker {
         &'a self,
         key: &'a ProjectLockKey,
         within: Duration,
-    ) -> BoxFuture<'a, Option<Held>> {
-        async move { take_within(key, within).await.map(Held::new) }.boxed()
+    ) -> BoxFuture<'a, Option<LockGuard>> {
+        async move { take_within(key, within).await.map(LockGuard::new) }.boxed()
     }
 }
 

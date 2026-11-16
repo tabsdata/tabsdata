@@ -4,6 +4,7 @@
 
 //! [`TdPool`] — the serving application pool handed to the running server.
 
+use crate::access::lock_order::SharedLockRanks;
 use crate::config::ComponentTarget;
 use crate::connection::{IN_PROJECT_ROLE_GUC, PgConnectionExt};
 use crate::error::DbError;
@@ -24,6 +25,9 @@ pub struct TdPool {
     pub(crate) pool: PgPool,
     /// Also bounds how long a unit waits on its project's lock.
     pub(crate) acquire_timeout: Duration,
+    /// Where its schema's tables come in the row-lock order, read by the
+    /// first unit that locks a row.
+    pub(crate) lock_ranks: SharedLockRanks,
 }
 
 impl AsRef<PgPool> for TdPool {
@@ -50,7 +54,24 @@ impl TdPool {
         Ok(Self {
             pool,
             acquire_timeout,
+            lock_ranks: SharedLockRanks::default(),
         })
+    }
+
+    /// This pool's connections, up to `max_connections` of them: a test pool
+    /// holds two, too few for a test's units to meet as a server's do.
+    #[cfg(feature = "td-test")]
+    pub fn widened(&self, max_connections: u32) -> Self {
+        Self {
+            pool: self
+                .pool
+                .options()
+                .clone()
+                .max_connections(max_connections)
+                .connect_lazy_with((*self.pool.connect_options()).clone()),
+            acquire_timeout: self.acquire_timeout,
+            lock_ranks: self.lock_ranks.clone(),
+        }
     }
 
     pub fn acquire_timeout(&self) -> Duration {
@@ -112,22 +133,12 @@ impl TdPool {
         uncancellable(async move { pool.begin().await }).await
     }
 
-    /// Commits only what a serial order of the concurrent transactions would
-    /// have; one that cannot fails with a serialization failure (40001) and is
-    /// run again whole.
-    pub async fn begin_serializable(&self) -> Result<Transaction<'static, Postgres>, Error> {
-        let pool = self.pool.clone();
-        uncancellable(async move { pool.begin_with("BEGIN ISOLATION LEVEL SERIALIZABLE").await })
-            .await
-    }
-
-    /// One snapshot for every statement, and a conflict (40001) on updating a
-    /// row another transaction changed since; what it reads to decide is
-    /// kept still by a lock its caller holds, not by the database.
-    pub async fn begin_repeatable(&self) -> Result<Transaction<'static, Postgres>, Error> {
+    /// A snapshot per statement, whatever the server's default level: a row
+    /// lock waits for its holder and then reads the row as it was left.
+    pub async fn begin_read_committed(&self) -> Result<Transaction<'static, Postgres>, Error> {
         let pool = self.pool.clone();
         uncancellable(async move {
-            pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ")
+            pool.begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
                 .await
         })
         .await

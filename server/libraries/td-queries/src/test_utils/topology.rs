@@ -39,7 +39,7 @@ pub async fn topology_write_at(
     TdError,
 > {
     let failed = |e| SqlError::AnySqlxError("topology".to_string(), e);
-    let mut trx = db.begin_serializable().await.map_err(failed)?;
+    let mut trx = db.begin_read_committed().await.map_err(failed)?;
     InProject::new(project).apply(&mut trx).await?;
     let mut conn = DomainConnection::asserted(trx);
     let topology_at = conn.topology().bump(project, at).await?;

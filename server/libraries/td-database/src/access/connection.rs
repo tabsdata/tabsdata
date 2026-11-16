@@ -18,8 +18,9 @@
 //! ([`ScopedBy`](crate::domain::ScopedBy)) — a domain whose tables carry no
 //! project cannot be spelled project-scoped.
 
-use super::lock::Held;
-use super::retry::{retry_after, succeeded};
+use super::failure::failed;
+use super::lock::LockGuard;
+use super::nesting::UnitMark;
 use super::telemetry::{Outcome, UnitLog};
 use super::{
     AccessMode, DbScope, EntersProject, Gated, Global, InProject, ProjectKey, ServiceDbError,
@@ -27,7 +28,6 @@ use super::{
 };
 use crate::access::{Grant, LockInstant};
 use crate::domain::{Apiserver, DomainConnection, ScopedBy};
-use ta_services::factory::{Finished, Pass};
 use td_error::TdError;
 
 /// A scoped unit of work in mode `M`. Declared `&mut` by a service, the wrapper
@@ -36,22 +36,25 @@ use td_error::TdError;
 pub struct GatedConnection<M: AccessMode, S: DbScope = Global, D: ScopedBy<S> = Apiserver> {
     conn: DomainConnection<D, S, M>,
     instant: M::Instant,
-    held: Held,
+    held: LockGuard,
     log: UnitLog,
+    _mark: UnitMark,
 }
 
 impl<M: AccessMode, S: DbScope, D: ScopedBy<S>> GatedConnection<M, S, D> {
     pub(super) fn new(
         conn: DomainConnection<D, S, M>,
         instant: M::Instant,
-        held: Held,
+        held: LockGuard,
         log: UnitLog,
+        mark: UnitMark,
     ) -> Self {
         Self {
             conn,
             instant,
             held,
             log,
+            _mark: mark,
         }
     }
 
@@ -94,37 +97,16 @@ impl<M: AccessMode, S: DbScope, D: ScopedBy<S>> GatedConnection<M, S, D> {
     }
 
     /// Ends a connection the service wrapper kept: commits or rolls back by
-    /// how the body ended, and for a write the database aborted, in the body
-    /// or at the commit, asks for the whole service to run again.
-    pub(super) async fn finish(
-        self,
-        outcome: Result<(), &TdError>,
-        pass: Pass,
-    ) -> Result<Finished, TdError> {
-        let mut this = self;
-        this.log.of_service(pass.unit);
-        let ended = this.end(outcome.is_ok()).await;
-        if !M::RETRIED {
-            return ended.map(|()| Finished::Done);
+    /// how the body ended, and accounts for a body or a commit the database
+    /// refused.
+    pub(super) async fn finish(self, outcome: Result<(), &TdError>) -> Result<(), TdError> {
+        let unit = self.log.unit();
+        let ended = self.end(outcome.is_ok()).await;
+        match (outcome, &ended) {
+            (Err(error), _) | (Ok(()), Err(error)) => failed(unit, error),
+            (Ok(()), Ok(())) => {}
         }
-        let failure = match (outcome, &ended) {
-            (Err(error), _) => Some(error),
-            (Ok(()), Err(error)) => Some(error),
-            (Ok(()), Ok(())) => None,
-        };
-        match failure {
-            None => {
-                succeeded(pass.unit, pass.number, pass.started);
-                Ok(Finished::Done)
-            }
-            Some(error) => match retry_after(pass.unit, pass.number, pass.started, error) {
-                Some(wait) => {
-                    tokio::time::sleep(wait).await;
-                    Ok(Finished::Retry)
-                }
-                None => ended.map(|()| Finished::Done),
-            },
-        }
+        ended
     }
 }
 
@@ -141,7 +123,8 @@ impl<M: AccessMode, S: EntersProject, D: ScopedBy<S> + ScopedBy<InProject>>
         project: &impl ProjectKey,
     ) -> Result<GatedConnection<M, InProject, D>, TdError> {
         let scope = InProject::new(project);
-        let mut conn = DomainConnection::<D, InProject, M>::new(self.conn.into_transaction());
+        let (trx, order) = self.conn.into_transaction();
+        let mut conn = DomainConnection::<D, InProject, M>::new(trx, order);
         scope.apply(&mut conn).await?;
         let mut log = self.log;
         if let Some(project) = scope.project() {
@@ -152,13 +135,13 @@ impl<M: AccessMode, S: EntersProject, D: ScopedBy<S> + ScopedBy<InProject>>
             instant: self.instant,
             held: self.held,
             log,
+            _mark: self._mark,
         })
     }
 }
 
 impl<M: WriteMode<Instant = LockInstant>, S: DbScope, D: ScopedBy<S>> GatedConnection<M, S, D> {
-    /// The instant this unit of work writes at: once it holds its lock and
-    /// its snapshot is fixed.
+    /// The instant this unit of work writes at: once it holds its lock.
     pub fn locked_at(&self) -> LockInstant {
         self.instant
     }

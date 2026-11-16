@@ -17,6 +17,10 @@ pub trait Dao: Send + Sync {
 
     type Db: td_database::domain::DbDomain;
 
+    /// What keeps the rows still while a unit decides from them: the project's
+    /// lock for run state and every versioned relation, row locks for the rest.
+    type Guard: td_database::access::Guard;
+
     /// Const, so relation identity can be asserted at compile time.
     const RELATION: &'static str;
 

@@ -7,13 +7,13 @@
 //! [`GatedConnection`](super::GatedConnection) always names one: the mode
 //! parameter has no default, so every service says which it is.
 //!
-//! A read is `BEGIN READ ONLY`. A write `RW<L>` holds lock `L` from before it
-//! begins until it ends, and `L` sets its isolation: plain `RW` is
-//! `SERIALIZABLE`; `RW<ProjectLock>` serializes on its scope's project and is
-//! `REPEATABLE READ`, the lock keeping still what it decides from.
+//! A read is `BEGIN READ ONLY` on one snapshot. A write `RW<L>` holds lock
+//! `L` from before it begins until it ends and is `READ COMMITTED`: plain
+//! `RW` decides only from the rows it locks; `RW<ProjectLock>` serializes on
+//! its scope's project, the lock keeping still the project's rows.
 
 use crate::access::LockInstant;
-use crate::access::lock::{Holds, Isolation, LockKind, ProjectLock, Unlocked};
+use crate::access::lock::{Holds, LockKind, ProjectLock, Unlocked};
 use crate::access::sealed::Sealed;
 use crate::access::{DbScope, InProject, ServiceDbError};
 use crate::domain::{DbDomain, DomainConnection};
@@ -23,10 +23,6 @@ use std::marker::PhantomData;
 use td_error::TdError;
 
 pub trait AccessMode: Sealed + Sized + Send + Sync + 'static {
-    /// Whether a service holding this connection runs again when the database
-    /// aborts it: only writes can be aborted to break a conflict.
-    const RETRIED: bool;
-
     /// What opening yields past the connection: the [`LockInstant`] for a
     /// mode that writes, nothing for a read.
     type Instant: Copy + Send + Sync + 'static;
@@ -34,8 +30,7 @@ pub trait AccessMode: Sealed + Sized + Send + Sync + 'static {
     /// Whether the unit takes its scope's project lock before it begins.
     const LOCKS: bool;
 
-    /// Minted once the unit holds its lock and its scope is applied, which
-    /// fixes its snapshot.
+    /// Minted once the unit holds its lock and its scope is applied.
     fn instant() -> Self::Instant;
 
     /// Begin this mode's unit of work on `pool`, once it holds its lock.
@@ -62,8 +57,8 @@ pub trait AccessMode: Sealed + Sized + Send + Sync + 'static {
 pub trait OpensIn<S: DbScope>: AccessMode {}
 
 /// A mode whose work can be committed, which is what
-/// [`GatedConnection::commit`](super::GatedConnection::commit) and every write
-/// require: a read has nothing to commit.
+/// [`GatedConnection::commit`](super::GatedConnection::commit), every write
+/// and every `for_update()` require: a read has nothing to commit.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is a read-only mode",
     note = "writes and `FOR UPDATE` row locks need a connection opened as `RW`"
@@ -77,7 +72,6 @@ impl Sealed for RO {}
 impl AccessMode for RO {
     type Instant = ();
     const LOCKS: bool = false;
-    const RETRIED: bool = false;
 
     fn instant() {}
 
@@ -112,7 +106,6 @@ impl<L: LockKind> Sealed for RW<L> {}
 impl<L: LockKind> AccessMode for RW<L> {
     type Instant = LockInstant;
     const LOCKS: bool = L::LOCKS;
-    const RETRIED: bool = true;
 
     /// Minted once the unit holds its lock, so it follows every earlier holder's.
     fn instant() -> LockInstant {
@@ -120,11 +113,10 @@ impl<L: LockKind> AccessMode for RW<L> {
     }
 
     async fn begin(pool: &TdPool) -> Result<Transaction<'static, Postgres>, TdError> {
-        let trx = match L::ISOLATION {
-            Isolation::Serializable => pool.begin_serializable().await,
-            Isolation::RepeatableRead => pool.begin_repeatable().await,
-        }
-        .map_err(ServiceDbError::begin_failed)?;
+        let trx = pool
+            .begin_read_committed()
+            .await
+            .map_err(ServiceDbError::begin_failed)?;
         Ok(trx)
     }
 

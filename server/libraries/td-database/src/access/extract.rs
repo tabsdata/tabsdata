@@ -12,7 +12,7 @@ use super::{AcrossProjects, DbPool, DbScope, GatedConnection, Global, InProject,
 use crate::domain::{DomainPools, ScopedBy};
 use crate::pool::scoped::Scoped;
 use crate::pool::{RegularPool, ServingPool};
-use ta_services::factory::{Extract, ExtractMut, FieldAccessor, Finished, Pass};
+use ta_services::factory::{Extract, ExtractMut, FieldAccessor};
 use td_error::TdError;
 
 #[diagnostic::on_unimplemented(
@@ -63,18 +63,14 @@ where
 {
     type Kept = GatedConnection<M, S, D>;
 
-    async fn extract(srv: &Srv, req: &Req) -> Result<Self::Kept, TdError> {
+    async fn extract(srv: &Srv, req: &Req, unit: &'static str) -> Result<Self::Kept, TdError> {
         DbPool::<S, RegularPool, D>::extract(srv, req)
             .await?
-            .open_extracted::<M>()
+            .open_service::<M>(unit)
             .await
     }
 
-    async fn finish(
-        kept: Self::Kept,
-        outcome: Result<(), &TdError>,
-        pass: Pass,
-    ) -> Result<Finished, TdError> {
-        kept.finish(outcome, pass).await
+    async fn finish(kept: Self::Kept, outcome: Result<(), &TdError>) -> Result<(), TdError> {
+        kept.finish(outcome).await
     }
 }

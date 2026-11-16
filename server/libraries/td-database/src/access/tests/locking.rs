@@ -6,15 +6,17 @@
 //! transaction ends, so a second one in the same project waits and a second
 //! one elsewhere does not. PostgreSQL only.
 
-use crate::access::Attempt;
 use crate::access::in_process::tracks;
 use crate::access::lock::ProjectLockKey;
-use crate::access::{DbPool, GatedConnection, Grant, InProject, ProjectKey, ProjectLock, RW};
+use crate::access::{
+    DbPool, GatedConnection, Grant, InProject, ProjectKey, ProjectLock, RO, RW, ServiceDbError,
+};
 use crate::domain::{Apiserver, DomainPools};
 use crate::test_utils::TestDb;
 use crate::test_utils::domain::PostgresDomain;
 use crate::test_utils::poll::poll_once;
 use std::fmt::{Display, Formatter};
+use td_error::assert_service_error;
 
 /// A pools registry over one test schema. No `upgrade`: opening a connection
 /// sets the scope GUC, which reads no table.
@@ -51,8 +53,8 @@ async fn a_locked_unit_waits_for_the_last_one_of_its_project(
     let db: DbPool<InProject> = DbPool::new(pools, InProject::new(&project()));
 
     let held: GatedConnection<RW<ProjectLock>, InProject> =
-        db.lock_project().begin(Attempt::unretried()).await.unwrap();
-    let mut next = Box::pin(db.lock_project().begin(Attempt::unretried()));
+        db.lock_project().begin().await.unwrap();
+    let mut next = Box::pin(db.lock_project().begin());
     assert!(poll_once(&mut next).await.is_pending());
 
     held.commit().await.unwrap();
@@ -69,16 +71,10 @@ async fn locked_units_of_other_projects_do_not_wait(
     let one: DbPool<InProject> = DbPool::new(pools.clone(), InProject::new(&project()));
     let other: DbPool<InProject> = DbPool::new(pools, InProject::new(&project()));
 
-    let one: GatedConnection<RW<ProjectLock>, InProject> = one
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await
-        .unwrap();
-    let other: GatedConnection<RW<ProjectLock>, InProject> = other
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await
-        .unwrap();
+    let one: GatedConnection<RW<ProjectLock>, InProject> =
+        one.lock_project().begin().await.unwrap();
+    let other: GatedConnection<RW<ProjectLock>, InProject> =
+        other.lock_project().begin().await.unwrap();
     one.commit().await.unwrap();
     other.commit().await.unwrap();
 }
@@ -91,48 +87,75 @@ async fn ended_units_release_their_locks(domain_apiserver_postgres_internals: Po
     let scoped: DbPool<InProject> = DbPool::new(pools, InProject::new(&p));
     let key = ProjectLockKey::of::<Apiserver>(&p.0);
 
-    let held = scoped
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await
-        .unwrap();
+    let held = scoped.lock_project().begin().await.unwrap();
     assert!(tracks(&key));
     held.commit().await.unwrap();
     assert!(!tracks(&key));
 
-    let dropped = scoped
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await
-        .unwrap();
+    let dropped = scoped.lock_project().begin().await.unwrap();
     assert!(tracks(&key));
     drop(dropped);
     assert!(!tracks(&key));
 }
 
-/// The lock kind is the isolation: a unit holding its project decides from
-/// a snapshot the lock keeps still, an unlocked one is proven by the database.
+/// No unit that writes runs above `READ COMMITTED`, so the database refuses
+/// none for what another changed; a read is one read-only snapshot.
 #[td_test::domain("apiserver_postgres_internals")]
 #[tokio::test]
-async fn the_lock_kind_sets_the_isolation(domain_apiserver_postgres_internals: PostgresDomain) {
+async fn every_write_unit_is_read_committed(domain_apiserver_postgres_internals: PostgresDomain) {
     let (_db, pools) = pools(&domain_apiserver_postgres_internals).await;
     let db: DbPool<InProject> = DbPool::new(pools, InProject::new(&project()));
 
     let mut locked: GatedConnection<RW<ProjectLock>, InProject> =
-        db.lock_project().begin(Attempt::unretried()).await.unwrap();
+        db.lock_project().begin().await.unwrap();
     let isolation: String = sqlx::query_scalar("SHOW transaction_isolation")
         .fetch_one(&mut ***locked.get(Grant::asserted("test")))
         .await
         .unwrap();
-    assert_eq!(isolation, "repeatable read");
+    assert_eq!(isolation, "read committed");
     locked.commit().await.unwrap();
 
-    let mut unlocked: GatedConnection<RW, InProject> =
-        db.begin(Attempt::unretried()).await.unwrap();
+    let mut unlocked: GatedConnection<RW, InProject> = db.begin().await.unwrap();
     let isolation: String = sqlx::query_scalar("SHOW transaction_isolation")
         .fetch_one(&mut ***unlocked.get(Grant::asserted("test")))
         .await
         .unwrap();
-    assert_eq!(isolation, "serializable");
+    assert_eq!(isolation, "read committed");
     unlocked.commit().await.unwrap();
+
+    let mut read: GatedConnection<RO, InProject> = db.read().await.unwrap();
+    let conn = &mut ***read.get(Grant::asserted("test"));
+    let isolation: String = sqlx::query_scalar("SHOW transaction_isolation")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(isolation, "repeatable read");
+    let read_only: String = sqlx::query_scalar("SHOW transaction_read_only")
+        .fetch_one(conn)
+        .await
+        .unwrap();
+    assert_eq!(read_only, "on");
+}
+
+#[td_test::domain("apiserver_postgres_internals")]
+#[tokio::test]
+async fn a_task_holding_a_unit_cannot_open_another(
+    domain_apiserver_postgres_internals: PostgresDomain,
+) {
+    let (_db, pools) = pools(&domain_apiserver_postgres_internals).await;
+    let db: DbPool<InProject> = DbPool::new(pools, InProject::new(&project()));
+
+    tokio::spawn(async move {
+        let held: GatedConnection<RO, InProject> = db.read().await.unwrap();
+        let nested = db.lock_project().begin().await;
+        assert_service_error(nested, |e: &ServiceDbError| {
+            assert!(matches!(e, ServiceDbError::NestedUnit))
+        });
+        drop(held);
+        let next: GatedConnection<RW<ProjectLock>, InProject> =
+            db.lock_project().begin().await.unwrap();
+        next.commit().await.unwrap();
+    })
+    .await
+    .unwrap();
 }

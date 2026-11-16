@@ -24,12 +24,11 @@ const SLOW: Duration = Duration::from_secs(1);
 const SUMMARY_EVERY: Duration = Duration::from_secs(60);
 
 /// Who opened a unit: the code that began it, or the service whose
-/// parameter it is, known once the service ends it.
+/// parameter it is.
 #[derive(Clone, Copy)]
 pub(crate) enum Unit {
     At(&'static Location<'static>),
     Service(&'static str),
-    Extracted,
 }
 
 impl Display for Unit {
@@ -37,7 +36,6 @@ impl Display for Unit {
         match self {
             Unit::At(location) => write!(f, "{}:{}", location.file(), location.line()),
             Unit::Service(name) => write!(f, "service:{name}"),
-            Unit::Extracted => f.write_str("service"),
         }
     }
 }
@@ -115,10 +113,8 @@ impl UnitLog {
         }
     }
 
-    pub(crate) fn of_service(&mut self, name: &'static str) {
-        if matches!(self.unit, Unit::Extracted) {
-            self.unit = Unit::Service(name);
-        }
+    pub(crate) fn unit(&self) -> Unit {
+        self.unit
     }
 
     pub(crate) fn entered(&mut self, project: &str) {
@@ -194,6 +190,25 @@ pub(crate) fn gave_up(unit: Unit, on: GaveUpOn) {
     });
 }
 
+/// What the database refused a unit for.
+pub(crate) enum Refusal {
+    Deadlock,
+    Conflict,
+    Timeout,
+}
+
+/// A unit the database refused.
+pub(crate) fn refused(unit: Unit, refusal: Refusal) {
+    count(|s| {
+        let c = s.units.entry(unit.to_string()).or_default();
+        match refusal {
+            Refusal::Deadlock => c.deadlocks += 1,
+            Refusal::Conflict => c.conflicts += 1,
+            Refusal::Timeout => c.timeouts += 1,
+        }
+    });
+}
+
 /// A connection taken from `pool`: how long it took and how full the pool
 /// was, for the summary, and a warning when the wait was long.
 pub(crate) fn acquired(
@@ -247,6 +262,9 @@ struct UnitCounts {
     dropped: u64,
     lock_busy: u64,
     pool_busy: u64,
+    deadlocks: u64,
+    conflicts: u64,
+    timeouts: u64,
     max_lock_wait: Duration,
     max_held: Duration,
 }
@@ -284,6 +302,9 @@ fn count(event: impl FnOnce(&mut Counts)) {
             dropped = c.dropped,
             lock_busy = c.lock_busy,
             pool_busy = c.pool_busy,
+            deadlocks = c.deadlocks,
+            conflicts = c.conflicts,
+            timeouts = c.timeouts,
             max_lock_wait_ms = c.max_lock_wait.as_millis() as u64,
             max_held_ms = c.max_held.as_millis() as u64,
             "db.units: summary"

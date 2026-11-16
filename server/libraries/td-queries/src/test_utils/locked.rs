@@ -2,7 +2,6 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-use td_database::access::Attempt;
 use td_database::access::{AcrossProjects, DbPool, GatedConnection, InProject, ProjectLock, RW};
 use td_database::domain::DomainPools;
 use td_database::pool::TdPool;
@@ -13,10 +12,7 @@ pub async fn begin_locked(
     db: &TdPool,
     project: ProjectId,
 ) -> Result<GatedConnection<RW<ProjectLock>, InProject>, TdError> {
-    in_project(db, project)
-        .lock_project()
-        .begin(Attempt::unretried())
-        .await
+    in_project(db, project).lock_project().begin().await
 }
 
 fn in_project(db: &TdPool, project: ProjectId) -> DbPool<InProject> {

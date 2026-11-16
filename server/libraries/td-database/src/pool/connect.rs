@@ -327,7 +327,7 @@ mod tests {
         for micros in (0..2000).step_by(10) {
             let _ = tokio::time::timeout(Duration::from_micros(micros), pool.begin_ro()).await;
 
-            let mut conn = pool.begin_serializable().await.unwrap();
+            let mut conn = pool.begin_read_committed().await.unwrap();
             let read_only: String = sqlx::query_scalar("SHOW transaction_read_only")
                 .fetch_one(&mut *conn)
                 .await

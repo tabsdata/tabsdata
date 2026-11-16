@@ -101,6 +101,7 @@ mod tests {
                 .connect_lazy("postgres://127.0.0.1/none")
                 .unwrap(),
             acquire_timeout: Duration::from_secs(1),
+            lock_ranks: Default::default(),
         }
     }
 

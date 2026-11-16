@@ -27,8 +27,12 @@ use syn::{DeriveInput, Field, Fields, ItemStruct, Type, parse_macro_input};
 /// so it addresses one version but not one row of the history), `scd2` /
 /// `scd2(at = T)` |
 /// `timeline`, and `project_scoped` /
-/// `project_scoped(unique(A, B), unique_at(A, B))`, whose rows only a unit
-/// holding the project's lock writes. A table DAO other than an update marks
+/// `project_scoped(unique(A, B), unique_at(A, B))`, whose rows RLS confines to
+/// a project. Run state and every versioned relation are guarded by the
+/// project's lock, so only a unit holding it writes them; an unversioned
+/// `project_scoped` relation whose rows are each decided on alone says
+/// `project_scoped(unlocked)`, and like every global relation is guarded by
+/// row locks. A table DAO other than an update marks
 /// its primary key column with `#[dao(pk)]`, or flattens a base that does.
 #[derive(Debug, FromDeriveInput)]
 #[darling(attributes(dao))]
@@ -80,6 +84,7 @@ impl OpsArguments {
 struct ProjectScopedArguments {
     unique: Vec<PathList>,
     unique_at: Vec<PathList>,
+    unlocked: bool,
 }
 
 impl FromMeta for ProjectScopedArguments {
@@ -90,8 +95,12 @@ impl FromMeta for ProjectScopedArguments {
     fn from_list(items: &[NestedMeta]) -> darling::Result<Self> {
         let mut unique = Vec::new();
         let mut unique_at = Vec::new();
+        let mut unlocked = false;
         for item in items {
             match item {
+                NestedMeta::Meta(syn::Meta::Path(path)) if path.is_ident("unlocked") => {
+                    unlocked = true;
+                }
                 NestedMeta::Meta(meta) if meta.path().is_ident("unique") => {
                     unique.push(PathList::from_meta(meta)?);
                 }
@@ -100,14 +109,18 @@ impl FromMeta for ProjectScopedArguments {
                 }
                 other => {
                     return Err(darling::Error::custom(
-                        "project_scoped takes `unique(A, B)` / `unique_at(A, B)` sets, as in \
-                         `project_scoped(unique(CollectionName))`",
+                        "project_scoped takes `unique(A, B)` / `unique_at(A, B)` sets and \
+                         `unlocked`, as in `project_scoped(unique(CollectionName))`",
                     )
                     .with_span(other));
                 }
             }
         }
-        Ok(Self { unique, unique_at })
+        Ok(Self {
+            unique,
+            unique_at,
+            unlocked,
+        })
     }
 }
 
@@ -289,6 +302,20 @@ fn expand(parsed: &DaoArguments, item: &ItemStruct) -> syn::Result<proc_macro2::
     };
     let is_timeline = parsed.timeline.is_present();
     let is_versioned = is_scd2 || is_timeline;
+    let unlocked = parsed.project_scoped.as_ref().is_some_and(|p| p.unlocked);
+    if unlocked && is_versioned {
+        return Err(syn::Error::new_spanned(
+            ident,
+            "`project_scoped(unlocked)` is for an unversioned relation: a versioned row is \
+             replaced rather than changed, so no row lock can hold it",
+        ));
+    }
+    let project_guarded = is_versioned || (parsed.project_scoped.is_some() && !unlocked);
+    let guard = if project_guarded {
+        quote! { td_database::access::ProjectLock }
+    } else {
+        quote! { td_database::access::RowLocks }
+    };
     let is_update = ops.update.is_some();
     if is_update && (ops.select.is_present() || ops.writes()) {
         return Err(syn::Error::new_spanned(
@@ -553,6 +580,7 @@ fn expand(parsed: &DaoArguments, item: &ItemStruct) -> syn::Result<proc_macro2::
         impl ta_objects::Dao for #ident {
             type Iden = #table_iden;
             type Db = #db_domain;
+            type Guard = #guard;
             const RELATION: &'static str = #relation;
             const TABLE: Self::Iden = #table_iden::Table;
             fn display_name() -> &'static str {
@@ -604,7 +632,7 @@ fn expand(parsed: &DaoArguments, item: &ItemStruct) -> syn::Result<proc_macro2::
     };
     let table_dao = is_table.then(|| quote! { impl ta_objects::TableDao for #ident {} });
     let writes = ops.writes() || ops.update.is_some();
-    let writable = match (writes, is_project_scoped) {
+    let writable = match (writes, project_guarded) {
         (false, _) => quote! {},
         (true, true) => quote! {
             impl<__M: td_database::access::Holds<td_database::access::ProjectLock>> ta_objects::WritableFrom<__M> for #ident {}

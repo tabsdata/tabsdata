@@ -28,12 +28,14 @@
 
 mod connection;
 mod extract;
+mod failure;
 mod grant;
 pub(crate) mod in_process;
 pub mod lock;
 mod lock_instant;
+pub mod lock_order;
 mod mode;
-mod retry;
+mod nesting;
 mod telemetry;
 
 #[cfg(test)]
@@ -49,13 +51,14 @@ use crate::connection::{ACROSS_PROJECTS_ROLE_GUC, IN_PROJECT_ROLE_GUC, scope};
 use crate::domain::{Apiserver, DomainConnection, DomainPools, ScopedBy};
 use crate::pool::{RegularPool, ServingPool};
 pub use connection::GatedConnection;
+pub use failure::{conflicted, unique_violation_on};
 pub use grant::{Gated, Grant};
-use lock::Held;
-use lock::ProjectLockKey;
-pub use lock::{Holds, Isolation, LockKind, Locker, ProjectLock, Unlocked};
+pub use lock::{Guard, Holds, LockKind, Locker, ProjectLock, RowLocks, Unlocked};
+use lock::{LockGuard, ProjectLockKey};
 pub use lock_instant::LockInstant;
+pub use lock_order::LockOrder;
 pub use mode::{AccessMode, OpensIn, RO, RW, WriteMode};
-pub use retry::{Attempt, conflicted, retrying, unique_violation_on};
+use nesting::UnitMark;
 use sqlx::postgres::PgConnection;
 use std::fmt::Display;
 use std::marker::PhantomData;
@@ -83,6 +86,8 @@ pub enum ServiceDbError {
     PoolBusy(#[source] sqlx::Error) = 8001,
     #[error("The request conflicted with a concurrent one; retry the request")]
     Conflicted(#[source] sqlx::Error) = 8002,
+    #[error("A unit of work was opened by a task that already holds one in its component")]
+    NestedUnit = 5009,
 }
 
 fn pool_busy(error: &TdError) -> bool {
@@ -104,7 +109,7 @@ impl ServiceDbError {
     /// A commit that failed: retryable when the database refused it for
     /// conflicting with a concurrent one.
     pub fn commit_failed(error: sqlx::Error) -> Self {
-        if retry::conflicted_sql(&error) {
+        if failure::conflicted_sql(&error) {
             ServiceDbError::Conflicted(error)
         } else {
             ServiceDbError::CannotCommitTransaction(error)
@@ -253,13 +258,10 @@ impl<S: DbScope, D: ScopedBy<S>, P: ServingPool> DbPool<S, P, D> {
         self.open::<RO>(Unit::At(Location::caller()))
     }
 
-    /// A `SERIALIZABLE` write transaction, scoped. A conflict fails it, so it
-    /// opens only for an [`Attempt`] of [`retrying`].
+    /// A `READ COMMITTED` write transaction, scoped: it decides only from the
+    /// rows it locks.
     #[track_caller]
-    pub fn begin(
-        &self,
-        _attempt: Attempt,
-    ) -> impl Future<Output = Result<GatedConnection<RW, S, D>, TdError>> {
+    pub fn begin(&self) -> impl Future<Output = Result<GatedConnection<RW, S, D>, TdError>> {
         self.open::<RW>(Unit::At(Location::caller()))
     }
 
@@ -270,6 +272,9 @@ impl<S: DbScope, D: ScopedBy<S>, P: ServingPool> DbPool<S, P, D> {
     /// A unit whose mode locks its project waits for the lock before it
     /// begins, for no longer than the pool waits for a connection.
     async fn open<M: OpensIn<S>>(&self, unit: Unit) -> Result<GatedConnection<M, S, D>, TdError> {
+        let Some(mark) = UnitMark::take(D::SCHEMA_KEY) else {
+            return Err(ServiceDbError::NestedUnit.into());
+        };
         let kind = P::KIND;
         let pool = self.pools.get::<D>(kind)?;
         let project = self.scope.project();
@@ -280,7 +285,7 @@ impl<S: DbScope, D: ScopedBy<S>, P: ServingPool> DbPool<S, P, D> {
         };
         let started = Instant::now();
         let held = match &key {
-            None => Held::default(),
+            None => LockGuard::default(),
             Some(key) => match self.pools.locker().take(key, pool.acquire_timeout()).await {
                 Some(held) => held,
                 None => {
@@ -331,17 +336,32 @@ impl<S: DbScope, D: ScopedBy<S>, P: ServingPool> DbPool<S, P, D> {
             "db.tx: began"
         );
         let log = UnitLog::began(unit, kind, project.map(str::to_owned), lock, lock_wait);
-        let mut conn = DomainConnection::<D, S, M>::new(trx);
+        let mut conn =
+            DomainConnection::<D, S, M>::new(trx, LockOrder::sharing(pool.lock_ranks.clone()));
+        if let Some(key) = &key
+            && let Err(error) = key.hold_in(&mut conn).await
+        {
+            if matches!(error, ServiceDbError::LockBusy) {
+                warn!(
+                    unit = %unit,
+                    pool = %kind,
+                    project_id = project,
+                    "db.tx: gave up waiting for another process's project lock"
+                );
+                telemetry::gave_up(unit, GaveUpOn::ProjectLock);
+            }
+            return Err(error.into());
+        }
         self.scope.apply(&mut conn).await?;
-        Ok(GatedConnection::new(conn, M::instant(), held, log))
+        Ok(GatedConnection::new(conn, M::instant(), held, log, mark))
     }
 
-    /// [`open`](Self::open) for a service's parameter, which the service
-    /// names once it ends it.
-    pub(super) async fn open_extracted<M: OpensIn<S>>(
+    /// [`open`](Self::open) for the parameter of service `unit`.
+    pub(super) async fn open_service<M: OpensIn<S>>(
         &self,
+        unit: &'static str,
     ) -> Result<GatedConnection<M, S, D>, TdError> {
-        self.open::<M>(Unit::Extracted).await
+        self.open::<M>(Unit::Service(unit)).await
     }
 }
 
