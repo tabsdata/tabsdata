@@ -24,7 +24,8 @@ exist in both repos, and after dependency changes here ee needs re-locking
 - `server/libraries/` — Rust workspace crates. Prefixes are semantic:
   `td-*` core, `ta-*` abstract/trait layer, `te-*` extension implementations
   (in `extensions/rust/`), `tm-*` proc macros (in `macros/`, a separate
-  workspace).
+  workspace). A crate folder holding a `.retired` file stays in the tree but
+  out of the workspace, and the build scripts that walk the tree skip it.
 - `server/binaries/td-server/` — all server binaries as `[[bin]]` targets
   (`tdkserver`, `td_apiserver`, `td_dbmanager`, ...). Binary names must stay in
   sync with `setup.toml` `[[binary_groups]]` and the bundling utils in the

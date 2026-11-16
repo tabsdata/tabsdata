@@ -166,6 +166,9 @@ def bump_version(root_folder, old_version, new_version, bump_files):
     root_folder = os.path.abspath(root_folder)
     warnings = []
     for folder, folders, files in os.walk(root_folder):
+        if ".retired" in files:
+            folders[:] = []
+            continue
         folders[:] = [d for d in folders if d not in IGNORED_FOLDERS]
         for file in files:
             path = os.path.join(folder, file)

@@ -271,6 +271,9 @@ cargo_tomls = []
 skip = {".claude", "cache", "node_modules", "target", "tabsdata-ui", "venv"}
 for project in PROJECTS:
     for root, dirs, files in os.walk(project, topdown=True, followlinks=True):
+        if ".retired" in files:
+            dirs[:] = []
+            continue
         dirs[:] = [d for d in dirs if d not in skip]
         if "Cargo.toml" in files:
             logger.debug(f"🍅 Found manifest at {root}")

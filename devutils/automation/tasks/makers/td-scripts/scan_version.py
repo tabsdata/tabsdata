@@ -74,6 +74,9 @@ PROJECTS = [
 def scan_project(project_path: str, old_version: str) -> list[str]:
     matches = []
     for folder, folders, files in os.walk(project_path, followlinks=False):
+        if ".retired" in files:
+            folders[:] = []
+            continue
         folders[:] = [
             directory
             for directory in folders
