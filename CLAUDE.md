@@ -26,7 +26,7 @@ exist in both repos, and after dependency changes here ee needs re-locking
   (in `extensions/rust/`), `tm-*` proc macros (in `macros/`, a separate
   workspace).
 - `server/binaries/td-server/` — all server binaries as `[[bin]]` targets
-  (`tdserver`, `td_apiserver`, `td_supervisor`, ...). Binary names must stay in
+  (`tdkserver`, `td_apiserver`, `td_dbmanager`, ...). Binary names must stay in
   sync with `setup.toml` `[[binary_groups]]` and the bundling utils in the
   tabsdata package (grep for `binary_groups`).
 - `client/platform/src/main/python/` — the `tabsdata` distribution: a thin

@@ -47,7 +47,6 @@ members = [
     "server/libraries/td-authz",
     "server/libraries/td-bridge",
     "server/libraries/td-common",
-    "server/libraries/td-crontrigger",
     "server/libraries/td-database",
     "server/libraries/td-error",
     "server/libraries/td-execution",
@@ -60,9 +59,7 @@ members = [
     "server/libraries/td-queries",
     "server/libraries/td-security",
     "server/libraries/td-services",
-    "server/libraries/td-shuttle",
     "server/libraries/td-storage",
-    "server/libraries/td-supervisor",
     "server/libraries/td-tableframe",
     "server/libraries/td-tdd",
     "server/libraries/td-test",
@@ -222,9 +219,6 @@ path = "server/libraries/td-bridge"
 [workspace.dependencies.td-common]
 path = "server/libraries/td-common"
 
-[workspace.dependencies.td-crontrigger]
-path = "server/libraries/td-crontrigger"
-
 [workspace.dependencies.td-database]
 path = "server/libraries/td-database"
 
@@ -282,14 +276,8 @@ path = "server/libraries/td-services"
 [workspace.dependencies.td-server]
 path = "server/binaries/td-server"
 
-[workspace.dependencies.td-shuttle]
-path = "server/libraries/td-shuttle"
-
 [workspace.dependencies.td-storage]
 path = "server/libraries/td-storage"
-
-[workspace.dependencies.td-supervisor]
-path = "server/libraries/td-supervisor"
 
 [workspace.dependencies.td-tableframe]
 path = "server/libraries/td-tableframe"

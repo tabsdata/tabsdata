@@ -26,14 +26,9 @@ name = "tabsdata"
 package = "tabsdata"
 names = [
     "td_about",
-  # "td_bootloader",
-  # "td_crontrigger",
-  # "td_supervisor",
-  # "td_transporter1",
     "tdkserver",
     "tdk_kcheck",
     "tdk_kupgrader",
-  # "tdserver",
 ]
 
 [[binary_groups]]

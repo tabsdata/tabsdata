@@ -28,33 +28,13 @@ path = "src/tdabout.rs"
 name = "td_apiserver"
 path = "src/apiserver.rs"
 
-# [[bin]]
-# name = "td_bootloader"
-# path = "src/bootloader.rs"
-
-# [[bin]]
-# name = "td_crontrigger"
-# path = "src/crontrigger.rs"
-
 [[bin]]
 name = "td_dbmanager"
 path = "src/dbmanager.rs"
 
-# [[bin]]
-# name = "td_supervisor"
-# path = "src/supervisor.rs"
-
 [[bin]]
 name = "td_tdmanager"
 path = "src/tdmanager.rs"
-
-# [[bin]]
-# name = "td_transporter1"
-# path = "src/transporter1.rs"
-
-[[bin]]
-name = "td_transporter2"
-path = "src/transporter2.rs"
 
 [[bin]]
 name = "tdk_kcheck"
@@ -68,28 +48,6 @@ path = "src/tdkupgrader.rs"
 name = "tdkserver"
 path = "src/tdkserver.rs"
 
-# [[bin]]
-# name = "tdserver"
-# path = "src/tdserver.rs"
-
-# Dummy workers for tdkserver (lifecycle simulators for Kminus -- internal testing only)
-
-[[bin]]
-name = "td_ic"
-path = "src/dummy/tdk_ic.rs"
-
-[[bin]]
-name = "td_ac"
-path = "src/dummy/tdk_ac.rs"
-
-[[bin]]
-name = "td_fc"
-path = "src/dummy/tdk_fc.rs"
-
-[[bin]]
-name = "td_ec"
-path = "src/dummy/tdk_ec.rs"
-
 [features]
 api-docs = []
 enterprise = []
@@ -99,10 +57,7 @@ td-test = [
     "test-utils",
     "td-apiserver/td-test",
     "td-common/td-test",
-    "td-crontrigger/td-test",
     "td-process/td-test",
-    "td-shuttle/td-test",
-    "td-supervisor/td-test",
 ]
 dummy = []
 mock-env = []
@@ -136,11 +91,8 @@ ta-edition = { workspace = true }
 td-apiserver = { workspace = true }
 td-common = { workspace = true }
 td-database = { workspace = true }
-td-crontrigger = { workspace = true }
 td-kubernetes = { workspace = true }
 td-process = { workspace = true }
-td-shuttle = { workspace = true }
-td-supervisor = { workspace = true }
 
 ## Extensions
 
