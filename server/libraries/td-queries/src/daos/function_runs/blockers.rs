@@ -4,7 +4,7 @@
 
 //! Which upstream runs hold a run on hold.
 
-use crate::QueryExecutor;
+use crate::Serves;
 use crate::daos::function_runs::LogicalRuns;
 use crate::daos::function_runs::chain::{ProducerLfr, producer_chain, producer_status_in_strict};
 use sea_query::{Expr, ExprTrait, SelectStatement};
@@ -18,7 +18,7 @@ use td_objects::types::basic::{LogicalFunctionRunId, LogicalFunctionRunStatus};
 
 impl<E> LogicalRuns<E>
 where
-    E: QueryExecutor,
+    E: Serves<LogicalFunctionRunDB>,
 {
     /// `(run, upstream)` for every Failed or OnHold upstream run of the
     /// `runs`, across executions.

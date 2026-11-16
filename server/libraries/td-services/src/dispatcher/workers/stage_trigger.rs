@@ -14,7 +14,7 @@ use td_bridge::messaging::{
 use td_bridge::{BridgeProviderHandle, Orchestrator};
 use td_common::id;
 use td_common::worker::{Callback, MessageAction, RequestMessagePayload, WorkerClass, WorkerName};
-use td_database::access::{AccessMode, DbScope};
+use td_database::access::{AccessMode, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::{ApiError, TdError, api_error};
 use td_objects::dxo::function::FunctionDBWithBundleBasePath;
@@ -33,7 +33,7 @@ use tracing::instrument;
     level = "debug",
     err(Debug, level = "debug")
 )]
-pub async fn start_stage_trigger_workers<S: DbScope, M: AccessMode>(
+pub async fn start_stage_trigger_workers<S: SeesProjectRows, M: AccessMode>(
     orchestrator: Orchestrator,
     storage: &Storage,
     internal_api: &InternalApi,

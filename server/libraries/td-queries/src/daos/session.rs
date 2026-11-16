@@ -2,8 +2,7 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-use crate::QueryExecutor;
-use crate::Writes;
+use crate::WritesTo;
 use sea_query::{DeleteStatement, Expr, ExprTrait, LockBehavior, LockType, Query};
 use ta_objects::Dao;
 use ta_objects::SeaValue;
@@ -19,7 +18,7 @@ pub struct Sessions<E> {
 
 impl<E> Sessions<E>
 where
-    E: QueryExecutor + Writes,
+    E: WritesTo<SessionDB>,
 {
     /// Deletes one batch of sessions whose `expires_on` is in the past,
     /// passing over any another transaction holds, so a purge never waits on

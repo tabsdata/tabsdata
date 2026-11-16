@@ -2,8 +2,8 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
+use crate::Serves;
 use crate::primitives::chunked::MAX_QUERY_CONDITIONS;
-use crate::{QueryExecutor, Serves};
 use sea_query::{
     Alias, Asterisk, Condition, Expr, ExprTrait, Func, Iden, JoinType, Order, Query,
     SelectStatement, SubQueryStatement, UnionType,
@@ -11,7 +11,6 @@ use sea_query::{
 use ta_objects::errors::SqlError;
 use ta_objects::{HasColumn, SelectDao, TimelineDao, single_row};
 use ta_objects::{SameInner, SeaValue};
-use td_database::domain::Domained;
 use td_database::sea_query::builder::SeaQueryExt;
 use td_objects::types::basic::LogicalTableDataVersionId;
 use td_objects::types::table_ref::{Version, Versions};
@@ -265,7 +264,7 @@ async fn count_from_key<D, E, V>(
 where
     D: SelectDao + TimelineDao,
     V: SameInner<D::VersionOrder>,
-    E: QueryExecutor + Domained<Domain = D::Db>,
+    E: Serves<D>,
 {
     Query::select()
         .expr(Func::count(Expr::col(Asterisk)))
@@ -273,7 +272,7 @@ where
         .cond_where(timeline_cond::<D, V>(partition, on).add(key_expr::<D>().gte(key)))
         .take()
         .build_query_scalar::<i64>()
-        .fetch_one(executor.reuse())
+        .fetch_one(&mut *executor)
         .await
         .map_err(SqlError::on_read::<D>)
 }
@@ -286,7 +285,7 @@ async fn timeline_len<D, E, V>(
 where
     D: SelectDao + TimelineDao,
     V: SameInner<D::VersionOrder>,
-    E: QueryExecutor + Domained<Domain = D::Db>,
+    E: Serves<D>,
 {
     let len = Query::select()
         .expr(Func::count(Expr::col(Asterisk)))
@@ -294,7 +293,7 @@ where
         .cond_where(timeline_cond::<D, V>(partition, on))
         .take()
         .build_query_scalar::<i64>()
-        .fetch_one(executor.reuse())
+        .fetch_one(&mut *executor)
         .await
         .map_err(SqlError::on_read::<D>)?;
     Ok(len as i128)
@@ -311,7 +310,7 @@ async fn ascending_pos<D, E, V>(
 where
     D: SelectDao + TimelineDao + HasColumn<LogicalTableDataVersionId>,
     V: SameInner<D::VersionOrder>,
-    E: QueryExecutor + Domained<Domain = D::Db>,
+    E: Serves<D>,
 {
     match version {
         Version::Head(back) => Ok(Some(total - 1 + *back as i128)),
@@ -344,7 +343,7 @@ async fn range_scan<D, E, V>(
 where
     D: SelectDao + TimelineDao + HasColumn<LogicalTableDataVersionId>,
     V: SameInner<D::VersionOrder>,
-    E: QueryExecutor + Domained<Domain = D::Db>,
+    E: Serves<D>,
 {
     match (from, to) {
         (Version::Head(f), Version::Head(t)) => Ok(head_range_scan(*f, *t)),
@@ -397,7 +396,7 @@ async fn select_for<D, E, V>(
 where
     D: SelectDao + TimelineDao + HasColumn<LogicalTableDataVersionId>,
     V: SameInner<D::VersionOrder>,
-    E: QueryExecutor + Domained<Domain = D::Db>,
+    E: Serves<D>,
 {
     match versions {
         Versions::New => Err(SqlError::SelectVersionsNew),
@@ -445,7 +444,7 @@ impl<E, V, P> DataVersion<'_, E, V, P> {
         query.limit(2);
         let rows = query
             .build_query_as()
-            .fetch_all(executor.reuse())
+            .fetch_all(&mut executor)
             .await
             .map_err(SqlError::on_read::<D>)?;
         single_row::<D>(rows)
@@ -466,7 +465,7 @@ impl<E, V, P> DataVersion<'_, E, V, P> {
         let mut query = select_for::<D, E, V>(&mut executor, partition, on, versions).await?;
         let r = query
             .build_query_as()
-            .fetch_all(executor.reuse())
+            .fetch_all(&mut executor)
             .await
             .map_err(SqlError::on_read::<D>)?;
         Ok(r)
@@ -542,7 +541,7 @@ impl<E, V, P> Heads<'_, E, V, P> {
             };
             let found: Vec<D> = query
                 .build_query_as()
-                .fetch_all(executor.reuse())
+                .fetch_all(&mut executor)
                 .await
                 .map_err(SqlError::on_read::<D>)?;
             rows.extend(found);

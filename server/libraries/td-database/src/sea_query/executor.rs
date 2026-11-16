@@ -3,13 +3,9 @@
 //
 
 //! [`SeaExecutor`] — running a sea-query statement against one database domain.
-//! An implementor supplies only [`run`](SeaExecutor::run), which obtains a
-//! [`PgConnection`] and applies a [`RunOp`]; every method a caller reaches for
-//! is provided on top of it.
-//!
-//! Every method is `run_`-prefixed: this is the raw seam, and the unprefixed
-//! names belong to the typed surface in `td-queries`, which is in scope on
-//! the same executors.
+//! An implementor supplies [`run`](SeaExecutor::run), which obtains a
+//! [`PgConnection`] and applies a [`RunOp`]; the fetch terminals of
+//! [`builder`](crate::sea_query::builder) pick the op.
 //!
 //! [`RunOp`] is a `fn` pointer rather than a closure on purpose: it makes the
 //! `for<'a>` binding explicit, which closure inference will not produce for a
@@ -20,7 +16,6 @@
 use crate::domain::Domained;
 use crate::generated_sql::generated;
 use crate::pool::TdPool;
-use crate::sea_query::builder::SeaQuerySqlxBuild;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use sea_query_sqlx::SqlxValues;
@@ -32,12 +27,12 @@ use sqlx::{Decode, Error, FromRow, Postgres, Type};
 pub type RunOp<T> =
     for<'a> fn(String, SqlxValues, &'a mut PgConnection) -> BoxFuture<'a, Result<T, Error>>;
 
-mod op {
+pub(crate) mod op {
     use super::*;
 
     macro_rules! op {
         ($name:ident, $ret:ty, $query:ident, $fetch:ident) => {
-            pub(super) fn $name<'a>(
+            pub(crate) fn $name<'a>(
                 sql: String,
                 values: SqlxValues,
                 conn: &'a mut PgConnection,
@@ -46,7 +41,7 @@ mod op {
             }
         };
         ($name:ident, $ret:ty, $query:ident, $fetch:ident, $o:ident: $($bound:tt)+) => {
-            pub(super) fn $name<'a, $o: Send + Unpin + $($bound)+>(
+            pub(crate) fn $name<'a, $o: Send + Unpin + $($bound)+>(
                 sql: String,
                 values: SqlxValues,
                 conn: &'a mut PgConnection,
@@ -59,7 +54,7 @@ mod op {
     /// An unnamed statement: PostgreSQL plans it at bind time with the real
     /// parameter values, where a named statement's generic plan is blind to
     /// them after its fifth execution on a connection.
-    pub(super) fn fetch_all_as_planned_per_call<
+    pub(crate) fn fetch_all_as_planned_per_call<
         'a,
         O: Send + Unpin + for<'r> FromRow<'r, PgRow>,
     >(
@@ -78,8 +73,6 @@ mod op {
 
     op!(execute, PgQueryResult, query_with, execute);
     op!(fetch_all, Vec<PgRow>, query_with, fetch_all);
-    op!(fetch_one, PgRow, query_with, fetch_one);
-    op!(fetch_optional, Option<PgRow>, query_with, fetch_optional);
 
     op!(fetch_all_as, Vec<O>, query_as_with, fetch_all, O: for<'r> FromRow<'r, PgRow>);
     op!(fetch_one_as, O, query_as_with, fetch_one, O: for<'r> FromRow<'r, PgRow>);
@@ -94,167 +87,75 @@ mod op {
 }
 
 /// Sqlx executor for SeaQueries; serves exactly one database domain
-/// ([`Domained`] supertrait).
-pub trait SeaExecutor: Domained + Sized {
-    /// A short-lived executor obtained by reborrowing `self` — the same
-    /// database in the same RLS scope and mode, so a reused executor reaches
-    /// exactly what its parent does.
-    type Reused<'a>: SeaExecutor
-        + Send
-        + Domained<Domain = Self::Domain, Scope = Self::Scope, Mode = Self::Mode>
-    where
-        Self: 'a;
-
-    /// Obtain a short-lived executor for one query in a loop.
-    /// For pools this is a no-op copy; for connections it reborrows.
-    fn reuse(&mut self) -> Self::Reused<'_>;
-
-    /// The one primitive; every method below forwards to it.
+/// ([`Domained`] supertrait). Implemented by what holds the connection, so a
+/// borrow of an executor is an executor too: a helper handed `&mut conn`
+/// leaves `conn` to its caller.
+pub trait SeaExecutor: Domained + Send + Sized {
     fn run<'e, T: Send + 'e>(
-        self,
-        query: impl SeaQuerySqlxBuild,
+        &'e mut self,
+        sql: String,
+        values: SqlxValues,
+        op: RunOp<T>,
+    ) -> BoxFuture<'e, Result<T, Error>>;
+
+    /// [`Self::run`] on an executor the statement consumes, which is what a
+    /// fetch terminal is handed.
+    fn run_once<'e, T: Send + 'e>(
+        mut self,
+        sql: String,
+        values: SqlxValues,
         op: RunOp<T>,
     ) -> BoxFuture<'e, Result<T, Error>>
     where
-        Self: 'e;
-
-    fn run_execute<'e>(
-        self,
-        query: impl SeaQuerySqlxBuild,
-    ) -> BoxFuture<'e, Result<PgQueryResult, Error>>
-    where
         Self: 'e,
     {
-        self.run(query, op::execute)
+        async move { self.run(sql, values, op).await }.boxed()
+    }
+}
+
+impl<E: SeaExecutor> SeaExecutor for &mut E {
+    fn run<'e, T: Send + 'e>(
+        &'e mut self,
+        sql: String,
+        values: SqlxValues,
+        op: RunOp<T>,
+    ) -> BoxFuture<'e, Result<T, Error>> {
+        E::run(self, sql, values, op)
     }
 
-    fn run_fetch_all<'e>(
+    fn run_once<'e, T: Send + 'e>(
         self,
-        query: impl SeaQuerySqlxBuild,
-    ) -> BoxFuture<'e, Result<Vec<PgRow>, Error>>
+        sql: String,
+        values: SqlxValues,
+        op: RunOp<T>,
+    ) -> BoxFuture<'e, Result<T, Error>>
     where
         Self: 'e,
     {
-        self.run(query, op::fetch_all)
-    }
-
-    fn run_fetch_one<'e>(self, query: impl SeaQuerySqlxBuild) -> BoxFuture<'e, Result<PgRow, Error>>
-    where
-        Self: 'e,
-    {
-        self.run(query, op::fetch_one)
-    }
-
-    fn run_fetch_optional<'e>(
-        self,
-        query: impl SeaQuerySqlxBuild,
-    ) -> BoxFuture<'e, Result<Option<PgRow>, Error>>
-    where
-        Self: 'e,
-    {
-        self.run(query, op::fetch_optional)
-    }
-
-    fn run_fetch_all_as<'e, O: Send + Unpin + for<'r> FromRow<'r, PgRow> + 'e>(
-        self,
-        query: impl SeaQuerySqlxBuild,
-    ) -> BoxFuture<'e, Result<Vec<O>, Error>>
-    where
-        Self: 'e,
-    {
-        self.run(query, op::fetch_all_as::<O>)
-    }
-
-    fn run_fetch_all_as_planned_per_call<'e, O: Send + Unpin + for<'r> FromRow<'r, PgRow> + 'e>(
-        self,
-        query: impl SeaQuerySqlxBuild,
-    ) -> BoxFuture<'e, Result<Vec<O>, Error>>
-    where
-        Self: 'e,
-    {
-        self.run(query, op::fetch_all_as_planned_per_call::<O>)
-    }
-
-    fn run_fetch_one_as<'e, O: Send + Unpin + for<'r> FromRow<'r, PgRow> + 'e>(
-        self,
-        query: impl SeaQuerySqlxBuild,
-    ) -> BoxFuture<'e, Result<O, Error>>
-    where
-        Self: 'e,
-    {
-        self.run(query, op::fetch_one_as::<O>)
-    }
-
-    fn run_fetch_optional_as<'e, O: Send + Unpin + for<'r> FromRow<'r, PgRow> + 'e>(
-        self,
-        query: impl SeaQuerySqlxBuild,
-    ) -> BoxFuture<'e, Result<Option<O>, Error>>
-    where
-        Self: 'e,
-    {
-        self.run(query, op::fetch_optional_as::<O>)
-    }
-
-    fn run_fetch_all_scalar<
-        'e,
-        O: Send + Unpin + for<'r> Decode<'r, Postgres> + Type<Postgres> + 'e,
-    >(
-        self,
-        query: impl SeaQuerySqlxBuild,
-    ) -> BoxFuture<'e, Result<Vec<O>, Error>>
-    where
-        Self: 'e,
-    {
-        self.run(query, op::fetch_all_scalar::<O>)
-    }
-
-    fn run_fetch_one_scalar<
-        'e,
-        O: Send + Unpin + for<'r> Decode<'r, Postgres> + Type<Postgres> + 'e,
-    >(
-        self,
-        query: impl SeaQuerySqlxBuild,
-    ) -> BoxFuture<'e, Result<O, Error>>
-    where
-        Self: 'e,
-    {
-        self.run(query, op::fetch_one_scalar::<O>)
-    }
-
-    fn run_fetch_optional_scalar<
-        'e,
-        O: Send + Unpin + for<'r> Decode<'r, Postgres> + Type<Postgres> + 'e,
-    >(
-        self,
-        query: impl SeaQuerySqlxBuild,
-    ) -> BoxFuture<'e, Result<Option<O>, Error>>
-    where
-        Self: 'e,
-    {
-        self.run(query, op::fetch_optional_scalar::<O>)
+        E::run(self, sql, values, op)
     }
 }
 
 /// Per statement, as sqlx does internally when handed a pool.
 impl SeaExecutor for &'_ PgPool {
-    type Reused<'a>
-        = &'a PgPool
-    where
-        Self: 'a;
-
-    fn reuse(&mut self) -> Self::Reused<'_> {
-        self
+    fn run<'e, T: Send + 'e>(
+        &'e mut self,
+        sql: String,
+        values: SqlxValues,
+        op: RunOp<T>,
+    ) -> BoxFuture<'e, Result<T, Error>> {
+        (*self).run_once(sql, values, op)
     }
 
-    fn run<'e, T: Send + 'e>(
+    fn run_once<'e, T: Send + 'e>(
         self,
-        query: impl SeaQuerySqlxBuild,
+        sql: String,
+        values: SqlxValues,
         op: RunOp<T>,
     ) -> BoxFuture<'e, Result<T, Error>>
     where
         Self: 'e,
     {
-        let (sql, values) = query.build_sea_query();
         let pool = self.clone();
         async move {
             let mut conn = pool.acquire().await?;
@@ -265,46 +166,35 @@ impl SeaExecutor for &'_ PgPool {
 }
 
 impl SeaExecutor for &'_ TdPool {
-    type Reused<'a>
-        = &'a TdPool
-    where
-        Self: 'a;
-
-    fn reuse(&mut self) -> Self::Reused<'_> {
-        self
+    fn run<'e, T: Send + 'e>(
+        &'e mut self,
+        sql: String,
+        values: SqlxValues,
+        op: RunOp<T>,
+    ) -> BoxFuture<'e, Result<T, Error>> {
+        (*self).run_once(sql, values, op)
     }
 
-    fn run<'e, T: Send + 'e>(
+    fn run_once<'e, T: Send + 'e>(
         self,
-        query: impl SeaQuerySqlxBuild,
+        sql: String,
+        values: SqlxValues,
         op: RunOp<T>,
     ) -> BoxFuture<'e, Result<T, Error>>
     where
         Self: 'e,
     {
-        self.as_ref().run(query, op)
+        self.as_ref().run_once(sql, values, op)
     }
 }
 
-impl SeaExecutor for &mut PgConnection {
-    type Reused<'a>
-        = &'a mut PgConnection
-    where
-        Self: 'a;
-
-    fn reuse(&mut self) -> Self::Reused<'_> {
-        self
-    }
-
+impl SeaExecutor for PgConnection {
     fn run<'e, T: Send + 'e>(
-        self,
-        query: impl SeaQuerySqlxBuild,
+        &'e mut self,
+        sql: String,
+        values: SqlxValues,
         op: RunOp<T>,
-    ) -> BoxFuture<'e, Result<T, Error>>
-    where
-        Self: 'e,
-    {
-        let (sql, values) = query.build_sea_query();
-        async move { op(sql, values, self).await }.boxed()
+    ) -> BoxFuture<'e, Result<T, Error>> {
+        op(sql, values, self)
     }
 }

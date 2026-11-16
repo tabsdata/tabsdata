@@ -89,9 +89,9 @@ async fn wait_until_blocking<S: DbScope, L: LockKind>(
     );
 }
 
-async fn wait_until_queued(db: &TdPool, project: &ProjectId, what: &str) {
+async fn wait_until_queued(project: &ProjectId, what: &str) {
     assert!(
-        wait_until_queued_on_lock(db, project, BLOCKED_WITHIN).await,
+        wait_until_queued_on_lock(project, BLOCKED_WITHIN).await,
         "{what} never waited on the gate"
     );
 }
@@ -277,7 +277,7 @@ async fn test_a_rename_racing_a_delete_does_not_deadlock(db: TdPool) -> Result<(
                 .await
         }
     });
-    wait_until_queued(&db, &current.project_id, "the rename").await;
+    wait_until_queued(&current.project_id, "the rename").await;
     let cascade = delete_project_roles(
         gate.get(Grant::asserted("delete held open")),
         &current.project_id,

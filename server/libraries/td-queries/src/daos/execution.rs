@@ -12,10 +12,10 @@ use ta_objects::{Dao, FromDao};
 use td_database::sea_query::builder::SeaQueryExt;
 use td_error::TdError;
 use td_objects::dxo::crudl::{ListParams, ListResponse};
+use td_objects::dxo::execution::ExecutionDB;
 use td_objects::dxo::execution::{Execution, ExecutionDBIden};
 use td_objects::dxo::logical::{LogicalFunctionRunDBIden, LogicalFunctionRunInputDBIden};
 use td_objects::dxo::physical_function_run::PhysicalFunctionRunDBIden;
-use td_objects::dxo::tag::TagDB;
 use td_objects::list::params::ListQueryParams;
 use td_objects::types::basic::{FunctionVersionId, LogicalTableDataVersionId};
 
@@ -30,7 +30,7 @@ pub struct Executions<E> {
 
 impl<E> Executions<E>
 where
-    E: Serves<TagDB>,
+    E: Serves<ExecutionDB>,
 {
     /// Executions that consumed `tdv_id` as an input.
     pub async fn list_by_table_data_version(

@@ -5,7 +5,7 @@
 //! Dispatcher-side LFR queries: readiness, commit, blocked inputs, the
 //! downstream cascade hop and the previous-run lookup.
 
-use crate::QueryExecutor;
+use crate::Serves;
 use crate::daos::function_runs::LogicalRuns;
 use crate::daos::function_runs::chain::{
     ProducerLfr, Visibility, build_chain, producer_chain, producer_status_in_strict,
@@ -33,7 +33,7 @@ use td_objects::types::basic::{
 
 impl<E> LogicalRuns<E>
 where
-    E: QueryExecutor,
+    E: Serves<LogicalFunctionRunDB>,
 {
     /// Scheduled / ReScheduled LFRs whose inputs all have a materialization
     /// visible at `at` from a Done or Committed producer, oldest-triggered

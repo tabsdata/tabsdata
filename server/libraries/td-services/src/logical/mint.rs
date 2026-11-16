@@ -106,7 +106,7 @@ pub async fn mint_function_run(
     let base_path = resolve_output_base_path(conn, &runnable.function_version_id).await?;
     let fr = build_function_run(lfr, runnable, at, &base_path)?;
     conn.scd2().open(&fr, at).await?;
-    runs_reattempted(conn, std::slice::from_ref(&lfr.id)).await?;
+    runs_reattempted(&mut *conn, std::slice::from_ref(&lfr.id)).await?;
     Ok(fr)
 }
 

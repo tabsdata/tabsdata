@@ -7,7 +7,7 @@
 
 use sqlx::{Encode, Error, Executor, PgConnection, Postgres, Type};
 use std::time::Duration;
-use td_database::pool::TdPool;
+use td_database::domain::Apiserver;
 use td_database::test_utils::generated;
 use td_database::test_utils::waiting_on;
 use td_objects::types::basic::ProjectId;
@@ -105,10 +105,10 @@ pub async fn trigger_disagreements(
 }
 
 /// Whether a unit queues on `project`'s lock, not on a row, within `within`.
-pub async fn wait_until_queued_on_lock(db: &TdPool, project: &ProjectId, within: Duration) -> bool {
+pub async fn wait_until_queued_on_lock(project: &ProjectId, within: Duration) -> bool {
     let deadline = tokio::time::Instant::now() + within;
     loop {
-        if waiting_on(db, project) > 0 {
+        if waiting_on::<Apiserver>(project) > 0 {
             return true;
         }
         if tokio::time::Instant::now() >= deadline {

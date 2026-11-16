@@ -3,9 +3,7 @@
 //
 
 use crate::Queries;
-use crate::Writes;
-use td_database::access::{Holds, InProject, ProjectLock};
-use td_database::domain::Apiserver;
+use crate::test_utils::seed::Seeds;
 use td_error::TdError;
 use td_objects::and;
 use td_objects::dxo::collection::CollectionDB;
@@ -26,7 +24,7 @@ use td_objects::types::basic::{DependencyPos, LogicalFunctionRunInputId, Version
 /// defaults its `project_id` from the scope.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn seed_logical_input(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     collection: &CollectionDB,
     execution: &ExecutionDB,
     transaction: &TransactionDB,
@@ -35,8 +33,7 @@ pub(crate) async fn seed_logical_input(
     requirement_dependency_pos: Option<&DependencyPos>,
     requirement_version_pos: &VersionPos,
 ) -> Result<LogicalFunctionRunInputDB, TdError> {
-    let consumer_lfr: LogicalFunctionRunDB = executor
-        .reuse()
+    let consumer_lfr: LogicalFunctionRunDB = (&mut executor)
         .fetch_one(and!(
             &physical_function_run.execution_id,
             &physical_function_run.function_id
@@ -61,8 +58,8 @@ pub(crate) async fn seed_logical_input(
         requirement_table_version_id: requirement_table_data_version
             .map(|tdv| tdv.table_version_id),
     };
-    executor.reuse().insert(&ffr_input).await?;
-    Ok(executor.reuse().fetch_one(&ffr_input.id).await?)
+    (&mut executor).insert(&ffr_input).await?;
+    Ok((&mut executor).fetch_one(&ffr_input.id).await?)
 }
 
 #[cfg(test)]

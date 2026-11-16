@@ -3,9 +3,7 @@
 //
 
 use crate::Queries;
-use crate::Writes;
-use td_database::access::{Holds, InProject, ProjectLock};
-use td_database::domain::Apiserver;
+use crate::test_utils::seed::Seeds;
 use td_error::TdError;
 use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::execution::ExecutionDB;
@@ -19,7 +17,7 @@ use td_objects::types::basic::{
 };
 
 pub(crate) async fn seed_worker(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     collection: &CollectionDB,
     function: &FunctionDB,
     worker_type: &WorkerType,
@@ -51,12 +49,12 @@ pub(crate) async fn seed_worker(
         worker_config,
     };
 
-    executor.reuse().insert(&worker_db).await?;
-    Ok(executor.reuse().fetch_one(&worker_db.id).await?)
+    (&mut executor).insert(&worker_db).await?;
+    Ok((&mut executor).fetch_one(&worker_db.id).await?)
 }
 
 pub(crate) async fn seed_function_runner_worker(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     execution: &ExecutionDB,
     transaction: &TransactionDB,
     physical_function_run: &PhysicalFunctionRunDB,
@@ -85,8 +83,8 @@ pub(crate) async fn seed_function_runner_worker(
         worker_config: None,
     };
 
-    executor.reuse().insert(&worker_db).await?;
-    Ok(executor.reuse().fetch_one(&worker_db.id).await?)
+    (&mut executor).insert(&worker_db).await?;
+    Ok((&mut executor).fetch_one(&worker_db.id).await?)
 }
 
 #[cfg(test)]

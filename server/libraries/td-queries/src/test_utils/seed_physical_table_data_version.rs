@@ -3,9 +3,8 @@
 //
 
 use crate::Queries;
-use crate::Writes;
-use td_database::access::{Holds, InProject, LockInstant, ProjectLock};
-use td_database::domain::Apiserver;
+use crate::test_utils::seed::Seeds;
+use td_database::access::LockInstant;
 use td_error::TdError;
 use td_objects::and;
 use td_objects::dxo::collection::CollectionDB;
@@ -24,7 +23,7 @@ use td_objects::types::basic::{
 };
 
 pub(crate) async fn seed_physical_table_data_version_with_data(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     collection: &CollectionDB,
     execution: &ExecutionDB,
     transaction: &TransactionDB,
@@ -32,7 +31,7 @@ pub(crate) async fn seed_physical_table_data_version_with_data(
     table: &TableDB,
 ) -> Result<PhysicalTableDataVersionDB, TdError> {
     _seed_physical_table_data_version(
-        executor.reuse(),
+        &mut executor,
         collection,
         execution,
         transaction,
@@ -44,7 +43,7 @@ pub(crate) async fn seed_physical_table_data_version_with_data(
 }
 
 pub(crate) async fn seed_physical_table_data_version(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     collection: &CollectionDB,
     execution: &ExecutionDB,
     transaction: &TransactionDB,
@@ -52,7 +51,7 @@ pub(crate) async fn seed_physical_table_data_version(
     table: &TableDB,
 ) -> Result<PhysicalTableDataVersionDB, TdError> {
     _seed_physical_table_data_version(
-        executor.reuse(),
+        &mut executor,
         collection,
         execution,
         transaction,
@@ -64,7 +63,7 @@ pub(crate) async fn seed_physical_table_data_version(
 }
 
 pub async fn _seed_physical_table_data_version(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     collection: &CollectionDB,
     execution: &ExecutionDB,
     transaction: &TransactionDB,
@@ -77,15 +76,13 @@ pub async fn _seed_physical_table_data_version(
     // function-run seed when present (real flows materialize the
     // plan-minted row, they never mint a second one), minting only if the
     // table has none for this execution.
-    let producer_lfr: LogicalFunctionRunDB = executor
-        .reuse()
+    let producer_lfr: LogicalFunctionRunDB = (&mut executor)
         .fetch_one(and!(
             &physical_function_run.execution_id,
             &physical_function_run.function_id
         ))
         .await?;
-    let existing: Option<LogicalTableDataVersionDB> = executor
-        .reuse()
+    let existing: Option<LogicalTableDataVersionDB> = (&mut executor)
         .timeline()
         .fetch_first(and!(&execution.id, &table.table_id))
         .await?;
@@ -105,7 +102,7 @@ pub async fn _seed_physical_table_data_version(
                 triggered_by_id: transaction.triggered_by_id,
                 group_id: producer_lfr.group_id,
             };
-            executor.reuse().insert(&ltdv).await?;
+            (&mut executor).insert(&ltdv).await?;
             ltdv.id
         }
     };
@@ -134,15 +131,14 @@ pub async fn _seed_physical_table_data_version(
         with_data_table_data_version_id: None,
         logical_table_data_version_id: logical_id.clone(),
     };
-    executor
-        .reuse()
+    (&mut executor)
         .scd2()
         .open(
             &table_data_version_db,
             LockInstant::asserted(*physical_function_run.interval.valid_from),
         )
         .await?;
-    Ok(executor.reuse().timeline().fetch_one(&ptdv_id).await?)
+    Ok((&mut executor).timeline().fetch_one(&ptdv_id).await?)
 }
 
 #[cfg(test)]

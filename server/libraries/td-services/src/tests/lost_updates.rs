@@ -86,7 +86,7 @@ async fn test_description_update_racing_delete_keeps_the_project_deleted(
     let services = Services::with_defaults(db.clone());
     let racing = tokio::spawn(async move { services.update_project(update).await });
     assert!(
-        wait_until_queued_on_lock(&db, &p.project_id, BLOCKED_WITHIN).await,
+        wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
         "the update never waited on the delete"
     );
     gate.commit().await?;
@@ -152,7 +152,7 @@ async fn test_description_update_racing_rename_keeps_the_new_name(
     let services = Services::with_defaults(db.clone());
     let racing = tokio::spawn(async move { services.update_project(update).await });
     assert!(
-        wait_until_queued_on_lock(&db, &p.project_id, BLOCKED_WITHIN).await,
+        wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
         "the update never waited on the rename"
     );
     gate.commit().await?;
@@ -258,7 +258,7 @@ async fn test_collection_description_update_racing_rename_keeps_the_new_name(
     let services = Services::with_defaults(db.clone());
     let racing = tokio::spawn(async move { services.update_collection(update).await });
     assert!(
-        wait_until_queued_on_lock(&db, &p.project_id, BLOCKED_WITHIN).await,
+        wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
         "the update never waited on the rename"
     );
     gate.commit().await?;

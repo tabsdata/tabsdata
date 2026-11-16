@@ -3,10 +3,8 @@
 //
 
 use crate::Queries;
-use crate::Writes;
+use crate::test_utils::seed::Seeds;
 use ta_objects::and;
-use td_database::access::{Holds, InProject, ProjectLock};
-use td_database::domain::Apiserver;
 use td_error::TdError;
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::dependency::DependencyInsertDB;
@@ -28,7 +26,7 @@ use td_objects::types::table_ref::Versions;
 // (`db.scoped(p)`), the field-less rows default their `project_id` from that
 // scope.
 pub(crate) async fn seed_system_tables(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     topology_at: TopologyInstant,
     function: &FunctionDB,
 ) -> Result<Vec<TableDB>, TdError> {
@@ -52,7 +50,7 @@ pub(crate) async fn seed_system_tables(
             table_type: TableType::default(),
         };
 
-        executor.reuse().scd2().open(&table, topology_at).await?;
+        (&mut executor).scd2().open(&table, topology_at).await?;
         system_tables.push(table);
     }
 
@@ -63,8 +61,7 @@ pub(crate) async fn seed_system_tables(
             TableName::try_from(format!("{prefix}__{}", function.function_id))?,
         );
 
-        let table_db = executor
-            .reuse()
+        let table_db = (&mut executor)
             .scd2()
             .fetch_first::<TableDBWithNames>(and!(table_collection, table_name))
             .await?
@@ -84,16 +81,14 @@ pub(crate) async fn seed_system_tables(
             system: System::TRUE,
         };
 
-        executor
-            .reuse()
+        (&mut executor)
             .scd2()
             .open(&dependency, topology_at)
             .await?;
     }
 
     let ids: Vec<_> = system_tables.iter().map(|t| t.id).collect();
-    Ok(executor
-        .reuse()
+    Ok((&mut executor)
         .timeline()
         .chunked()
         .fetch_all(&ids, ())

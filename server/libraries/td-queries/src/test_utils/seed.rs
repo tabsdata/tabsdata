@@ -83,6 +83,17 @@ pub trait SeedEntry: QueryExecutor {
 
 impl<E: QueryExecutor> SeedEntry for E {}
 
+/// What a project's seeds are written on: an apiserver unit in that
+/// project, holding its lock.
+pub trait Seeds: Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>> {}
+
+impl<E> Seeds for E where E: Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>> {}
+
+/// What the rows no project owns (users, roles, permissions) are seeded on.
+pub trait SeedsGlobals: Writes<Domain = Apiserver, Scope: SeesProjectRows> {}
+
+impl<E> SeedsGlobals for E where E: Writes<Domain = Apiserver, Scope: SeesProjectRows> {}
+
 pub struct Seed<E> {
     pub(crate) executor: E,
 }
@@ -93,16 +104,14 @@ impl<E: Writes<Domain = Apiserver, Scope: SeesProjectRows, Mode: Holds<ProjectLo
     // executor that scopes to one.
     pub async fn project(self, name: ProjectName) -> Result<ProjectDB, TdError>
     where
-        for<'s> &'s Scoped<E, ProjectId>:
-            Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+        for<'s> &'s Scoped<E, ProjectId>: QueryExecutor + Seeds,
     {
         seed_project(self.executor, name).await
     }
 
     pub async fn test_project(self) -> Result<ProjectDB, TdError>
     where
-        for<'s> &'s Scoped<E, ProjectId>:
-            Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+        for<'s> &'s Scoped<E, ProjectId>: QueryExecutor + Seeds,
     {
         seed_project(self.executor, ProjectName::try_from("test")?).await
     }

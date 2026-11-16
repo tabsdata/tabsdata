@@ -9,7 +9,7 @@
 use crate::access::ProjectKey;
 use crate::access::lock::{Held, Locker, ProjectLockKey};
 #[cfg(any(test, feature = "test-utils"))]
-use crate::pool::TdPool;
+use crate::domain::DbDomain;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
@@ -114,10 +114,10 @@ pub(crate) fn tracks(key: &ProjectLockKey) -> bool {
     TABLE.lock().unwrap().projects.contains_key(key)
 }
 
-/// How many units wait for `project`'s lock on `pool` right now.
+/// How many units wait for `project`'s lock in domain `D` right now.
 #[cfg(any(test, feature = "test-utils"))]
-pub fn waiting_on(pool: &TdPool, project: &impl ProjectKey) -> usize {
-    let key = ProjectLockKey::of(pool, &project.to_string());
+pub fn waiting_on<D: DbDomain>(project: &impl ProjectKey) -> usize {
+    let key = ProjectLockKey::of::<D>(&project.to_string());
     TABLE
         .lock()
         .unwrap()

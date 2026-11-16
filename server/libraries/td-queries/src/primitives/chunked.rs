@@ -5,7 +5,7 @@
 //! Builders over a slice of conditions, OR-joined per chunk so a caller's
 //! slice may exceed the bind-parameter limit.
 
-use crate::QueryExecutor;
+use crate::Serves;
 use crate::primitives::scd2::{close_query, open_interval_cond, stamp};
 use sea_query::{Condition, InsertStatement, Query, SelectStatement, UpdateStatement};
 use sqlx::FromRow;
@@ -49,14 +49,14 @@ pub(crate) async fn fetch_chunked<D, O, E, C>(
 where
     D: Dao,
     O: Send + Unpin + for<'r> FromRow<'r, PgRow>,
-    E: QueryExecutor,
+    E: Serves<D>,
 {
     trace_if_chunked::<D>(values.len());
     let mut results = Vec::new();
     for chunk in values.chunks(MAX_QUERY_CONDITIONS) {
         let rows: Vec<O> = statement(chunk)
             .build_query_as()
-            .fetch_all(executor.reuse())
+            .fetch_all(&mut executor)
             .await
             .map_err(SqlError::on_read::<D>)?;
         results.extend(rows);

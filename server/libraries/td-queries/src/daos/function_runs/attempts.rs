@@ -5,7 +5,7 @@
 //! Attempt-table queries: replay dispatch readiness and the stale-dispatch
 //! sweep, both over runs' current attempts only.
 
-use crate::QueryExecutor;
+use crate::Serves;
 use crate::daos::function_runs::PhysicalRuns;
 use crate::primitives::scd2::{open_interval_at, open_interval_cond};
 use crate::primitives::table::claim;
@@ -20,7 +20,7 @@ use td_objects::types::basic::{AtTime, PhysicalFunctionRunStatus};
 
 impl<E> PhysicalRuns<E>
 where
-    E: QueryExecutor,
+    E: Serves<PhysicalFunctionRunDB>,
 {
     /// `Requested` PFRs no `WorkerDB` row references yet, oldest-triggered
     /// first. Initial dispatch mints PFR and worker in one transaction, so

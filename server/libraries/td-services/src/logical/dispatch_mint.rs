@@ -217,7 +217,7 @@ pub async fn mint_function_runs_on_dispatch(
         conn.scd2().chunked().open(&frs, at).await?;
         let reattempted: Vec<LogicalFunctionRunId> =
             per_lfr.iter().map(|(lfr, _)| lfr.id.clone()).collect();
-        runs_reattempted(conn, &reattempted).await?;
+        runs_reattempted(&mut *conn, &reattempted).await?;
     }
     if !all_tdvs.is_empty() {
         conn.table_data_versions().pending(&all_tdvs, at).await?;

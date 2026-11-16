@@ -2,7 +2,7 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-use crate::sea_query::executor::SeaExecutor;
+use crate::sea_query::executor::{SeaExecutor, op};
 use futures_util::future::BoxFuture;
 use sea_query::{PostgresQueryBuilder, QueryStatementWriter};
 use sea_query_sqlx::SqlxValues;
@@ -77,25 +77,16 @@ where
         self,
         pool: impl SeaExecutor + 'q,
     ) -> BoxFuture<'q, Result<PgQueryResult, Error>> {
-        pool.run_execute(self.query)
+        let (sql, values) = self.query.build_sea_query();
+        pool.run_once(sql, values, op::execute)
     }
 
     pub fn fetch_all<'q>(
         self,
         pool: impl SeaExecutor + 'q,
     ) -> BoxFuture<'q, Result<Vec<PgRow>, Error>> {
-        pool.run_fetch_all(self.query)
-    }
-
-    pub fn fetch_one<'q>(self, pool: impl SeaExecutor + 'q) -> BoxFuture<'q, Result<PgRow, Error>> {
-        pool.run_fetch_one(self.query)
-    }
-
-    pub fn fetch_optional<'q>(
-        self,
-        pool: impl SeaExecutor + 'q,
-    ) -> BoxFuture<'q, Result<Option<PgRow>, Error>> {
-        pool.run_fetch_optional(self.query)
+        let (sql, values) = self.query.build_sea_query();
+        pool.run_once(sql, values, op::fetch_all)
     }
 }
 
@@ -108,7 +99,8 @@ where
     where
         O: 'c,
     {
-        pool.run_fetch_all_as::<O>(self.query)
+        let (sql, values) = self.query.build_sea_query();
+        pool.run_once(sql, values, op::fetch_all_as::<O>)
     }
 
     /// Planned with the bound values on every call; for statements whose
@@ -120,14 +112,16 @@ where
     where
         O: 'c,
     {
-        pool.run_fetch_all_as_planned_per_call::<O>(self.query)
+        let (sql, values) = self.query.build_sea_query();
+        pool.run_once(sql, values, op::fetch_all_as_planned_per_call::<O>)
     }
 
     pub fn fetch_one<'c>(self, pool: impl SeaExecutor + 'c) -> BoxFuture<'c, Result<O, Error>>
     where
         O: 'c,
     {
-        pool.run_fetch_one_as::<O>(self.query)
+        let (sql, values) = self.query.build_sea_query();
+        pool.run_once(sql, values, op::fetch_one_as::<O>)
     }
 
     pub fn fetch_optional<'c>(
@@ -137,7 +131,8 @@ where
     where
         O: 'c,
     {
-        pool.run_fetch_optional_as::<O>(self.query)
+        let (sql, values) = self.query.build_sea_query();
+        pool.run_once(sql, values, op::fetch_optional_as::<O>)
     }
 }
 
@@ -150,14 +145,16 @@ where
     where
         O: 'c,
     {
-        pool.run_fetch_all_scalar::<O>(self.query)
+        let (sql, values) = self.query.build_sea_query();
+        pool.run_once(sql, values, op::fetch_all_scalar::<O>)
     }
 
     pub fn fetch_one<'c>(self, pool: impl SeaExecutor + 'c) -> BoxFuture<'c, Result<O, Error>>
     where
         O: 'c,
     {
-        pool.run_fetch_one_scalar::<O>(self.query)
+        let (sql, values) = self.query.build_sea_query();
+        pool.run_once(sql, values, op::fetch_one_scalar::<O>)
     }
 
     pub fn fetch_optional<'c>(
@@ -167,6 +164,7 @@ where
     where
         O: 'c,
     {
-        pool.run_fetch_optional_scalar::<O>(self.query)
+        let (sql, values) = self.query.build_sea_query();
+        pool.run_once(sql, values, op::fetch_optional_scalar::<O>)
     }
 }

@@ -37,9 +37,9 @@ use td_queries::test_utils::{SeedEntry, seed_instant};
 
 const BLOCKED_WITHIN: Duration = Duration::from_secs(10);
 
-async fn wait_for_the_delete(db: &TdPool, project: &ProjectId) {
+async fn wait_for_the_delete(project: &ProjectId) {
     assert!(
-        wait_until_queued_on_lock(db, project, BLOCKED_WITHIN).await,
+        wait_until_queued_on_lock(project, BLOCKED_WITHIN).await,
         "the table delete never waited on the gate"
     );
 }
@@ -73,7 +73,7 @@ async fn test_table_delete_and_update_of_a_dependant_do_not_deadlock(
         .open(&current.re_registered(&admin(), Enabled::TRUE), topology_at)
         .await?;
     let deleting = delete_t_gone(&db, p.project_id);
-    wait_for_the_delete(&db, &p.project_id).await;
+    wait_for_the_delete(&p.project_id).await;
     let updated = gate.commit().await;
     let deleted = deleting.await.expect("delete task");
     assert!(
@@ -169,7 +169,7 @@ async fn test_table_delete_and_delete_of_a_dependant_do_not_deadlock(
     apply(conn, &Changes::for_delete(&state, &admin()), topology_at).await?;
 
     let deleting = delete_t_gone(&db, p.project_id);
-    wait_for_the_delete(&db, &p.project_id).await;
+    wait_for_the_delete(&p.project_id).await;
 
     let closed = gate
         .get(Grant::asserted("function delete held open"))
@@ -217,7 +217,7 @@ async fn test_collection_delete_and_update_of_a_dependant_do_not_deadlock(
         services.delete_collection(request).await.map(|_| ())
     });
     assert!(
-        wait_until_queued_on_lock(&db, &p.project_id, BLOCKED_WITHIN).await,
+        wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
         "the collection delete never waited on the gate"
     );
     gate.commit().await?;

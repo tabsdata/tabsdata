@@ -2,10 +2,9 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-use crate::Queries;
+use crate::{Inserts, Queries};
 use ta_objects::errors::SqlError;
-use td_database::access::{Holds, InProject, LockInstant, ProjectLock};
-use td_database::domain::{Apiserver, DomainConnection};
+use td_database::access::LockInstant;
 use td_objects::dxo::topology::{ProjectTopologyInsertDB, TopologyInstant};
 use td_objects::types::basic::{ProjectId, TopologyVersionId};
 
@@ -13,12 +12,15 @@ pub struct Topology<E> {
     pub(crate) executor: E,
 }
 
-impl<M: Holds<ProjectLock>> Topology<&mut DomainConnection<Apiserver, InProject, M>> {
+impl<E> Topology<E>
+where
+    E: Inserts<ProjectTopologyInsertDB>,
+{
     /// Opens `project`'s next topology version at `at`, the instant its
     /// topology rows open and close at. The project's lock keeps versions in
     /// commit order: each bump reads the version the one before it opened.
     pub async fn bump(
-        self,
+        mut self,
         project: &ProjectId,
         at: LockInstant,
     ) -> Result<TopologyInstant, SqlError> {

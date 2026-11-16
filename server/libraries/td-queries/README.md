@@ -65,51 +65,50 @@ Each builder takes a `SeaExecutor` and returns a `BoxFuture`.
 
 ### Layer 3 — Execution
 
-`SeaExecutor` (in `td-database`) has exactly one required method; everything
-else is provided on top of it:
+`SeaExecutor` (in `td-database`) has exactly one required method:
 
 ```rust
 pub type RunOp<T> =
-    for<'a> fn(&'a str, SqlxValues, &'a mut PgConnection) -> BoxFuture<'a, Result<T, Error>>;
+    for<'a> fn(String, SqlxValues, &'a mut PgConnection) -> BoxFuture<'a, Result<T, Error>>;
 
-pub trait SeaExecutor: Domained + Sized {
-    type Reused<'a>: SeaExecutor where Self: 'a;
+pub trait SeaExecutor: Domained + Send + Sized {
+    fn run<'e, T: Send + 'e>(&'e mut self, sql: String, values: SqlxValues, op: RunOp<T>)
+        -> BoxFuture<'e, Result<T, Error>>;
 
-    fn reuse(&mut self) -> Self::Reused<'_>;
-
-    fn run<'e, T: Send + 'e>(self, query: impl SeaQuerySqlxBuild, op: RunOp<T>)
+    fn run_once<'e, T: Send + 'e>(self, sql: String, values: SqlxValues, op: RunOp<T>)
         -> BoxFuture<'e, Result<T, Error>> where Self: 'e;
 }
 ```
 
-An implementor supplies only `run`: obtain a `PgConnection`, apply the `RunOp`.
+An implementor supplies `run`: obtain a `PgConnection`, apply the `RunOp`.
 `RunOp` is a `fn` pointer rather than a closure so the `for<'a>` binding is
 explicit — closure inference will not produce it for a future borrowing its
-connection argument.
+connection argument. `run_once` is `run` on an executor the statement
+consumes; the builders above call it with the `RunOp` of each fetch, so
+callers reach either only through them. `fetch_one`, `fetch_all`, … on an
+executor itself belong to the typed [`Queries`](#the-executor) surface.
 
-The provided methods are all `run_`-prefixed — `run_execute`, `run_fetch_all`,
-`run_fetch_one_as`, `run_fetch_optional_scalar`, and so on. That is deliberate:
-this is the raw seam, and the unprefixed names (`fetch_one`, `fetch_all`, …)
-belong to the typed [`Queries`](#the-executor) surface, which is in scope on the
-very same executors. Callers reach the raw seam through the builders above, not
-by naming these directly.
-
-`reuse` reborrows an executor for one statement in a loop — the same database in
-the same RLS scope, so a reused executor reaches exactly what its parent does.
-It is what lets the [chunked grain](#query-surfaces) issue one statement per
-chunk.
+What holds the connection implements it (`DomainConnection`, a pool), and a
+`&mut` borrow of an executor is an executor on the same database, in the same
+RLS scope and mode. So a statement in a loop takes `&mut executor`, which is
+what lets the [chunked grain](#query-surfaces) issue one statement per chunk,
+and a helper handed `&mut conn` leaves `conn` to its caller. The typed surface
+hangs off the borrows and the pools only (`QueryExecutor`), so a method called
+on a connection its caller owns borrows it.
 
 | Implementor                     | Unit of work                          |
 |---------------------------------|---------------------------------------|
 | `&PgPool`                       | one connection per statement          |
 | `&TdPool`                       | delegates to its `PgPool`             |
-| `&mut PgConnection`             | the caller's connection               |
-| `&mut DomainConnection<D, S>`   | one domain, one RLS scope — what services hold |
+| `PgConnection`                  | the caller's connection               |
+| `DomainConnection<D, S>`        | one domain, one RLS scope — what services hold |
+| `&mut E`                        | a borrow of any executor              |
 | `&Scoped<&TdPool, P>`           | test-only: each statement in its own scoped transaction |
 
 ## The Executor
 
-Every executor type gains every surface from one blanket-implemented trait:
+Every borrowed executor and every pool gains every surface from one
+blanket-implemented trait:
 
 ```rust
 pub trait Queries: QueryExecutor { … }
@@ -136,15 +135,22 @@ turbofish is unnecessary.
 `SeedEntry` (test-utils only) stays a separate trait, so a production
 import cannot pull the seed surface in.
 
-The executor/DAO pairing is one trait:
+The executor/DAO pairings are the one spelling a signature uses:
 
 ```rust
-pub trait Serves<D: Dao>: QueryExecutor + Domained<Domain = D::Db> {}
+pub trait Serves<D: Dao>: SeaExecutor + Domained<Domain = D::Db, Scope: Reaches<D>> {}
+pub trait WritesTo<D: Dao>: Writes + Serves<D> + Domained<Mode: Permits<D>> {}
+pub trait Inserts<D: Dao>: WritesTo<D> + Domained<Scope: Admits<D>> {}
 ```
 
 `E: Serves<D>` means the executor opens on `D`'s database domain *and* its
 RLS scope can see `D`'s rows — see [DAO Trait Hierarchy](#dao-trait-hierarchy)
-on `#[dao(project_scoped)]`.
+on `#[dao(project_scoped)]`. `WritesTo<D>` adds a mode that may write `D`
+(its project's lock, for a project's rows), and `Inserts<D>` a scope that may
+create them. Each is a bound on the executor's own scope and mode, so a
+borrow of an executor carries it. A function that reaches several relations
+names them once, as a trait over these (`RollsUp`, `WritesFacts`), and takes
+`&mut impl` it.
 
 ### What a query runs under
 

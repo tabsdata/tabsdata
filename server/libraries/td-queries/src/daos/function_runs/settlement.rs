@@ -6,7 +6,7 @@
 //! runs. A transaction publishes all its tables or none, so Done runs beside a
 //! Canceled one are discarded, and an all-Done transaction is committed.
 
-use crate::QueryExecutor;
+use crate::Serves;
 use crate::daos::function_runs::LogicalRuns;
 use sea_query::{Asterisk, Expr, ExprTrait, Query, SelectStatement};
 use ta_objects::SeaValue;
@@ -17,7 +17,7 @@ use td_objects::types::basic::{ExecutionId, LogicalFunctionRunStatus};
 
 impl<E> LogicalRuns<E>
 where
-    E: QueryExecutor,
+    E: Serves<LogicalFunctionRunDB>,
 {
     /// Done runs whose transaction holds a Canceled run.
     pub async fn done_beside_canceled(self) -> Result<Vec<LogicalFunctionRunDB>, SqlError> {

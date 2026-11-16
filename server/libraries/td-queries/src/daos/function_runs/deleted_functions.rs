@@ -6,7 +6,7 @@
 //! child, so no version of it is current. An update keeps a current version,
 //! and its pending runs still run the version they were planned on.
 
-use crate::QueryExecutor;
+use crate::Serves;
 use crate::daos::function_runs::LogicalRuns;
 use crate::primitives::scd2::open_interval_at;
 use sea_query::{Asterisk, Expr, ExprTrait, Query, SelectStatement};
@@ -19,7 +19,7 @@ use td_objects::types::basic::LogicalFunctionRunStatus;
 
 impl<E> LogicalRuns<E>
 where
-    E: QueryExecutor,
+    E: Serves<LogicalFunctionRunDB>,
 {
     /// The unfinished runs of functions with no current version.
     pub async fn of_deleted_functions(self) -> Result<Vec<LogicalFunctionRunDB>, SqlError> {

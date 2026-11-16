@@ -3,7 +3,7 @@
 //
 
 use polars::prelude::PolarsError;
-use td_database::access::{AccessMode, DbScope};
+use td_database::access::{AccessMode, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::{TdError, td_error};
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDBWithNames;
@@ -28,7 +28,7 @@ pub struct TableLocation {
     pub data_bytes: Option<ByteCount>,
 }
 
-pub async fn resolve_table_location<S: DbScope, M: AccessMode>(
+pub async fn resolve_table_location<S: SeesProjectRows, M: AccessMode>(
     conn: &mut DomainConnection<Apiserver, S, M>,
     triggered_on: Option<&AtTime>,
     table_id: &TableId,

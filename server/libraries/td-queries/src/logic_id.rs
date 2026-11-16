@@ -7,16 +7,14 @@
 //! initializes their respective ID generators. This is crucial for maintaining the uniqueness
 //! and chronological order of new IDs created during the application's lifecycle.
 
+use crate::Serves;
 use sea_query::{Order, Query};
 use sqlx::{Decode, Postgres, Type};
 use std::fmt::Debug;
 use ta_objects::HasColumn;
 use td_common::logic_id::KeyId;
-use td_database::access::ServiceDbError;
-use td_database::connection::PgConnectionExt;
-use td_database::pool::TdPool;
+use td_database::access::{AcrossProjects, DbPool, Grant};
 use td_database::sea_query::builder::SeaQueryExt;
-use td_database::sea_query::executor::SeaExecutor;
 use td_error::{TdError, td_error};
 use td_objects::dxo::execution::ExecutionDB;
 use td_objects::dxo::function::{FunctionDB, FunctionPatchDB};
@@ -56,10 +54,9 @@ where
 
 /// Read a single entity's last-used logical id (the max id in its table).
 ///
-/// Logical ids are global high-water marks, not per-project, so this must read
-/// across every project: callers run it on a **bypass-scoped** connection
-/// (never a project scope) — see [`initialize_logical_ids`].
-async fn find_last_idl<D, ID, K>(executor: impl SeaExecutor) -> Result<Option<ID>, TdError>
+/// Logical ids are global high-water marks, not per-project, so callers run
+/// it across projects, never in one: see [`initialize_logical_ids`].
+async fn find_last_idl<D, ID, K>(executor: impl Serves<D>) -> Result<Option<ID>, TdError>
 where
     D: HasColumn<ID>,
     ID: for<'r> Decode<'r, Postgres> + Type<Postgres> + Send + Unpin + 'static,
@@ -78,7 +75,7 @@ where
 /// across both, else a restart re-issues ids already taken by patches.
 async fn last_function_version_id<C>(conn: &mut C) -> Result<Option<FunctionVersionId>, TdError>
 where
-    for<'a> &'a mut C: SeaExecutor,
+    for<'a> &'a mut C: Serves<FunctionDB> + Serves<FunctionPatchDB>,
 {
     let head = find_last_idl::<FunctionDB, FunctionVersionId, FV>(&mut *conn).await?;
     let patch = find_last_idl::<FunctionPatchDB, FunctionVersionId, FV>(&mut *conn).await?;
@@ -90,16 +87,9 @@ where
 /// This function should be called at application startup to ensure that the ID generators
 /// are properly seeded with the last used IDs from the database. This prevents ID collisions
 /// and maintains the integrity of the logical ID system.
-pub async fn initialize_logical_ids(db: &TdPool) -> Result<(), TdError> {
-    // Logical IDs are global high-water marks spanning every project, so all
-    // reads share one bypass-scoped transaction. The transaction is
-    // load-bearing: the bypass GUC is `SET LOCAL`-scoped and would not
-    // outlive its own statement on an autocommit connection (fail-closed,
-    // empty reads).
-    let mut conn = db.begin().await.map_err(ServiceDbError::begin_failed)?;
-    conn.scope_across_projects()
-        .await
-        .map_err(ServiceDbError::CannotBypassProjectScope)?;
+pub async fn initialize_logical_ids(db: &DbPool<AcrossProjects>) -> Result<(), TdError> {
+    let mut unit = db.read().await?;
+    let conn = unit.get(Grant::asserted("logical-id high-water marks at startup"));
 
     let id = find_last_idl::<ExecutionDB, ExecutionId, EP>(&mut *conn).await?;
     ExecutionId::init(id)?;
@@ -128,10 +118,6 @@ pub async fn initialize_logical_ids(db: &TdPool) -> Result<(), TdError> {
     let id = find_last_idl::<WorkerDB, WorkerId, WKR>(&mut *conn).await?;
     WorkerId::init(id)?;
 
-    conn.commit()
-        .await
-        .map_err(ServiceDbError::CannotCommitTransaction)?;
-
     Ok(())
 }
 
@@ -144,6 +130,8 @@ mod tests {
     use sea_query::{Expr, Query};
     use ta_objects::and;
     use td_database::access::LockInstant;
+    use td_database::domain::DomainPools;
+    use td_database::pool::TdPool;
     use td_database::sea_query::builder::SeaQueryExt;
     use td_error::TdError;
     use td_objects::dxo::execution::ExecutionDBIden;
@@ -233,9 +221,11 @@ mod tests {
         assert_eq!(head, Some(function.base.id));
         assert!(Some(&patch.id) > head.as_ref());
 
-        let mut conn = db.begin().await.unwrap();
-        conn.scope_across_projects().await.unwrap();
-        let last = last_function_version_id(&mut *conn).await?;
+        let mut unit =
+            DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects)
+                .read()
+                .await?;
+        let last = last_function_version_id(unit.get(Grant::asserted("test"))).await?;
         assert_eq!(last, Some(patch.id));
         Ok(())
     }

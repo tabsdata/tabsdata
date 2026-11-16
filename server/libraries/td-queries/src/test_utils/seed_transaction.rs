@@ -3,9 +3,7 @@
 //
 
 use crate::Queries;
-use crate::Writes;
-use td_database::access::{Holds, InProject, ProjectLock};
-use td_database::domain::Apiserver;
+use crate::test_utils::seed::Seeds;
 use td_error::TdError;
 use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::execution::ExecutionDB;
@@ -14,14 +12,13 @@ use td_objects::dxo::transaction::TransactionInsertDB;
 use td_objects::types::basic::{TransactionId, TransactionKey};
 
 pub(crate) async fn seed_transaction(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     execution: &ExecutionDB,
     transaction_key: &TransactionKey,
 ) -> Result<TransactionDB, TdError> {
     // A transaction's group is a snapshot of its collection's group at mint —
     // resolve it from the collection rather than assuming the global default.
-    let collection: CollectionDB = executor
-        .reuse()
+    let collection: CollectionDB = (&mut executor)
         .scd2()
         .fetch_one::<CollectionDB>(&execution.collection_id)
         .await?;
@@ -38,8 +35,8 @@ pub(crate) async fn seed_transaction(
 
     // Field-less row; runs on a project-scoped connection so `project_id`
     // defaults from the scope.
-    executor.reuse().insert(&transaction_db).await?;
-    Ok(executor.reuse().fetch_one(&transaction_db.id).await?)
+    (&mut executor).insert(&transaction_db).await?;
+    Ok((&mut executor).fetch_one(&transaction_db.id).await?)
 }
 
 #[cfg(test)]

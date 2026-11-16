@@ -26,8 +26,7 @@ use sqlx::postgres::PgConnection;
 
 /// One schema component's database, as a zero-sized marker type.
 pub trait DbDomain: Send + Sync + Copy + 'static {
-    /// The component key its pool registers under (see
-    /// [`ServingPools`](crate::components::ServingPools)).
+    /// The component key its pools register under (see [`DomainPools`]).
     const SCHEMA_KEY: &'static str;
 }
 
@@ -89,7 +88,14 @@ type PlainExecutorScope = InProject;
 /// Outside test builds it pairs with `NoDomain`, so nothing typechecks.
 type PlainExecutorMode = RW<ProjectLock>;
 
-impl Domained for &'_ mut PgConnection {
+/// A borrow serves what it borrows.
+impl<E: Domained> Domained for &mut E {
+    type Domain = E::Domain;
+    type Scope = E::Scope;
+    type Mode = E::Mode;
+}
+
+impl Domained for PgConnection {
     type Domain = PlainExecutorDomain;
     type Scope = PlainExecutorScope;
     type Mode = PlainExecutorMode;

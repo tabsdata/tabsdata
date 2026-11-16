@@ -390,9 +390,9 @@ fn stop_sent(sent: &InMemoryOrchestratorMessageQueue, worker: &WorkerDB) -> bool
     })
 }
 
-async fn assert_recovery_waits_on(db: &TdPool, project: &ProjectId) {
+async fn assert_recovery_waits_on(project: &ProjectId) {
     assert!(
-        wait_until_queued_on_lock(db, project, Duration::from_secs(10)).await,
+        wait_until_queued_on_lock(project, Duration::from_secs(10)).await,
         "the recovery tick never waited on the gate's write"
     );
 }
@@ -432,7 +432,7 @@ async fn test_a_no_recover_verdict_survives_an_aborted_tick(db: TdPool) -> Resul
     let (first, first_sent) = observing(&db, config, vec![working.clone()]);
     let ticking = first.clone();
     let tick = tokio::spawn(async move { ticking.recovery(()).await });
-    assert_recovery_waits_on(&db, &p).await;
+    assert_recovery_waits_on(&p).await;
     tick.abort();
     let _ = tick.await;
     gate.commit().await?;
@@ -608,7 +608,7 @@ async fn test_recovery_does_not_start_a_trigger_stopped_since_its_snapshot(
         .await?;
     let ticking = services.clone();
     let tick = tokio::spawn(async move { ticking.recovery(()).await });
-    assert_recovery_waits_on(&db, &p).await;
+    assert_recovery_waits_on(&p).await;
     gate.commit().await?;
     tick.await.expect("recovery task")?;
 

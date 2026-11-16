@@ -7,11 +7,11 @@
 //! [`for_update`](crate::Queries::for_update) and the wordless reads) pick the
 //! grain, the verb picks the shape.
 
+use crate::Serves;
 use crate::generic::chunked::Chunked;
 use crate::generic::grain::{Grain, OneRow, select_in};
 use crate::generic::tagged::TagFilter;
 use crate::primitives::listing::listing;
-use crate::{QueryExecutor, Serves};
 use sea_query::{Order, SelectStatement};
 use ta_objects::errors::{SqlError, format_hint};
 use ta_objects::sql_condition::SqlCondition;
@@ -207,7 +207,7 @@ pub(crate) fn reverse_order<D: SelectDao>() -> impl Iterator<Item = (D::Iden, Or
 
 pub(crate) async fn rows<D: SelectDao>(
     mut query: SelectStatement,
-    executor: impl QueryExecutor,
+    executor: impl Serves<D>,
 ) -> Result<Vec<D>, SqlError> {
     query
         .build_query_as()
@@ -218,7 +218,7 @@ pub(crate) async fn rows<D: SelectDao>(
 
 pub(crate) async fn optional<D: SelectDao>(
     mut query: SelectStatement,
-    executor: impl QueryExecutor,
+    executor: impl Serves<D>,
 ) -> Result<Option<D>, SqlError> {
     query
         .build_query_as()

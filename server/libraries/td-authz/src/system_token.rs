@@ -192,21 +192,22 @@ mod tests {
     async fn test_seed_refuses_a_slot_held_by_a_delegated_token(db: TdPool) {
         let mut conn =
             DomainConnection::<Apiserver, Global, RW>::asserted(db.begin().await.unwrap());
-        conn.insert(
-            &ServiceTokenDB::new(
-                UserId::admin(),
-                TokenSlot::try_from(1).unwrap(),
-                &fresh(),
-                None,
-                AtTime::default(),
-                TokenExpiresOn::never(),
-                TokenScope::Delegated,
-                TokenSystem::FALSE,
+        (&mut conn)
+            .insert(
+                &ServiceTokenDB::new(
+                    UserId::admin(),
+                    TokenSlot::try_from(1).unwrap(),
+                    &fresh(),
+                    None,
+                    AtTime::default(),
+                    TokenExpiresOn::never(),
+                    TokenScope::Delegated,
+                    TokenSystem::FALSE,
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        )
-        .await
-        .unwrap();
+            .await
+            .unwrap();
 
         assert_service_error(
             seed_system_token(&mut conn, &UserId::admin(), Some(&fresh()), &comment()).await,

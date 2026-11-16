@@ -44,16 +44,7 @@ pub trait PgConnectionExt {
         value: &str,
     ) -> impl Future<Output = Result<(), Error>> + Send;
 
-    /// Cross-project scope for the rest of the transaction.
-    fn scope_across_projects(&mut self) -> impl Future<Output = Result<(), Error>> + Send;
-
-    /// No project for the rest of the transaction: the tenant role with
-    /// `app.project_id` unset, so unpoliced relations read normally and a
-    /// policed one yields nothing. Fail-closed by construction — the
-    /// cross-project role is never taken for work that has no project.
-    fn scope_global(&mut self) -> impl Future<Output = Result<(), Error>> + Send;
-
-    /// The same, for pre-v4 policies: they read
+    /// Admits the pre-v4 policies for the rest of the transaction: they read
     /// [`LEGACY_BYPASS_RLS_GUC`] instead of the `across_projects` role, and
     /// the archived schemas an upgrade ladder starts from carry them.
     fn admit_legacy_project_scope(&mut self) -> impl Future<Output = Result<(), Error>> + Send;
@@ -120,22 +111,6 @@ impl PgConnectionExt for PgConnection {
         Ok(())
     }
 
-    async fn scope_across_projects(&mut self) -> Result<(), Error> {
-        sqlx::query("SELECT set_config('role', current_setting($1), true)")
-            .bind(ACROSS_PROJECTS_ROLE_GUC)
-            .execute(&mut *self)
-            .await?;
-        Ok(())
-    }
-
-    async fn scope_global(&mut self) -> Result<(), Error> {
-        sqlx::query("SELECT set_config('role', current_setting($1), true)")
-            .bind(IN_PROJECT_ROLE_GUC)
-            .execute(&mut *self)
-            .await?;
-        Ok(())
-    }
-
     async fn admit_legacy_project_scope(&mut self) -> Result<(), Error> {
         sqlx::query("SELECT set_config($1, 'on', true)")
             .bind(LEGACY_BYPASS_RLS_GUC)
@@ -193,20 +168,25 @@ impl PgConnectionExt for PgConnection {
     }
 }
 
-/// Scopes the rest of the transaction to one project. Switching the role
-/// matters when re-scoping from an earlier cross-project scope, where a
-/// lingering cross-project role would un-isolate the writes. Outside this
-/// crate a project is entered through [`InProject`](crate::access::InProject),
-/// which only a [`ProjectKey`](crate::access::ProjectKey) builds.
-pub(crate) async fn scope_in_project(
+/// Scopes the rest of the transaction: it runs as the role `role_guc` names
+/// and, given a `project`, in it. Without one `app.project_id` stays unset, so
+/// on the tenant role a policed relation yields nothing — fail-closed. The
+/// role is always switched: a lingering cross-project role from an earlier
+/// scope would un-isolate the project's writes.
+pub(crate) async fn scope(
     conn: &mut PgConnection,
-    project_id: &str,
+    role_guc: &str,
+    project: Option<&str>,
 ) -> Result<(), Error> {
-    sqlx::query("SELECT set_config('role', current_setting($1), true), set_config($2, $3, true)")
-        .bind(IN_PROJECT_ROLE_GUC)
+    let switch = match project {
+        Some(project) => sqlx::query(
+            "SELECT set_config('role', current_setting($1), true), set_config($2, $3, true)",
+        )
+        .bind(role_guc)
         .bind(PROJECT_ID_GUC)
-        .bind(project_id)
-        .execute(conn)
-        .await?;
+        .bind(project),
+        None => sqlx::query("SELECT set_config('role', current_setting($1), true)").bind(role_guc),
+    };
+    switch.execute(conn).await?;
     Ok(())
 }

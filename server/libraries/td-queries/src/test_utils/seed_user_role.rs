@@ -2,16 +2,15 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
-use crate::{Queries, Writes};
-use td_database::access::SeesProjectRows;
-use td_database::domain::Apiserver;
+use crate::Queries;
+use crate::test_utils::seed::SeedsGlobals;
 use td_error::TdError;
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::user_role::UserRoleDB;
 use td_objects::types::basic::{AccessTokenId, Fixed, RoleId, UserId, UserRoleId};
 
 pub(crate) async fn seed_user_role(
-    db: impl Writes<Domain = Apiserver, Scope: SeesProjectRows>,
+    mut db: impl SeedsGlobals,
     user: &UserId,
     role: &RoleId,
 ) -> Result<UserRoleDB, TdError> {

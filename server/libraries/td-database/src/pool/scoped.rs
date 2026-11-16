@@ -13,7 +13,7 @@
 //!   module stays free of any concrete id type — `P` is a [`ProjectKey`].
 //! * **Test executor**: `db.scoped(p)` produces a `Scoped<&TdPool, P>` that
 //!   implements `SeaExecutor` and runs each statement in its own scoped
-//!   transaction. That impl lives in [`crate::sea_query::scoped_executor`], next to the
+//!   transaction. That impl lives in `crate::sea_query::scoped_executor`, next to the
 //!   other executors; this module only owns the plain data type and the
 //!   [`ScopedExt`] constructor.
 

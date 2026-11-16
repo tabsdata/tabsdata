@@ -154,11 +154,10 @@ pub(crate) fn delete_t_gone(db: &TdPool, project: ProjectId) -> JoinHandle<Resul
 
 async fn release(
     gate: GatedConnection<RW<ProjectLock>, InProject>,
-    db: &TdPool,
     project: &ProjectId,
 ) -> Result<(), TdError> {
     assert!(
-        wait_until_queued_on_lock(db, project, BLOCKED_WITHIN).await,
+        wait_until_queued_on_lock(project, BLOCKED_WITHIN).await,
         "the table delete never waited on the gate"
     );
     gate.commit().await
@@ -184,7 +183,7 @@ async fn test_freeze_keeps_a_concurrent_disable(db: TdPool) -> Result<(), TdErro
         .await?;
 
     let deleting = delete_t_gone(&db, p.project_id);
-    release(gate, &db, &p.project_id).await?;
+    release(gate, &p.project_id).await?;
     deleting.await.expect("delete task")?;
 
     let after: FunctionDB = db.scd2().fetch_one(&reader).await?;
@@ -211,7 +210,7 @@ async fn test_freeze_does_not_resurrect_a_concurrently_deleted_function(
         .await?;
 
     let deleting = delete_t_gone(&db, p.project_id);
-    release(gate, &db, &p.project_id).await?;
+    release(gate, &p.project_id).await?;
     deleting.await.expect("delete task")?;
 
     let after: Option<FunctionDB> = db.scd2().fetch_optional(&reader).await?;
@@ -242,7 +241,7 @@ async fn test_freeze_with_an_older_instant_is_not_lost(db: TdPool) -> Result<(),
         .await?;
 
     let deleting = delete_t_gone(&db, p.project_id);
-    release(gate, &db, &p.project_id).await?;
+    release(gate, &p.project_id).await?;
     let deleted = deleting.await.expect("delete task");
 
     let after: FunctionDB = db.scd2().fetch_one(&reader).await?;

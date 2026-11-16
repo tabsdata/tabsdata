@@ -5,16 +5,16 @@
 //! Deleted projects whose cleanup is still owed: runs left unfinished, or
 //! triggers waiting for their stop.
 
-use crate::QueryExecutor;
+use crate::Serves;
 use crate::daos::function_runs::deleted_functions::UNFINISHED;
 use crate::primitives::scd2::open_interval_at;
 use sea_query::{Alias, Expr, ExprTrait, Query, SelectStatement};
 use ta_objects::SeaValue;
 use ta_objects::errors::SqlError;
 use td_database::sea_query::builder::SeaQueryExt;
-use td_objects::dxo::logical::LogicalFunctionRunDBIden;
+use td_objects::dxo::logical::{LogicalFunctionRunDB, LogicalFunctionRunDBIden};
 use td_objects::dxo::project::{ProjectDB, ProjectDBIden};
-use td_objects::dxo::worker::WorkerDBIden;
+use td_objects::dxo::worker::{WorkerDB, WorkerDBIden};
 use td_objects::types::basic::{ProjectId, WorkerStatus, WorkerType};
 
 pub struct Projects<E> {
@@ -23,7 +23,7 @@ pub struct Projects<E> {
 
 impl<E> Projects<E>
 where
-    E: QueryExecutor,
+    E: Serves<ProjectDB> + Serves<LogicalFunctionRunDB> + Serves<WorkerDB>,
 {
     /// Every deleted project with an unfinished run or a trigger waiting for
     /// its stop. Reads across projects: on a project-scoped connection it sees

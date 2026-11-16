@@ -75,7 +75,7 @@ async fn test_close_racing_an_open_closes_the_new_version(db: TdPool) -> Result<
         .await
     });
     assert!(
-        wait_until_queued_on_lock(&db, &p.project_id, BLOCKED_WITHIN).await,
+        wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
         "the close never waited on the open"
     );
     opening.commit().await?;

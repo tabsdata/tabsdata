@@ -11,10 +11,9 @@
 
 use crate::access::{AccessMode, DbScope};
 use crate::domain::{DbDomain, Domained};
-use crate::sea_query::builder::SeaQuerySqlxBuild;
 use crate::sea_query::executor::{RunOp, SeaExecutor};
-use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use sea_query_sqlx::SqlxValues;
 use sqlx::Error;
 use sqlx::Postgres;
 use sqlx::Transaction;
@@ -75,31 +74,19 @@ impl<D: DbDomain, S: DbScope, M: AccessMode> DerefMut for DomainConnection<D, S,
     }
 }
 
-impl<D: DbDomain, S: DbScope, M: AccessMode> Domained for &'_ mut DomainConnection<D, S, M> {
+impl<D: DbDomain, S: DbScope, M: AccessMode> Domained for DomainConnection<D, S, M> {
     type Domain = D;
     type Scope = S;
     type Mode = M;
 }
 
-impl<D: DbDomain, S: DbScope, M: AccessMode> SeaExecutor for &mut DomainConnection<D, S, M> {
-    type Reused<'a>
-        = &'a mut DomainConnection<D, S, M>
-    where
-        Self: 'a;
-
-    fn reuse(&mut self) -> Self::Reused<'_> {
-        self
-    }
-
+impl<D: DbDomain, S: DbScope, M: AccessMode> SeaExecutor for DomainConnection<D, S, M> {
     fn run<'e, T: Send + 'e>(
-        self,
-        query: impl SeaQuerySqlxBuild,
+        &'e mut self,
+        sql: String,
+        values: SqlxValues,
         op: RunOp<T>,
-    ) -> BoxFuture<'e, Result<T, Error>>
-    where
-        Self: 'e,
-    {
-        let (sql, values) = query.build_sea_query();
-        async move { op(sql, values, &mut self.conn).await }.boxed()
+    ) -> BoxFuture<'e, Result<T, Error>> {
+        op(sql, values, &mut self.conn)
     }
 }

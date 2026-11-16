@@ -5,7 +5,7 @@
 //! Function-version lookups the stage-trigger builder needs, chunked over
 //! the caller's whole fvid set.
 
-use crate::QueryExecutor;
+use crate::Serves;
 use crate::daos::function_runs::LogicalRuns;
 use crate::primitives::chunked::fetch_chunked;
 use crate::primitives::scd2::current_version_of;
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use ta_objects::Dao;
 use ta_objects::SeaValue;
 use ta_objects::errors::SqlError;
-use td_objects::dxo::bundle::BundleDBIden;
+use td_objects::dxo::bundle::{BundleDB, BundleDBIden};
 use td_objects::dxo::collection::{CollectionDB, CollectionDBIden};
 use td_objects::dxo::function::{FunctionDB, FunctionDBIden, FunctionDBWithBundleBasePath};
 use td_objects::dxo::project::{ProjectDB, ProjectDBIden};
@@ -22,7 +22,7 @@ use td_objects::types::basic::{BasePath, FunctionVersionId};
 
 impl<E> LogicalRuns<E>
 where
-    E: QueryExecutor,
+    E: Serves<FunctionDB> + Serves<CollectionDB> + Serves<ProjectDB> + Serves<BundleDB>,
 {
     /// Effective output `base_path` per function version: the version's own
     /// override, else the owning collection's effective prefix.

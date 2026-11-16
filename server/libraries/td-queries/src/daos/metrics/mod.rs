@@ -14,16 +14,17 @@ pub mod rows;
 mod tests;
 pub mod write;
 
-use crate::QueryExecutor;
+use crate::Serves;
 use crate::daos::metrics::inflight::inflight_query;
 use crate::daos::metrics::read::per_table_query;
 use ta_objects::errors::SqlError;
-use td_database::access::SeesProjectRows;
-use td_database::domain::Domained;
 use td_database::sea_query::builder::SeaQueryExt;
+use td_objects::dxo::collection::CollectionDB;
+use td_objects::dxo::group::GroupDB;
 use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::metrics::{InflightRequest, InflightRow, MetricsRequest};
 use td_objects::dxo::metrics_facts::{MetricsFactDB, MetricsTableRow};
+use td_objects::dxo::project::ProjectDB;
 use td_objects::types::visible_projects::VisibleProjects;
 
 pub struct Metrics<E> {
@@ -32,8 +33,11 @@ pub struct Metrics<E> {
 
 impl<E> Metrics<E>
 where
-    E: QueryExecutor + Domained,
-    E::Scope: SeesProjectRows,
+    E: Serves<MetricsFactDB>
+        + Serves<LogicalFunctionRunDB>
+        + Serves<CollectionDB>
+        + Serves<GroupDB>
+        + Serves<ProjectDB>,
 {
     pub async fn inflight(
         self,

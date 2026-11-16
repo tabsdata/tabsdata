@@ -3,17 +3,15 @@
 //
 
 use crate::Queries;
-use crate::Writes;
+use crate::test_utils::seed::Seeds;
 use crate::test_utils::topology::seed_instant;
-use td_database::access::{Holds, InProject, ProjectLock};
-use td_database::domain::Apiserver;
 use td_error::TdError;
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::group::{GroupCreate, GroupDB};
 use td_objects::types::basic::{AccessTokenId, Description, GroupName, UserId};
 
 pub(crate) async fn seed_group(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     name: GroupName,
     description: Description,
 ) -> Result<GroupDB, TdError> {
@@ -26,12 +24,8 @@ pub(crate) async fn seed_group(
 
     // Runs on a project-scoped connection; the field-less row defaults its
     // `project_id` from that scope.
-    executor.reuse().scd2().open(&group_db, at).await?;
-    Ok(executor
-        .reuse()
-        .scd2()
-        .fetch_one(&group_db.group_id)
-        .await?)
+    (&mut executor).scd2().open(&group_db, at).await?;
+    Ok((&mut executor).scd2().fetch_one(&group_db.group_id).await?)
 }
 
 #[cfg(test)]

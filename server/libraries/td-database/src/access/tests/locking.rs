@@ -10,7 +10,7 @@ use crate::access::Attempt;
 use crate::access::in_process::tracks;
 use crate::access::lock::ProjectLockKey;
 use crate::access::{DbPool, GatedConnection, Grant, InProject, ProjectKey, ProjectLock, RW};
-use crate::domain::DomainPools;
+use crate::domain::{Apiserver, DomainPools};
 use crate::test_utils::TestDb;
 use crate::test_utils::domain::PostgresDomain;
 use crate::test_utils::poll::poll_once;
@@ -86,10 +86,10 @@ async fn locked_units_of_other_projects_do_not_wait(
 #[td_test::domain("apiserver_postgres_internals")]
 #[tokio::test]
 async fn ended_units_release_their_locks(domain_apiserver_postgres_internals: PostgresDomain) {
-    let (db, pools) = pools(&domain_apiserver_postgres_internals).await;
+    let (_db, pools) = pools(&domain_apiserver_postgres_internals).await;
     let p = project();
     let scoped: DbPool<InProject> = DbPool::new(pools, InProject::new(&p));
-    let key = ProjectLockKey::of(&db.serving, &p.0);
+    let key = ProjectLockKey::of::<Apiserver>(&p.0);
 
     let held = scoped
         .lock_project()

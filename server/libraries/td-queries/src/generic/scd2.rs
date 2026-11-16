@@ -9,11 +9,11 @@
 use crate::generic::grain::{Current, LastVersion, VisibleAt};
 use crate::generic::reader::Reader;
 use crate::primitives::scd2::{close_query, open_query, update_open_query};
-use crate::{Serves, WritesTo};
+use crate::{Inserts, WritesTo};
 use sqlx::postgres::PgQueryResult;
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
-use ta_objects::{InsertableFrom, Scd2CloseDao, Scd2Dao, Scd2OpenDao, UpdateDao};
+use ta_objects::{Scd2CloseDao, Scd2Dao, Scd2OpenDao, UpdateDao};
 use td_database::sea_query::builder::SeaQueryExt;
 
 impl<E> Reader<E, Current> {
@@ -38,13 +38,9 @@ impl<E> Reader<E, Current> {
 
     /// A new version open from `at`, the unit of work's lock instant: the
     /// trigger closes the partition's previous open row at the same instant.
-    pub async fn open<D: Scd2OpenDao + InsertableFrom<E::Scope>>(
-        self,
-        dao: &D,
-        at: D::At,
-    ) -> Result<PgQueryResult, SqlError>
+    pub async fn open<D: Scd2OpenDao>(self, dao: &D, at: D::At) -> Result<PgQueryResult, SqlError>
     where
-        E: Serves<D> + WritesTo<D>,
+        E: Inserts<D>,
     {
         open_query::<D>(dao, at.into())?
             .build_query()
@@ -61,7 +57,7 @@ impl<E> Reader<E, Current> {
     ) -> Result<PgQueryResult, SqlError>
     where
         U::FilterBy: Scd2Dao,
-        E: Serves<U> + WritesTo<U>,
+        E: WritesTo<U>,
     {
         update_open_query(dao, condition)?
             .build_query()
@@ -78,7 +74,7 @@ impl<E> Reader<E, Current> {
         at: D::At,
     ) -> Result<PgQueryResult, SqlError>
     where
-        E: Serves<D> + WritesTo<D>,
+        E: WritesTo<D>,
     {
         let values = condition.display_values();
         close_query::<D>(condition, at.into())?

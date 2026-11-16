@@ -6,16 +6,16 @@
 //! instants change. Each writes the row, then what follows from it: the
 //! parents' status roll-up and the metrics facts, which for a reported
 //! attempt [`ended`](PhysicalRuns::ended) writes once its run is written too.
-//! They exist only on connections holding the project's lock, which makes the
-//! unit the only writer of the project's runs.
+//! They need the project's lock, which makes the unit the only writer of the
+//! project's runs.
 
 use crate::Queries;
 use crate::daos::function_runs::{LogicalRuns, PhysicalRuns};
-use crate::daos::metrics::write::{attempts_ended, runs_status_changed};
-use crate::daos::status_rollup::{logical_runs_changed, physical_runs_changed};
+use crate::daos::metrics::write::{WritesFacts, attempts_ended, runs_status_changed};
+use crate::daos::status_rollup::{RollsUp, logical_runs_changed, physical_runs_changed};
+use crate::{Serves, WritesTo};
 use ta_objects::errors::SqlError;
-use td_database::access::{Holds, InProject, LockInstant, ProjectLock};
-use td_database::domain::{Apiserver, DomainConnection};
+use td_database::access::LockInstant;
 use td_objects::and;
 use td_objects::dxo::logical::LogicalFunctionRunStatusUpdateDB;
 use td_objects::dxo::physical_function_run::{PhysicalFunctionRunDB, PhysicalFunctionRunUpdateDB};
@@ -25,7 +25,12 @@ use td_objects::types::basic::{
     PhysicalFunctionRunStatus,
 };
 
-impl<M: Holds<ProjectLock>> LogicalRuns<&mut DomainConnection<Apiserver, InProject, M>> {
+/// On `&mut E`, not `E`: these call each other's helpers inside spawned
+/// tasks, where an executor type carrying a lifetime does not prove `Send`.
+impl<E> LogicalRuns<&mut E>
+where
+    E: WritesTo<LogicalFunctionRunStatusUpdateDB> + WritesFacts + RollsUp,
+{
     pub async fn set_status(
         self,
         lfr_ids: &[LogicalFunctionRunId],
@@ -64,7 +69,14 @@ impl<M: Holds<ProjectLock>> LogicalRuns<&mut DomainConnection<Apiserver, InProje
     }
 }
 
-impl<M: Holds<ProjectLock>> PhysicalRuns<&mut DomainConnection<Apiserver, InProject, M>> {
+impl<E> PhysicalRuns<&mut E>
+where
+    E: WritesTo<PhysicalFunctionRunUpdateDB>
+        + Serves<WorkerDBWithNames>
+        + WritesTo<WorkerUpdateDB>
+        + WritesFacts
+        + RollsUp,
+{
     pub async fn dispatched(
         self,
         pfr_ids: &[PhysicalFunctionRunId],
@@ -145,7 +157,7 @@ impl<M: Holds<ProjectLock>> PhysicalRuns<&mut DomainConnection<Apiserver, InProj
 }
 
 async fn physical_runs_finished(
-    conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
+    conn: &mut (impl WritesFacts + RollsUp),
     pfr_ids: &[PhysicalFunctionRunId],
 ) -> Result<(), SqlError> {
     attempts_ended(conn, pfr_ids).await?;

@@ -16,6 +16,7 @@
 //! word for an instant, or `timeline()` for the version log, where a pinned
 //! version id is a plain [`AddressesOneRow`] read.
 
+use crate::Inserts;
 use crate::QueryExecutor;
 use crate::Serves;
 use crate::Writes;
@@ -42,20 +43,19 @@ use std::future::Future;
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
 use ta_objects::{
-    AddressesOneRow, DeleteDao, InsertDao, InsertableFrom, ListDto, SelectDao, UnversionedDao,
-    UpdateDao, UpsertDao,
+    AddressesOneRow, DeleteDao, InsertDao, ListDto, SelectDao, UnversionedDao, UpdateDao, UpsertDao,
 };
 use td_database::sea_query::builder::SeaQueryExt;
 use td_error::TdError;
 use td_objects::dxo::crudl::{ListParams, ListResponse};
 
 pub trait Queries: QueryExecutor {
-    fn insert<D: InsertDao + InsertableFrom<Self::Scope>>(
+    fn insert<D: InsertDao>(
         self,
         dao: &D,
     ) -> impl Future<Output = Result<PgQueryResult, SqlError>> + Send
     where
-        Self: Serves<D> + WritesTo<D>,
+        Self: Inserts<D>,
     {
         async move {
             insert_query::<D>(dao)?
@@ -68,12 +68,12 @@ pub trait Queries: QueryExecutor {
 
     /// On conflict over [`key_columns`](UpsertDao::key_columns), replace the
     /// [`value_columns`](UpsertDao::value_columns).
-    fn upsert<D: UpsertDao + InsertableFrom<Self::Scope>>(
+    fn upsert<D: UpsertDao>(
         self,
         dao: &D,
     ) -> impl Future<Output = Result<PgQueryResult, SqlError>> + Send
     where
-        Self: Serves<D> + WritesTo<D>,
+        Self: Inserts<D>,
     {
         async move {
             upsert_query::<D>(dao)?
@@ -85,12 +85,12 @@ pub trait Queries: QueryExecutor {
     }
 
     /// Write-once: on conflict the first row per key wins.
-    fn insert_or_ignore<D: UpsertDao + InsertableFrom<Self::Scope>>(
+    fn insert_or_ignore<D: UpsertDao>(
         self,
         dao: &D,
     ) -> impl Future<Output = Result<PgQueryResult, SqlError>> + Send
     where
-        Self: Serves<D> + WritesTo<D>,
+        Self: Inserts<D>,
     {
         async move {
             insert_or_ignore_query::<D>(dao)?
@@ -108,7 +108,7 @@ pub trait Queries: QueryExecutor {
     ) -> impl Future<Output = Result<PgQueryResult, SqlError>> + Send
     where
         U::FilterBy: UnversionedDao,
-        Self: Serves<U> + WritesTo<U>,
+        Self: WritesTo<U>,
     {
         async move {
             update_query(dao, condition)?
@@ -124,7 +124,7 @@ pub trait Queries: QueryExecutor {
         condition: impl SqlCondition<D>,
     ) -> impl Future<Output = Result<PgQueryResult, SqlError>> + Send
     where
-        Self: Serves<D> + WritesTo<D>,
+        Self: WritesTo<D>,
     {
         async move {
             let values = condition.display_values();

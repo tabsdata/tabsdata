@@ -3,10 +3,8 @@
 //
 
 use crate::Queries;
-use crate::Writes;
+use crate::test_utils::seed::Seeds;
 use td_common::datetime::Timestamp;
-use td_database::access::{Holds, InProject, ProjectLock};
-use td_database::domain::Apiserver;
 use td_error::TdError;
 use td_objects::dxo::execution::ExecutionDB;
 use td_objects::dxo::execution::ExecutionInsertDB;
@@ -15,26 +13,25 @@ use td_objects::dxo::topology::ProjectTopologyDB;
 use td_objects::types::basic::{ExecutionId, ExecutionName, TriggerType, TriggeredOn, UserId};
 
 pub(crate) async fn seed_execution(
-    executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    executor: impl Seeds,
     function_version: &FunctionDB,
 ) -> Result<ExecutionDB, TdError> {
     _seed_execution(executor, function_version, TriggerType::Manual).await
 }
 
 pub(crate) async fn seed_cron_execution(
-    executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    executor: impl Seeds,
     function_version: &FunctionDB,
 ) -> Result<ExecutionDB, TdError> {
     _seed_execution(executor, function_version, TriggerType::CronTrigger).await
 }
 
 async fn _seed_execution(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     function_version: &FunctionDB,
     trigger_type: TriggerType,
 ) -> Result<ExecutionDB, TdError> {
-    let topology: ProjectTopologyDB = executor
-        .reuse()
+    let topology: ProjectTopologyDB = (&mut executor)
         .scd2()
         .fetch_one(&function_version.project_id)
         .await?;
@@ -53,8 +50,8 @@ async fn _seed_execution(
 
     // Field-less row; runs on a project-scoped connection so `project_id`
     // defaults from the scope.
-    executor.reuse().insert(&execution_db).await?;
-    Ok(executor.reuse().fetch_one(&execution_db.id).await?)
+    (&mut executor).insert(&execution_db).await?;
+    Ok((&mut executor).fetch_one(&execution_db.id).await?)
 }
 
 #[cfg(test)]

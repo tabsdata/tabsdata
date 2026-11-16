@@ -2,11 +2,10 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
-use td_database::domain::Apiserver;
 use td_error::{TdError, td_error};
 use td_objects::dxo::auth::SessionDBWithNames;
 use td_objects::types::basic::{AccessTokenId, SessionStatus};
-use td_queries::{Queries, QueryExecutor};
+use td_queries::{Queries, Serves};
 
 pub type Session = SessionDBWithNames;
 
@@ -18,7 +17,7 @@ pub enum SessionError {
 
 /// The session `access_token_id` names, if it is Active.
 pub async fn active_session(
-    conn: impl QueryExecutor<Domain = Apiserver>,
+    mut conn: impl Serves<Session>,
     access_token_id: &AccessTokenId,
 ) -> Result<Option<Session>, TdError> {
     let session: Option<Session> = conn.fetch_optional(access_token_id).await?;

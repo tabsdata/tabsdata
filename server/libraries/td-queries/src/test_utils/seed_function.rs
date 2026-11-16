@@ -3,10 +3,8 @@
 //
 
 use crate::Queries;
-use crate::Writes;
+use crate::test_utils::seed::Seeds;
 use ta_objects::and;
-use td_database::access::{Holds, InProject, ProjectLock};
-use td_database::domain::Apiserver;
 use td_error::TdError;
 use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::crudl::RequestContext;
@@ -30,7 +28,7 @@ use td_objects::types::basic::{
 /// (`db.scoped(p)`), the field-less rows (function, tables, dependencies,
 /// triggers) default their `project_id` from that scope.
 pub(crate) async fn seed_function(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     topology_at: TopologyInstant,
     collection: &CollectionDB,
     function_create: &FunctionRegister,
@@ -59,8 +57,7 @@ pub(crate) async fn seed_function(
         enabled: function_create.enabled.unwrap_or_default(),
     };
 
-    executor
-        .reuse()
+    (&mut executor)
         .scd2()
         .open(&function_db, topology_at)
         .await?;
@@ -83,7 +80,7 @@ pub(crate) async fn seed_function(
                 table_type: TableType::default(),
             };
 
-            executor.reuse().scd2().open(&table, topology_at).await?;
+            (&mut executor).scd2().open(&table, topology_at).await?;
         }
     }
 
@@ -91,15 +88,14 @@ pub(crate) async fn seed_function(
         for (pos, dependency_table) in dependency_tables.iter().enumerate() {
             let table_collection = match &dependency_table.collection {
                 Some(name) => {
-                    let named: CollectionDB = executor.reuse().scd2().fetch_one(name).await?;
+                    let named: CollectionDB = (&mut executor).scd2().fetch_one(name).await?;
                     named.collection_id
                 }
                 None => collection.collection_id,
             };
             let table_name = TableName::try_from(dependency_table.table.clone())?;
 
-            let table_db: TableDBWithNames = executor
-                .reuse()
+            let table_db: TableDBWithNames = (&mut executor)
                 .scd2()
                 .fetch_first::<_>(and!(table_collection, table_name))
                 .await?
@@ -119,8 +115,7 @@ pub(crate) async fn seed_function(
                 system: System::FALSE,
             };
 
-            executor
-                .reuse()
+            (&mut executor)
                 .scd2()
                 .open(&dependency, topology_at)
                 .await?;
@@ -131,15 +126,14 @@ pub(crate) async fn seed_function(
         for trigger_table in trigger_tables {
             let table_collection = match &trigger_table.collection {
                 Some(name) => {
-                    let named: CollectionDB = executor.reuse().scd2().fetch_one(name).await?;
+                    let named: CollectionDB = (&mut executor).scd2().fetch_one(name).await?;
                     named.collection_id
                 }
                 None => collection.collection_id,
             };
             let table_name = TableName::try_from(trigger_table.table.clone())?;
 
-            let table_db: TableDBWithNames = executor
-                .reuse()
+            let table_db: TableDBWithNames = (&mut executor)
                 .scd2()
                 .fetch_first::<_>(and!(table_collection, table_name))
                 .await?
@@ -158,7 +152,7 @@ pub(crate) async fn seed_function(
                 system: System::FALSE,
             };
 
-            executor.reuse().scd2().open(&trigger, topology_at).await?;
+            (&mut executor).scd2().open(&trigger, topology_at).await?;
         }
     }
 
@@ -181,12 +175,11 @@ pub(crate) async fn seed_function(
                 worker_config: Some(worker_config.clone()),
             };
 
-            executor.reuse().insert(&worker).await?;
+            (&mut executor).insert(&worker).await?;
         }
     }
 
-    Ok(executor
-        .reuse()
+    Ok((&mut executor)
         .timeline()
         .fetch_one(&function_db.id)
         .await?)
@@ -196,14 +189,13 @@ pub(crate) async fn seed_function(
 /// a platform-owned row states it here rather than going through the
 /// reconcile that would normally create one.
 pub(crate) async fn seed_child_function(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     topology_at: TopologyInstant,
     collection: &CollectionDB,
     function_create: &FunctionRegister,
     parent: &FunctionId,
 ) -> Result<FunctionDB, TdError> {
-    let function =
-        seed_function(executor.reuse(), topology_at, collection, function_create).await?;
+    let function = seed_function(&mut executor, topology_at, collection, function_create).await?;
     let tag = TopologyTagInsertDB::new(
         TagId::default(),
         TagEntity::from(function.function_id),

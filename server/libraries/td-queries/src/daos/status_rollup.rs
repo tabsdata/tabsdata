@@ -10,24 +10,43 @@
 use std::collections::BTreeSet;
 
 use crate::primitives::chunked::{MAX_QUERY_CONDITIONS, trace_if_chunked};
+use crate::{Serves, WritesTo};
 use sea_query::{Expr, ExprTrait, IntoIden, Query, SelectStatement};
 use ta_objects::Dao;
 use ta_objects::SeaValue;
 use ta_objects::errors::SqlError;
-use td_database::access::{Holds, InProject, ProjectLock};
-use td_database::domain::{Apiserver, DomainConnection};
 use td_database::sea_query::builder::SeaQueryExt;
-use td_objects::dxo::execution::ExecutionDB;
+use td_objects::dxo::execution::{ExecutionDB, ExecutionInsertDB};
 use td_objects::dxo::logical::{LogicalFunctionRunDB, LogicalFunctionRunDBIden};
 use td_objects::dxo::physical_function_run::{PhysicalFunctionRunDB, PhysicalFunctionRunDBIden};
-use td_objects::dxo::transaction::TransactionDB;
+use td_objects::dxo::transaction::{TransactionDB, TransactionInsertDB};
 use td_objects::types::basic::{
     ExecutionId, LogicalFunctionRunId, PhysicalFunctionRunId, TransactionId,
 };
 use td_schema::schema::current::{RollupDef, execution_rollup, transaction_rollup};
 
+/// What a roll-up reaches: the runs it reads its parents from, and the
+/// transactions and executions it rewrites under the project's lock. The
+/// rewrite is generated from the schema's `RollupDef`, which no DAO models,
+/// so the insert DAOs stand for writing those tables.
+pub trait RollsUp:
+    Serves<LogicalFunctionRunDB>
+    + Serves<PhysicalFunctionRunDB>
+    + WritesTo<TransactionInsertDB>
+    + WritesTo<ExecutionInsertDB>
+{
+}
+
+impl<E> RollsUp for E where
+    E: Serves<LogicalFunctionRunDB>
+        + Serves<PhysicalFunctionRunDB>
+        + WritesTo<TransactionInsertDB>
+        + WritesTo<ExecutionInsertDB>
+{
+}
+
 pub(crate) async fn logical_runs_changed(
-    conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
+    conn: &mut impl RollsUp,
     lfr_ids: &[LogicalFunctionRunId],
 ) -> Result<(), SqlError> {
     let parents = |ids| {
@@ -43,7 +62,7 @@ pub(crate) async fn logical_runs_changed(
 }
 
 pub(crate) async fn physical_runs_changed(
-    conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
+    conn: &mut impl RollsUp,
     pfr_ids: &[PhysicalFunctionRunId],
 ) -> Result<(), SqlError> {
     let parents = |ids| {
@@ -75,7 +94,7 @@ fn parents_of(
 }
 
 async fn recompute<R: Dao>(
-    conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
+    conn: &mut impl RollsUp,
     parents_of: impl Fn(Vec<Expr>) -> SelectStatement,
     ids: &[impl SeaValue],
 ) -> Result<(), SqlError> {
@@ -102,7 +121,7 @@ async fn recompute<R: Dao>(
 }
 
 async fn roll_up<D: Dao>(
-    conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
+    conn: &mut impl RollsUp,
     rollup: RollupDef,
     parents: &BTreeSet<impl SeaValue>,
 ) -> Result<(), SqlError> {

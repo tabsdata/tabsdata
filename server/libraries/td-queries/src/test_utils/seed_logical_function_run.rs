@@ -3,10 +3,8 @@
 //
 
 use crate::Queries;
-use crate::Writes;
+use crate::test_utils::seed::Seeds;
 use ta_objects::and;
-use td_database::access::{Holds, InProject, ProjectLock};
-use td_database::domain::Apiserver;
 use td_error::TdError;
 use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::execution::ExecutionDB;
@@ -31,22 +29,21 @@ use td_objects::types::basic::{
 /// new `status` differs — the right failure mode for a test trying to
 /// violate the invariant.
 pub(crate) async fn seed_logical_function_run(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     collection: &CollectionDB,
     function_version: &FunctionDB,
     execution: &ExecutionDB,
     transaction: &TransactionDB,
     status: &LogicalFunctionRunStatus,
 ) -> Result<LogicalFunctionRunDB, TdError> {
-    let existing: Option<LogicalFunctionRunDB> = executor
-        .reuse()
+    let existing: Option<LogicalFunctionRunDB> = (&mut executor)
         .fetch_optional(and!(&execution.id, &function_version.function_id))
         .await?;
     let logical_id = match existing {
         Some(existing) => {
             if &existing.status != status {
                 let update = LogicalFunctionRunStatusUpdateDB { status: *status };
-                executor.reuse().update(&update, &existing.id).await?;
+                (&mut executor).update(&update, &existing.id).await?;
             }
             existing.base.id
         }
@@ -64,14 +61,13 @@ pub(crate) async fn seed_logical_function_run(
                 status: *status,
                 group_id: collection.group_id,
             };
-            executor.reuse().insert(&lfr).await?;
+            (&mut executor).insert(&lfr).await?;
             lfr.id
         }
     };
-    let logical: LogicalFunctionRunDB = executor.reuse().fetch_one(&logical_id).await?;
+    let logical: LogicalFunctionRunDB = (&mut executor).fetch_one(&logical_id).await?;
 
-    let tables: Vec<TableDB> = executor
-        .reuse()
+    let tables: Vec<TableDB> = (&mut executor)
         .scd2()
         .fetch_all::<TableDB>(and!(&function_version.function_id, TableDB::active()))
         .await?;
@@ -89,7 +85,7 @@ pub(crate) async fn seed_logical_function_run(
             triggered_by_id: transaction.triggered_by_id,
             group_id: logical.group_id,
         };
-        executor.reuse().insert(&ltdv).await?;
+        (&mut executor).insert(&ltdv).await?;
     }
 
     Ok(logical)

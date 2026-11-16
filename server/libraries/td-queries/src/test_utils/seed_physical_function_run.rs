@@ -3,10 +3,9 @@
 //
 
 use crate::Queries;
-use crate::Writes;
+use crate::test_utils::seed::Seeds;
 use crate::test_utils::seed_logical_function_run::seed_logical_function_run;
-use td_database::access::{Holds, InProject, LockInstant, ProjectLock};
-use td_database::domain::Apiserver;
+use td_database::access::LockInstant;
 use td_error::TdError;
 use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::execution::ExecutionDB;
@@ -19,7 +18,7 @@ use td_objects::types::basic::{
 };
 
 pub(crate) async fn seed_physical_function_run(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     collection: &CollectionDB,
     function_version: &FunctionDB,
     execution: &ExecutionDB,
@@ -28,7 +27,7 @@ pub(crate) async fn seed_physical_function_run(
     attempt_status: &PhysicalFunctionRunStatus,
 ) -> Result<PhysicalFunctionRunDB, TdError> {
     let logical = seed_logical_function_run(
-        executor.reuse(),
+        &mut executor,
         collection,
         function_version,
         execution,
@@ -61,8 +60,7 @@ pub(crate) async fn seed_physical_function_run(
         logical_function_run_id: logical.id.clone(),
     };
 
-    executor
-        .reuse()
+    (&mut executor)
         .scd2()
         .open(
             &function_db,
@@ -70,8 +68,7 @@ pub(crate) async fn seed_physical_function_run(
         )
         .await?;
 
-    Ok(executor
-        .reuse()
+    Ok((&mut executor)
         .timeline()
         .fetch_one(&function_db.id)
         .await?)

@@ -8,11 +8,10 @@
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use td_database::domain::{Apiserver, Domained};
 use td_error::{TdError, td_error};
 use td_objects::dxo::service_token::{ServiceTokenDBWithNames, ServiceTokenTouchDB};
 use td_objects::types::basic::{AtTime, ServiceTokenId, TokenDigest};
-use td_queries::{Queries, QueryExecutor, Writes};
+use td_queries::{Queries, Serves, WritesTo};
 
 /// One `last_used_on` write per token per interval per node.
 const TOUCH_INTERVAL_SECS: i64 = 10 * 60;
@@ -31,14 +30,11 @@ pub struct ServiceTokens {
 }
 
 impl ServiceTokens {
-    pub async fn find<E>(
+    pub async fn find(
         &self,
-        conn: E,
+        mut conn: impl Serves<ServiceTokenDBWithNames>,
         digest: &TokenDigest,
-    ) -> Result<Option<ServiceTokenDBWithNames>, TdError>
-    where
-        E: QueryExecutor + Domained<Domain = Apiserver> + Send,
-    {
+    ) -> Result<Option<ServiceTokenDBWithNames>, TdError> {
         Ok(conn.fetch_optional(digest).await?)
     }
 
@@ -69,7 +65,7 @@ impl ServiceTokens {
     /// Call only when [`Self::due_for_touch`] said so.
     pub async fn touch(
         &self,
-        conn: impl Writes<Domain = Apiserver> + Send,
+        mut conn: impl WritesTo<ServiceTokenTouchDB>,
         id: &ServiceTokenId,
         at: &AtTime,
     ) -> Result<(), TdError> {

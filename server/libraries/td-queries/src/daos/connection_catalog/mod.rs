@@ -10,17 +10,16 @@
 //! so it is both a version per catalog and a cursor over every catalog.
 
 use crate::primitives::scd2::open_interval_at;
-use crate::{QueryExecutor, Writes};
+use crate::{Inserts, Serves};
 use sea_query::{Alias, Expr, ExprTrait, Func, OnConflict, Order, Query, SubQueryStatement};
 use ta_objects::errors::SqlError;
 use ta_objects::{Dao, HasColumn, Scd2Dao, SeaValue};
-use td_database::access::{Holds, InProject, ProjectLock, SeesProjectRows};
-use td_database::domain::Domained;
 use td_database::sea_query::builder::SeaQueryExt;
 use td_objects::dxo::connection_catalog::{
-    CatalogEntityTextRow, CatalogFilter, CatalogRevisionRow, CatalogTextRow, CatalogVisibleRow,
-    ConnectionCatalogDB, ConnectionCatalogDBIden as Cat, ConnectionCatalogDBWithNames,
-    ConnectionCatalogDBWithNamesIden as View, ConnectionEntityDB, ConnectionEntityDBIden as Ent,
+    CatalogCheckWriteDB, CatalogEntityTextRow, CatalogFilter, CatalogRevisionRow, CatalogTextRow,
+    CatalogVisibleRow, ConnectionCatalogDB, ConnectionCatalogDBIden as Cat,
+    ConnectionCatalogDBWithNames, ConnectionCatalogDBWithNamesIden as View, ConnectionEntityDB,
+    ConnectionEntityDBIden as Ent,
 };
 use td_objects::dxo::tag::TagDB;
 use td_objects::types::basic::{
@@ -95,8 +94,7 @@ fn ids_of(ids: &[ConnectionId]) -> Vec<Expr> {
 
 impl<E> ConnectionCatalogs<E>
 where
-    E: QueryExecutor + Domained,
-    E::Scope: SeesProjectRows,
+    E: Serves<ConnectionCatalogDB>,
 {
     /// The connected collections within `visible` that `filter` keeps, by
     /// connection, each with whether it is within `develop` too.
@@ -273,9 +271,11 @@ where
     }
 }
 
+/// The text revision is the column's own default, which no DAO carries, so
+/// a catalog write DAO stands for writing the table.
 impl<E> ConnectionCatalogs<E>
 where
-    E: Writes<Scope = InProject, Mode: Holds<ProjectLock>>,
+    E: Serves<ConnectionCatalogDB> + Inserts<CatalogCheckWriteDB>,
 {
     /// The catalog's texts changed: give it the next text revision (the
     /// identity column's default, so the serving role needs no grant on its

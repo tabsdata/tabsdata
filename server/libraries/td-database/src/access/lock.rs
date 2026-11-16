@@ -32,8 +32,8 @@
 use crate::access::sealed::Sealed;
 use crate::access::telemetry::Unit;
 use crate::access::{Attempt, DbPool, GatedConnection, InProject, RW, WriteMode};
-use crate::domain::ScopedBy;
-use crate::pool::{ServingPool, TdPool};
+use crate::domain::{DbDomain, ScopedBy};
+use crate::pool::ServingPool;
 use futures_util::future::BoxFuture;
 use std::panic::Location;
 use std::time::Duration;
@@ -97,18 +97,17 @@ impl Held {
     }
 }
 
-/// A project's lock in one component. Built only from the pool a unit opens
+/// A project's lock in one component. Built only from the domain a unit opens
 /// on and the project its scope is bound to, so a unit locks the project it
 /// is scoped to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProjectLockKey(String);
 
 impl ProjectLockKey {
-    pub(crate) fn of(pool: &TdPool, project: &str) -> Self {
-        Self(format!("{}:{project}", pool.component))
+    pub(crate) fn of<D: DbDomain>(project: &str) -> Self {
+        Self::in_component(D::SCHEMA_KEY, project)
     }
 
-    #[cfg(test)]
     pub(crate) fn in_component(component: &str, project: &str) -> Self {
         Self(format!("{component}:{project}"))
     }

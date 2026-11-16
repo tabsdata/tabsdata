@@ -7,10 +7,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::Queries;
+use crate::Serves;
 use crate::daos::metrics::rows::{EndedAttempt, Version};
 use ta_objects::errors::SqlError;
-use td_database::access::{AccessMode, InProject};
-use td_database::domain::{Apiserver, DomainConnection};
 use td_objects::dxo::logical::{
     LogicalFunctionRunDB, LogicalFunctionRunInputDB, LogicalTableDataVersionDB,
 };
@@ -20,8 +19,27 @@ use td_objects::types::basic::{
     LogicalFunctionRunId, LogicalTableDataVersionId, PhysicalFunctionRunId,
 };
 
-pub async fn load_ended_attempts<M: AccessMode>(
-    conn: &mut DomainConnection<Apiserver, InProject, M>,
+/// The base rows an ended attempt is assembled from.
+pub trait ReadsAttempts:
+    Serves<PhysicalFunctionRunDB>
+    + Serves<LogicalFunctionRunDB>
+    + Serves<LogicalTableDataVersionDB>
+    + Serves<LogicalFunctionRunInputDB>
+    + Serves<PhysicalTableDataVersionDB>
+{
+}
+
+impl<E> ReadsAttempts for E where
+    E: Serves<PhysicalFunctionRunDB>
+        + Serves<LogicalFunctionRunDB>
+        + Serves<LogicalTableDataVersionDB>
+        + Serves<LogicalFunctionRunInputDB>
+        + Serves<PhysicalTableDataVersionDB>
+{
+}
+
+pub async fn load_ended_attempts(
+    conn: &mut impl ReadsAttempts,
     pfr_ids: &[PhysicalFunctionRunId],
 ) -> Result<Vec<EndedAttempt>, SqlError> {
     if pfr_ids.is_empty() {

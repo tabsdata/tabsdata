@@ -139,7 +139,7 @@ async fn test_a_registration_racing_a_table_delete_does_not_stay_active(
     });
     let finished_first = tokio::select! {
         registered = &mut registering => Some(registered.expect("register task")),
-        queued = wait_until_queued_on_lock(&db, &project, BLOCKED_WITHIN) => {
+        queued = wait_until_queued_on_lock(&project, BLOCKED_WITHIN) => {
             assert!(queued, "the register neither finished nor waited");
             None
         }

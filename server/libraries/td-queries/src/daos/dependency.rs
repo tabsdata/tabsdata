@@ -19,7 +19,7 @@ where
     E: Serves<DependencyDB>,
 {
     pub async fn active_for_function_at(
-        self,
+        mut self,
         function_id: &FunctionId,
         on: &AtTime,
     ) -> Result<Vec<DependencyDB>, SqlError> {

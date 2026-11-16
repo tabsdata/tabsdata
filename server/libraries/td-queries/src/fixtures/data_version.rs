@@ -123,9 +123,6 @@ impl SchemaComponent for DataVersion {
     fn key(&self) -> &'static str {
         "test_data_version"
     }
-    fn default_schema(&self) -> &'static str {
-        "td_test_data_version"
-    }
     fn schema_source(&self) -> &'static dyn SchemaSource {
         &DataVersionSource
     }

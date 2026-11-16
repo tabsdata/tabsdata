@@ -823,7 +823,10 @@ async fn time_chain_queries(
     timed_once!(
         out,
         "default::close",
-        conn.scd2().close::<TableDB>(&h.table_id, version).await?
+        (&mut conn)
+            .scd2()
+            .close::<TableDB>(&h.table_id, version)
+            .await?
     );
 
     Ok(out)

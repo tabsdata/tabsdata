@@ -69,7 +69,7 @@ async fn test_a_service_queued_behind_a_concurrent_write_applies_on_top(
     let services = Services::with_defaults(db.clone());
     let updating = tokio::spawn(async move { services.update_group(request).await });
     assert!(
-        wait_until_queued_on_lock(&db, &p.project_id, BLOCKED_WITHIN).await,
+        wait_until_queued_on_lock(&p.project_id, BLOCKED_WITHIN).await,
         "the service never waited on the concurrent update"
     );
     gate.commit().await?;

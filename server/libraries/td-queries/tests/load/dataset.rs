@@ -148,7 +148,7 @@ async fn seed_project_runs(
     }
 
     graph.flush(db, &pid).await?;
-    Ok(derive_metrics_facts(db).await?)
+    derive_metrics_facts(db).await
 }
 
 /// The instant seeded attempts end, inside the `/metrics` window.

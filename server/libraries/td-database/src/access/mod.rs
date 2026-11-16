@@ -45,7 +45,7 @@ mod sealed {
     pub trait Sealed {}
 }
 
-use crate::connection::{PgConnectionExt, scope_in_project};
+use crate::connection::{ACROSS_PROJECTS_ROLE_GUC, IN_PROJECT_ROLE_GUC, scope};
 use crate::domain::{Apiserver, DomainConnection, DomainPools, ScopedBy};
 use crate::pool::{RegularPool, ServingPool};
 pub use connection::GatedConnection;
@@ -75,8 +75,6 @@ pub enum ServiceDbError {
     CannotSetProjectScope(#[source] sqlx::Error) = 5004,
     #[error("Cannot bypass the project scope on the connection: {0}")]
     CannotBypassProjectScope(#[source] sqlx::Error) = 5005,
-    #[error("Cannot acquire the lock: {0}")]
-    CannotAcquireLock(#[source] sqlx::Error) = 5006,
     #[error("Cannot roll back a transaction on the database: {0}")]
     CannotRollbackTransaction(#[source] sqlx::Error) = 5008,
     #[error("Timed out waiting for a lock; retry the request")]
@@ -135,7 +133,7 @@ impl sealed::Sealed for Global {}
 
 impl DbScope for Global {
     async fn apply(&self, conn: &mut PgConnection) -> Result<(), TdError> {
-        conn.scope_global()
+        scope(conn, IN_PROJECT_ROLE_GUC, None)
             .await
             .map_err(|e| TdError::from(ServiceDbError::CannotSetProjectScope(e)))
     }
@@ -156,7 +154,7 @@ impl sealed::Sealed for AcrossProjects {}
 
 impl DbScope for AcrossProjects {
     async fn apply(&self, conn: &mut PgConnection) -> Result<(), TdError> {
-        conn.scope_across_projects()
+        scope(conn, ACROSS_PROJECTS_ROLE_GUC, None)
             .await
             .map_err(|e| TdError::from(ServiceDbError::CannotBypassProjectScope(e)))
     }
@@ -191,7 +189,7 @@ impl sealed::Sealed for InProject {}
 
 impl DbScope for InProject {
     async fn apply(&self, conn: &mut PgConnection) -> Result<(), TdError> {
-        scope_in_project(conn, &self.0)
+        scope(conn, IN_PROJECT_ROLE_GUC, Some(&self.0))
             .await
             .map_err(|e| TdError::from(ServiceDbError::CannotSetProjectScope(e)))
     }
@@ -275,9 +273,7 @@ impl<S: DbScope, D: ScopedBy<S>, P: ServingPool> DbPool<S, P, D> {
         let kind = P::KIND;
         let pool = self.pools.get::<D>(kind)?;
         let project = self.scope.project();
-        let key = project
-            .filter(|_| M::LOCKS)
-            .map(|project| ProjectLockKey::of(pool, project));
+        let key = project.filter(|_| M::LOCKS).map(ProjectLockKey::of::<D>);
         let lock = match key {
             Some(_) => UnitLock::Project,
             None => UnitLock::None,
@@ -311,20 +307,20 @@ impl<S: DbScope, D: ScopedBy<S>, P: ServingPool> DbPool<S, P, D> {
                 if pool_busy(&error) {
                     warn!(
                         unit = %unit,
-                        component = pool.component,
+                        component = D::SCHEMA_KEY,
                         pool = %kind,
                         project_id = project,
                         acquire_ms = acquiring.elapsed().as_millis() as u64,
                         "db.tx: gave up waiting for a connection"
                     );
                     telemetry::gave_up(unit, GaveUpOn::Connection);
-                    telemetry::pool_timed_out(pool, kind);
+                    telemetry::pool_timed_out(D::SCHEMA_KEY, kind);
                 }
                 return Err(error);
             }
         };
         let acquired = acquiring.elapsed();
-        telemetry::acquired(unit, pool, kind, acquired);
+        telemetry::acquired(unit, D::SCHEMA_KEY, pool, kind, acquired);
         debug!(
             unit = %unit,
             pool = %kind,

@@ -3,10 +3,8 @@
 //
 
 use crate::Queries;
-use crate::Writes;
+use crate::test_utils::seed::Seeds;
 use crate::test_utils::topology::seed_instant;
-use td_database::access::{Holds, InProject, ProjectLock};
-use td_database::domain::Apiserver;
 use td_error::TdError;
 use td_objects::dxo::collection::{CollectionDB, CollectionInsertDB};
 use td_objects::dxo::group::GroupDB;
@@ -16,14 +14,13 @@ use td_objects::types::basic::{
 };
 
 pub(crate) async fn seed_collection(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     collection_name: &CollectionName,
     created_by: &UserId,
 ) -> Result<CollectionDB, TdError> {
     // Assign the collection to its project's own `default` group: the name is
     // unique only within the project, hence the `InProject` executor.
-    let default_group = executor
-        .reuse()
+    let default_group = (&mut executor)
         .scd2()
         .fetch_one::<GroupDB>(&GroupName::default_group())
         .await?;
@@ -35,7 +32,7 @@ pub(crate) async fn seed_collection(
 /// field-less `CollectionInsertDB` defaults its `project_id` from the
 /// executor's scope, so the caller picks the project via `db.scoped(p)`.
 pub(crate) async fn seed_collection_in_group(
-    mut executor: impl Writes<Domain = Apiserver, Scope = InProject, Mode: Holds<ProjectLock>>,
+    mut executor: impl Seeds,
     collection_name: &CollectionName,
     created_by: &UserId,
     group: &GroupDB,
@@ -55,7 +52,7 @@ pub(crate) async fn seed_collection_in_group(
         defined_by_id: *created_by,
     };
 
-    executor.reuse().scd2().open(&collection, at).await?;
+    (&mut executor).scd2().open(&collection, at).await?;
 
     // Read the row back so the returned model carries the DB-assigned
     // `project_id` (the scope's project), rather than guessing it. The `?`

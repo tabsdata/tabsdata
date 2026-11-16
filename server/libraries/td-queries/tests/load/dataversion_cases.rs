@@ -161,9 +161,6 @@ impl SchemaComponent for LoadDvFixture {
     fn key(&self) -> &'static str {
         "load_dv"
     }
-    fn default_schema(&self) -> &'static str {
-        "td_load_dv"
-    }
     fn schema_source(&self) -> &'static dyn SchemaSource {
         &LoadDvSource
     }
@@ -188,9 +185,6 @@ impl SchemaSource for LoadDvTableSource {
 impl SchemaComponent for LoadDvTableOnly {
     fn key(&self) -> &'static str {
         "load_dv"
-    }
-    fn default_schema(&self) -> &'static str {
-        "td_load_dv"
     }
     fn schema_source(&self) -> &'static dyn SchemaSource {
         &LoadDvTableSource

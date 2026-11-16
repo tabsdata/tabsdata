@@ -3,7 +3,7 @@
 //
 
 use super::build_external_location;
-use td_database::access::{AccessMode, DbScope};
+use td_database::access::{AccessMode, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::{ApiError, TdError, api_error};
 use td_objects::dxo::worker::{WorkerDB, WorkerDBWithNames, WorkerInsertDB};
@@ -16,7 +16,7 @@ use td_storage::location::StorageLocation;
 /// A stage trigger's `request.yaml`: its identity and its bundle and stage
 /// locations. It carries no callbacks: the streamer reads them from its
 /// environment.
-pub(crate) async fn build_streamer_input<S: DbScope, M: AccessMode>(
+pub(crate) async fn build_streamer_input<S: SeesProjectRows, M: AccessMode>(
     conn: &mut DomainConnection<Apiserver, S, M>,
     storage: &Storage,
     worker: WorkerDBWithNames,

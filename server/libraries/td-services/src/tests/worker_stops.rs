@@ -374,7 +374,7 @@ async fn test_function_update_stops_a_trigger_the_tick_is_claiming(
         .in_project(p.project_id);
     let updating = tokio::spawn(async move { services.update_function(update).await.map(|_| ()) });
     assert!(
-        wait_until_queued_on_lock(&db, &p.project_id, Duration::from_secs(10)).await,
+        wait_until_queued_on_lock(&p.project_id, Duration::from_secs(10)).await,
         "the update never waited on the tick"
     );
     tick.commit().await?;

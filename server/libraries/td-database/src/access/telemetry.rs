@@ -196,14 +196,20 @@ pub(crate) fn gave_up(unit: Unit, on: GaveUpOn) {
 
 /// A connection taken from `pool`: how long it took and how full the pool
 /// was, for the summary, and a warning when the wait was long.
-pub(crate) fn acquired(unit: Unit, pool: &TdPool, kind: PoolKind, waited: Duration) {
+pub(crate) fn acquired(
+    unit: Unit,
+    component: &'static str,
+    pool: &TdPool,
+    kind: PoolKind,
+    waited: Duration,
+) {
     let size = pool.pool.size();
     let in_use = size.saturating_sub(pool.pool.num_idle() as u32);
     let max = pool.pool.options().get_max_connections();
     if waited > SLOW {
         warn!(
             unit = %unit,
-            component = pool.component,
+            component,
             pool = %kind,
             in_use,
             max,
@@ -212,10 +218,7 @@ pub(crate) fn acquired(unit: Unit, pool: &TdPool, kind: PoolKind, waited: Durati
         );
     }
     count(|s| {
-        let c = s
-            .pools
-            .entry(format!("{}:{kind}", pool.component))
-            .or_default();
+        let c = s.pools.entry(format!("{component}:{kind}")).or_default();
         c.acquires += 1;
         c.max = max;
         c.max_in_use = c.max_in_use.max(in_use);
@@ -227,10 +230,10 @@ pub(crate) fn acquired(unit: Unit, pool: &TdPool, kind: PoolKind, waited: Durati
 }
 
 /// A connection the pool could not give within its acquire timeout.
-pub(crate) fn pool_timed_out(pool: &TdPool, kind: PoolKind) {
+pub(crate) fn pool_timed_out(component: &'static str, kind: PoolKind) {
     count(|s| {
         s.pools
-            .entry(format!("{}:{kind}", pool.component))
+            .entry(format!("{component}:{kind}"))
             .or_default()
             .timeouts += 1;
     });

@@ -27,7 +27,6 @@ use super::{
 };
 use crate::access::{Grant, LockInstant};
 use crate::domain::{Apiserver, DomainConnection, ScopedBy};
-use std::marker::PhantomData;
 use ta_services::factory::{Finished, Pass};
 use td_error::TdError;
 
@@ -39,7 +38,6 @@ pub struct GatedConnection<M: AccessMode, S: DbScope = Global, D: ScopedBy<S> = 
     instant: M::Instant,
     held: Held,
     log: UnitLog,
-    _m: PhantomData<M>,
 }
 
 impl<M: AccessMode, S: DbScope, D: ScopedBy<S>> GatedConnection<M, S, D> {
@@ -54,7 +52,6 @@ impl<M: AccessMode, S: DbScope, D: ScopedBy<S>> GatedConnection<M, S, D> {
             instant,
             held,
             log,
-            _m: PhantomData,
         }
     }
 
@@ -155,7 +152,6 @@ impl<M: AccessMode, S: EntersProject, D: ScopedBy<S> + ScopedBy<InProject>>
             instant: self.instant,
             held: self.held,
             log,
-            _m: PhantomData,
         })
     }
 }

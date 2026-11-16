@@ -6,21 +6,24 @@
 //! writers must match.
 
 use ta_objects::errors::SqlError;
+use td_database::access::{AcrossProjects, Attempt, DbPool, Grant};
 use td_database::connection::PgConnectionExt;
+use td_database::domain::DomainPools;
 use td_database::pool::TdPool;
+use td_error::TdError;
 use td_schema::schema::deltas::metrics_facts_backfill;
 
-pub async fn derive_metrics_facts(db: &TdPool) -> Result<(), SqlError> {
-    let failed = |e| SqlError::AnySqlxError("metrics_facts".to_string(), e);
-    let mut trx = db.begin().await.map_err(failed)?;
-    let conn = &mut *trx;
-    conn.scope_across_projects().await.map_err(failed)?;
-    conn.execute_batch(&[
-        "DELETE FROM metrics_facts".to_string(),
-        metrics_facts_backfill(),
-    ])
-    .await
-    .map_err(failed)?;
-    trx.commit().await.map_err(failed)?;
-    Ok(())
+pub async fn derive_metrics_facts(db: &TdPool) -> Result<(), TdError> {
+    let mut unit =
+        DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects)
+            .begin(Attempt::unretried())
+            .await?;
+    unit.get(Grant::asserted("test oracle"))
+        .execute_batch(&[
+            "DELETE FROM metrics_facts".to_string(),
+            metrics_facts_backfill(),
+        ])
+        .await
+        .map_err(|e| SqlError::AnySqlxError("metrics_facts".to_string(), e))?;
+    unit.commit().await
 }

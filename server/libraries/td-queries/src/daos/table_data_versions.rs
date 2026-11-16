@@ -7,7 +7,7 @@ use crate::daos::function_runs::chain::{
 };
 use crate::primitives::chunked::{MAX_INSERT_ROWS, pending_vec_query};
 use crate::primitives::scd2::settle_query;
-use crate::{QueryExecutor, Serves, WritesTo};
+use crate::{Serves, WritesTo};
 use sea_query::{Asterisk, Expr, ExprTrait, JoinType, Order, Query, SelectStatement};
 use sqlx::postgres::PgQueryResult;
 use ta_objects::Dao;
@@ -16,7 +16,7 @@ use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
 use td_database::access::LockInstant;
 use td_database::sea_query::builder::SeaQueryExt;
-use td_database::sea_query::executor::SeaExecutor;
+use td_objects::dxo::logical::LogicalTableDataVersionDB;
 use td_objects::dxo::logical::{LogicalFunctionRunDBIden, LogicalTableDataVersionDBIden};
 use td_objects::dxo::physical_table_data_version::{
     PhysicalTableDataVersionDB, PhysicalTableDataVersionDBIden,
@@ -55,7 +55,7 @@ enum Anchor<'a> {
 
 impl<E> TableDataVersions<E>
 where
-    E: QueryExecutor,
+    E: Serves<LogicalTableDataVersionDB>,
 {
     /// The committed data of `table_id` a reader at `at` sees: the newest
     /// current materialization with data among the logical versions
@@ -116,16 +116,14 @@ impl<E> TableDataVersions<E> {
         at: LockInstant,
     ) -> Result<PgQueryResult, SqlError>
     where
-        E: SeaExecutor
-            + Serves<PhysicalTableDataVersionInsertDB>
-            + WritesTo<PhysicalTableDataVersionInsertDB>,
+        E: WritesTo<PhysicalTableDataVersionInsertDB>,
     {
         let mut executor = self.executor;
         let mut result = PgQueryResult::default();
         for chunk in versions.chunks(MAX_INSERT_ROWS) {
             let r = pending_vec_query(chunk, at)?
                 .build_query()
-                .execute(executor.reuse())
+                .execute(&mut executor)
                 .await
                 .map_err(|e| {
                     let values: Vec<_> = chunk
@@ -149,9 +147,7 @@ impl<E> TableDataVersions<E> {
         at: LockInstant,
     ) -> Result<PgQueryResult, SqlError>
     where
-        E: SeaExecutor
-            + Serves<PhysicalTableDataVersionUpdateDB>
-            + WritesTo<PhysicalTableDataVersionUpdateDB>,
+        E: WritesTo<PhysicalTableDataVersionUpdateDB>,
     {
         settle_query(update, condition, at)?
             .build_query()

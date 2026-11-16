@@ -5,7 +5,7 @@
 //! Dispatch-time enrichment: the denormalized row the worker-yaml builder
 //! reads for each just-minted attempt.
 
-use crate::QueryExecutor;
+use crate::Serves;
 use crate::daos::function_runs::LogicalRuns;
 use crate::primitives::scd2::{current_version_of, name_or_id};
 use sea_query::{Alias, Asterisk, Expr, ExprTrait, Func, JoinType, Order, Query, SelectStatement};
@@ -17,6 +17,7 @@ use td_objects::dxo::collection::{CollectionDB, CollectionDBIden};
 use td_objects::dxo::connection::ConnectionDBIden;
 use td_objects::dxo::execution::ExecutionDBIden;
 use td_objects::dxo::function::{FunctionDBIden, FunctionPatchDBIden};
+use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::physical_function_run::{
     PhysicalFunctionRunDB, PhysicalFunctionRunDBIden, PhysicalFunctionRunDBWithNamesIden,
     PhysicalFunctionRunToExecute,
@@ -27,7 +28,7 @@ use td_objects::types::basic::PhysicalFunctionRunId;
 
 impl<E> LogicalRuns<E>
 where
-    E: QueryExecutor,
+    E: Serves<LogicalFunctionRunDB>,
 {
     /// The [`PhysicalFunctionRunToExecute`] rows for `fr_ids`, no readiness
     /// predicate.

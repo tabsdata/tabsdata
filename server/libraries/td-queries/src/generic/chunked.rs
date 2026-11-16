@@ -7,6 +7,7 @@
 //! OR-joined and `extra` AND-ed onto every chunk. Reads keep the grain of the
 //! handle they came from; writes exist on the grains that have them.
 
+use crate::Inserts;
 use crate::Serves;
 use crate::WritesTo;
 use crate::generic::grain::{Current, Grain, Unversioned, select_chunk_in};
@@ -18,8 +19,7 @@ use sqlx::postgres::PgQueryResult;
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
 use ta_objects::{
-    InsertDao, InsertableFrom, Scd2CloseDao, Scd2Dao, Scd2OpenDao, SelectDao, UnversionedDao,
-    UpdateDao,
+    InsertDao, Scd2CloseDao, Scd2Dao, Scd2OpenDao, SelectDao, UnversionedDao, UpdateDao,
 };
 use td_database::sea_query::builder::SeaQueryExt;
 
@@ -48,19 +48,16 @@ impl<E, G> Chunked<E, G> {
 }
 
 impl<E> Chunked<E, Unversioned> {
-    pub async fn insert<D: InsertDao + InsertableFrom<E::Scope>>(
-        self,
-        daos: &[D],
-    ) -> Result<PgQueryResult, SqlError>
+    pub async fn insert<D: InsertDao>(self, daos: &[D]) -> Result<PgQueryResult, SqlError>
     where
-        E: Serves<D> + WritesTo<D>,
+        E: Inserts<D>,
     {
         let mut executor = self.executor;
         let mut result = PgQueryResult::default();
         for chunk in daos.chunks(MAX_INSERT_ROWS) {
             let r = insert_vec_query::<D>(chunk)?
                 .build_query()
-                .execute(executor.reuse())
+                .execute(&mut executor)
                 .await
                 .map_err(|e| {
                     let values: Vec<_> = chunk
@@ -81,7 +78,7 @@ impl<E> Chunked<E, Unversioned> {
     ) -> Result<PgQueryResult, SqlError>
     where
         D::FilterBy: UnversionedDao,
-        E: Serves<D> + WritesTo<D>,
+        E: WritesTo<D>,
     {
         let mut executor = self.executor;
         trace_if_chunked::<D>(values.len());
@@ -89,7 +86,7 @@ impl<E> Chunked<E, Unversioned> {
         for chunk in values.chunks(MAX_QUERY_CONDITIONS) {
             let r = update_chunk_query::<D>(dao, chunk)
                 .build_query()
-                .execute(executor.reuse())
+                .execute(&mut executor)
                 .await
                 .map_err(|e| SqlError::on_write::<D>(e, &dao.column_display_values()))?;
             result.extend(std::iter::once(r));
@@ -107,7 +104,7 @@ impl<E> Chunked<E, Current> {
         at: D::At,
     ) -> Result<PgQueryResult, SqlError>
     where
-        E: Serves<D> + WritesTo<D>,
+        E: WritesTo<D>,
     {
         let mut executor = self.executor;
         trace_if_chunked::<D>(values.len());
@@ -117,7 +114,7 @@ impl<E> Chunked<E, Current> {
         for chunk in values.chunks(MAX_QUERY_CONDITIONS) {
             let r = close_chunk_query::<D>(chunk, &extra, at)?
                 .build_query()
-                .execute(executor.reuse())
+                .execute(&mut executor)
                 .await
                 .map_err(|e| SqlError::on_write::<D>(e, &[]))?;
             result.extend(std::iter::once(r));
@@ -133,7 +130,7 @@ impl<E> Chunked<E, Current> {
     ) -> Result<PgQueryResult, SqlError>
     where
         D::FilterBy: Scd2Dao,
-        E: Serves<D> + WritesTo<D>,
+        E: WritesTo<D>,
     {
         let mut executor = self.executor;
         trace_if_chunked::<D>(values.len());
@@ -141,7 +138,7 @@ impl<E> Chunked<E, Current> {
         for chunk in values.chunks(MAX_QUERY_CONDITIONS) {
             let r = update_open_chunk_query::<D>(dao, chunk)
                 .build_query()
-                .execute(executor.reuse())
+                .execute(&mut executor)
                 .await
                 .map_err(|e| SqlError::on_write::<D>(e, &dao.column_display_values()))?;
             result.extend(std::iter::once(r));
@@ -150,13 +147,13 @@ impl<E> Chunked<E, Current> {
     }
 
     /// New versions open from `at`, chunk by chunk.
-    pub async fn open<D: Scd2OpenDao + InsertableFrom<E::Scope>>(
+    pub async fn open<D: Scd2OpenDao>(
         self,
         daos: &[D],
         at: D::At,
     ) -> Result<PgQueryResult, SqlError>
     where
-        E: Serves<D> + WritesTo<D>,
+        E: Inserts<D>,
     {
         let mut executor = self.executor;
         let at = at.into();
@@ -164,7 +161,7 @@ impl<E> Chunked<E, Current> {
         for chunk in daos.chunks(MAX_INSERT_ROWS) {
             let r = open_vec_query::<D>(chunk, at)?
                 .build_query()
-                .execute(executor.reuse())
+                .execute(&mut executor)
                 .await
                 .map_err(|e| {
                     let values: Vec<_> = chunk
