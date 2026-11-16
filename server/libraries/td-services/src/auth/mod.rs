@@ -21,9 +21,6 @@ pub enum AuthError {
     #[error("User must change password")]
     UserMustChangePassword = 4005,
 
-    #[error("User does not belong the specified role")]
-    UserDoesNotBelongToRole = 4006,
-
     #[error("Internal error: {0}")]
     InternalError(String) = 5000,
 }
@@ -31,6 +28,6 @@ pub enum AuthError {
 pub mod assert_current_password;
 pub mod assert_user_enabled;
 pub mod create_access_token;
+pub mod off_thread;
 pub mod purge_expired_sessions;
-pub mod retire_sessions;
 pub mod set_session_expiration;

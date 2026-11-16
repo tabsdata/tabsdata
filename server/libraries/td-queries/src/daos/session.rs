@@ -2,6 +2,7 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
+use crate::LockingExt;
 use crate::WritesTo;
 use sea_query::{DeleteStatement, Expr, ExprTrait, LockBehavior, LockType, Query};
 use ta_objects::Dao;
@@ -25,9 +26,11 @@ where
     /// a request; returns how many were deleted.
     pub async fn purge(self) -> Result<u64, SqlError> {
         let now = AtTime::now();
+        let mut executor = self.executor;
+        executor.locking().delete::<SessionDB>().await?;
         Ok(purge_query(&now)
             .build_query()
-            .execute(self.executor)
+            .execute(executor)
             .await
             .map_err(SqlError::on_read::<SessionDB>)?
             .rows_affected())

@@ -4,7 +4,7 @@
 
 use td_error::{TdError, td_error};
 use td_objects::dxo::auth::SessionDBWithNames;
-use td_objects::types::basic::{AccessTokenId, SessionStatus};
+use td_objects::types::basic::AccessTokenId;
 use td_queries::{Queries, Serves};
 
 pub type Session = SessionDBWithNames;
@@ -15,11 +15,11 @@ pub enum SessionError {
     NotFound(AccessTokenId) = 4000,
 }
 
-/// The session `access_token_id` names, if it is Active.
+/// The session `access_token_id` names, unless its user's password change or
+/// disable has since ended it.
 pub async fn active_session(
     mut conn: impl Serves<Session>,
     access_token_id: &AccessTokenId,
 ) -> Result<Option<Session>, TdError> {
-    let session: Option<Session> = conn.fetch_optional(access_token_id).await?;
-    Ok(session.filter(|session| session.status == SessionStatus::Active))
+    Ok(conn.fetch_optional(access_token_id).await?)
 }

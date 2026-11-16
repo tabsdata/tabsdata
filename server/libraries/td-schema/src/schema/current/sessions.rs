@@ -3,7 +3,8 @@
 //
 
 use sea_query::{
-    Alias, Asterisk, ColumnDef, Expr, ExprTrait, Iden, Index, IndexCreateStatement, JoinType, Query, Table, TableCreateStatement,
+    Alias, Asterisk, ColumnDef, Expr, ExprTrait, ForeignKey, ForeignKeyAction, Iden, Index, IndexCreateStatement, JoinType, Query, Table,
+    TableCreateStatement,
 };
 
 use super::users::Users;
@@ -18,13 +19,13 @@ pub struct SessionsWithNames;
 #[derive(Iden, Clone, Copy, strum::EnumIter)]
 pub enum Sessions {
     Table,
+    Id,
     AccessTokenId,
     RefreshTokenId,
     UserId,
     CreatedOn,
     ExpiresOn,
-    StatusChangeOn,
-    Status,
+    UserEpoch,
 }
 
 pub(super) struct Defs;
@@ -34,13 +35,20 @@ impl Entity for Defs {
         vec![
             Table::create()
                 .table(Sessions::Table)
-                .col(id_column(Sessions::AccessTokenId).not_null().primary_key())
+                .col(id_column(Sessions::Id).not_null().primary_key())
+                .col(id_column(Sessions::AccessTokenId).not_null().unique_key())
                 .col(id_column(Sessions::RefreshTokenId).not_null().unique_key())
                 .col(id_column(Sessions::UserId).not_null())
                 .col(ColumnDef::new(Sessions::CreatedOn).timestamp_with_time_zone().not_null())
                 .col(ColumnDef::new(Sessions::ExpiresOn).timestamp_with_time_zone().not_null())
-                .col(ColumnDef::new(Sessions::StatusChangeOn).timestamp_with_time_zone().not_null())
-                .col(ColumnDef::new(Sessions::Status).text().not_null())
+                .col(ColumnDef::new(Sessions::UserEpoch).big_integer().not_null().default(0))
+                .foreign_key(
+                    ForeignKey::create()
+                        .from(Sessions::Table, Sessions::UserId)
+                        .to(Users::Table, Users::Id)
+                        .on_delete(ForeignKeyAction::Cascade)
+                        .on_update(ForeignKeyAction::Restrict),
+                )
                 .to_owned(),
         ]
     }
@@ -61,7 +69,13 @@ impl Entity for Defs {
                 .expr(Expr::col((Sessions::Table, Asterisk)))
                 .expr_as(Expr::col((Users::Table, Users::Name)), Alias::new("user_name"))
                 .from(Sessions::Table)
-                .join(JoinType::Join, Users::Table, Expr::col((Sessions::Table, Sessions::UserId)).equals((Users::Table, Users::Id)))
+                .join(
+                    JoinType::Join,
+                    Users::Table,
+                    Expr::col((Sessions::Table, Sessions::UserId))
+                        .equals((Users::Table, Users::Id))
+                        .and(Expr::col((Sessions::Table, Sessions::UserEpoch)).equals((Users::Table, Users::SessionEpoch))),
+                )
                 .to_owned(),
         )]
     }

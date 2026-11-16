@@ -3,7 +3,6 @@
 //
 
 use crate::auth::AuthError;
-use crate::auth::assert_user_enabled::assert_user_enabled;
 use crate::auth::create_access_token::create_access_token;
 use crate::auth::purge_expired_sessions::purge_expired_sessions;
 use crate::auth::set_session_expiration::session_expiration;
@@ -12,16 +11,15 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_common::jwt::JwtConfig;
 use td_common::jwt::decode_token;
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
 use td_objects::and;
-use td_objects::dxo::auth::{SessionDB, SessionInvalidateDB, TokenResponse};
+use td_objects::dxo::auth::{SessionRotateDB, TokenResponse};
 use td_objects::dxo::crudl::UpdateRequest;
-use td_objects::dxo::user::UserDB;
 use td_objects::types::basic::RefreshToken;
 use td_objects::types::basic::RefreshTokenId;
-use td_objects::types::basic::SessionStatus;
 use td_queries::Queries;
+use tracing::info;
 
 #[service_factory]
 async fn refresh(
@@ -32,41 +30,30 @@ async fn refresh(
 ) -> Result<TokenResponse, TdError> {
     let (ctx, _, refresh_token) = request.into_parts();
     let refresh_token_id = decode_refresh_token(&jwt_config, &refresh_token)?;
-    let token = retrying(|attempt| async {
-        let mut gated_trx = db.begin(attempt).await?;
-        let conn = gated_trx.get(authz.none());
-        let access_token_id = ctx.access_token_id;
-        let at = ctx.time;
-
-        let user: UserDB = conn.fetch_one(&ctx.user_id).await?;
-        let session = conn
-            .fetch_one::<SessionDB>(and!(&access_token_id, &refresh_token_id))
-            .await?;
-        assert_session_active(&session)?;
-        assert_user_enabled(&user)?;
-
-        let new_token = SessionInvalidateDB::new(at, SessionStatus::InvalidNewToken);
-        conn.update(&new_token, access_token_id).await?;
-
-        let new_session = SessionDB::new(ctx.user_id, at, session_expiration(&jwt_config)?);
-        conn.insert(&new_session).await?;
-
-        let token = create_access_token(&jwt_config, &new_session)?;
-
-        gated_trx.commit().await?;
-        Ok(token)
-    })
-    .await?;
+    let rotated = SessionRotateDB::new(session_expiration(&jwt_config)?);
+    let token = create_access_token(
+        &jwt_config,
+        &rotated.access_token_id,
+        &rotated.refresh_token_id,
+        &rotated.expires_on,
+    )?;
+    let mut gated_trx = db.begin().await?;
+    let swapped = gated_trx
+        .get(authz.none())
+        .update(&rotated, and!(&ctx.access_token_id, &refresh_token_id))
+        .await?
+        .rows_affected();
+    if swapped == 0 {
+        Err(AuthError::InvalidRefreshToken)?;
+    }
+    gated_trx.commit().await?;
+    info!(
+        user_id = %ctx.user_id,
+        access_token_id = %rotated.access_token_id,
+        "auth.refresh: session rotated"
+    );
     purge_expired_sessions(&db).await;
     Ok(token)
-}
-
-pub fn assert_session_active(session: &SessionDB) -> Result<(), TdError> {
-    if session.status == SessionStatus::Active {
-        Ok(())
-    } else {
-        Err(AuthError::InvalidRefreshToken)?
-    }
 }
 
 pub fn decode_refresh_token(
@@ -82,16 +69,15 @@ pub fn decode_refresh_token(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::Services;
     use crate::auth::services::tests::assert_session;
     use td_common::jwt::decode_token;
     use td_database::pool::TdPool;
     use td_error::TdError;
-    use td_objects::dxo::auth::Login;
+    use td_objects::dxo::auth::{Login, SessionDB};
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::types::basic::UserId;
-    use td_objects::types::basic::{AccessTokenId, Password, SessionStatus, UserName};
+    use td_objects::types::basic::{AccessTokenId, Password, UserName};
     use td_queries::Queries;
 
     #[td_test::test(db)]
@@ -126,17 +112,12 @@ mod tests {
             AccessTokenId::from(decode_token(&context.jwt_config, access_token)?.jti);
         assert_session(&db, &Some(access_token_id)).await;
 
-        let session = db
+        let old = db
             .fetch_optional::<SessionDB>(original_access_token_id)
             .await?;
-        match session {
-            Some(session) => {
-                assert_eq!(session.status, SessionStatus::InvalidNewToken);
-            }
-            None => {
-                panic!("Session not found");
-            }
-        }
+        assert!(old.is_none(), "the old access token names no session");
+        let sessions = db.fetch_all::<SessionDB>(()).await?;
+        assert_eq!(sessions.len(), 1, "a refresh keeps the login's one row");
 
         Ok(())
     }

@@ -2,7 +2,8 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-use td_database::access::{DbPool, Global, Grant, retrying};
+use td_database::access::{DbPool, Global, Grant};
+use td_error::TdError;
 use td_queries::Queries;
 use tracing::{trace, warn};
 
@@ -12,18 +13,18 @@ use tracing::{trace, warn};
 /// another request holds is passed over and left to a later purge. Failing
 /// leaves the caller's committed write standing, so it is only logged.
 pub async fn purge_expired_sessions(db: &DbPool<Global>) {
-    let purged = retrying(|attempt| async {
-        let mut gated_trx = db.begin(attempt).await?;
-        let conn = gated_trx.get(Grant::asserted("expired sessions purge"));
-        let deleted = conn.sessions().purge().await?;
-        gated_trx.commit().await?;
-        Ok(deleted)
-    })
-    .await;
-    match purged {
+    match purge(db).await {
         Ok(purged) => trace!(purged, "Expired sessions purged"),
         Err(e) => warn!("Error purging expired sessions: {e:#?}"),
     }
+}
+
+pub(crate) async fn purge(db: &DbPool<Global>) -> Result<u64, TdError> {
+    let mut gated_trx = db.begin().await?;
+    let conn = gated_trx.get(Grant::asserted("expired sessions purge"));
+    let deleted = conn.sessions().purge().await?;
+    gated_trx.commit().await?;
+    Ok(deleted)
 }
 
 #[cfg(test)]
@@ -32,7 +33,6 @@ mod tests {
     use crate::Services;
     use chrono::TimeDelta;
     use td_common::datetime::Timestamp;
-    use td_database::access::Attempt;
     use td_database::access::{DbPool, Global, Grant};
     use td_database::pool::TdPool;
     use td_error::TdError;
@@ -54,7 +54,7 @@ mod tests {
             .seed()
             .user(&UserName::try_from(user)?, &UserEnabled::TRUE)
             .await?;
-        let session = SessionDB::new(user.id, expires_on, expires_on);
+        let session = SessionDB::new(user.id, user.session_epoch, expires_on, expires_on);
         db.insert(&session).await?;
         Ok(session)
     }
@@ -74,7 +74,7 @@ mod tests {
         seed_session(&db, "u_free", hours_from_now(-2)).await?;
         let live = seed_session(&db, "u_live", hours_from_now(1)).await?;
 
-        let mut request = pool.begin(Attempt::unretried()).await?;
+        let mut request = pool.begin().await?;
         let _: SessionDB = request
             .get(Grant::asserted("request holding a session"))
             .for_update()

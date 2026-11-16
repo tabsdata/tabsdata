@@ -2,6 +2,7 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
+use crate::auth::AuthError;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
@@ -24,7 +25,10 @@ async fn user_info(
     let conn = gated_conn.get(authz.none());
     let user_id = ctx.user_id;
 
-    let user: UserDBWithNames = conn.fetch_one(&user_id).await?;
+    let user: UserDBWithNames = conn
+        .fetch_optional(&user_id)
+        .await?
+        .ok_or_else(|| TdError::from(AuthError::AuthenticationFailed))?;
 
     let memberships: Vec<UserRoleDBWithNames> = conn.fetch_all(&user_id).await?;
     let role_ids: Vec<RoleId> = memberships.iter().map(|x| x.role_id).collect();
@@ -76,13 +80,13 @@ async fn user_info(
 #[cfg(test)]
 mod tests {
     use crate::Services;
+    use crate::auth::AuthError;
     use td_common::jwt::decode_token;
     use td_database::pool::TdPool;
-    use td_error::TdError;
+    use td_error::{TdError, assert_service_error};
     use td_objects::dxo::auth::Login;
     use td_objects::dxo::crudl::RequestContext;
-    use td_objects::types::basic::UserId;
-    use td_objects::types::basic::{Password, UserName};
+    use td_objects::types::basic::{AccessTokenId, Password, UserId, UserName};
 
     #[td_test::test(db)]
     async fn test_user_info_ok(db: TdPool) -> Result<(), TdError> {
@@ -107,6 +111,19 @@ mod tests {
         let user_info = res?;
         assert_eq!(user_info.name, UserName::try_from("admin")?);
         assert_eq!(user_info.user_roles.len(), 2);
+        Ok(())
+    }
+
+    #[td_test::test(db)]
+    async fn test_user_info_of_a_deleted_user_is_unauthenticated(
+        db: TdPool,
+    ) -> Result<(), TdError> {
+        let service = Services::with_defaults(db.clone());
+        let ctx = RequestContext::with(AccessTokenId::default(), UserId::default());
+        assert_service_error(service.user_info(ctx).await, |err| match err {
+            AuthError::AuthenticationFailed => {}
+            other => panic!("Expected 'AuthenticationFailed', got {other:?}"),
+        });
         Ok(())
     }
 }

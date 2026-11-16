@@ -2,23 +2,17 @@
 // Copyright 2024 Tabsdata Inc.
 //
 
-use crate::auth::retire_sessions::retire_sessions;
 use crate::user::UserError;
-use std::cmp::Reverse;
+use crate::user::delete_user_rows::delete_user_rows;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageAccess, System, SystemEntity};
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
-use td_objects::and;
 use td_objects::dxo::crudl::DeleteRequest;
-use td_objects::dxo::service_token::ServiceTokenDB;
-use td_objects::dxo::ui_data::UserUiDataDB;
-use td_objects::dxo::user::UserDB;
-use td_objects::dxo::user::UserParam;
-use td_objects::dxo::user_role::UserRoleDB;
-use td_objects::types::basic::{SessionStatus, UserId};
+use td_objects::dxo::user::{UserDB, UserParam};
+use td_objects::types::basic::UserId;
 use td_queries::Queries;
 
 #[service_factory]
@@ -28,33 +22,17 @@ async fn delete_user(
     request: DeleteRequest<UserParam>,
 ) -> Result<(), TdError> {
     let (ctx, param) = request.into_parts();
-    retrying(|attempt| async {
-        let mut trx = db.begin(attempt).await?;
-        let grant = authz
-            .require::<System, ManageAccess>(&mut trx, &ctx, &SystemEntity)
-            .await?;
-        let conn = trx.get(grant);
+    let mut trx = db.begin().await?;
+    let grant = authz
+        .require::<System, ManageAccess>(&mut trx, &ctx, &SystemEntity)
+        .await?;
+    let conn = trx.get(grant);
 
-        let user: UserDB = conn.fetch_one(&param.user).await?;
-        delete_user_validate(&user, &ctx.user_id)?;
+    let user: UserDB = conn.for_update().fetch_one(&param.user).await?;
+    delete_user_validate(&user, &ctx.user_id)?;
 
-        retire_sessions(conn, &user.id, ctx.time, SessionStatus::InvalidUserDisabled).await?;
-        // Role id descending, as delete_project_roles takes them: two deletes
-        // locking the same memberships in opposite orders deadlock.
-        let mut memberships: Vec<UserRoleDB> = conn.fetch_all(user.id).await?;
-        memberships.sort_unstable_by_key(|membership| Reverse(membership.role_id));
-        for membership in &memberships {
-            conn.delete::<UserRoleDB>(and!(&user.id, &membership.role_id))
-                .await?;
-        }
-        conn.delete::<UserRoleDB>(user.id).await?;
-        // Restricting foreign keys: token and UI data rows go first.
-        conn.delete::<ServiceTokenDB>(user.id).await?;
-        conn.delete::<UserUiDataDB>(user.id).await?;
-        conn.delete::<UserDB>(user.id).await?;
-        trx.commit().await
-    })
-    .await?;
+    delete_user_rows(conn, &user.id).await?;
+    trx.commit().await?;
     Ok(())
 }
 
@@ -70,16 +48,16 @@ pub fn delete_user_validate(user_db: &UserDB, user_id: &UserId) -> Result<(), Td
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::Services;
     use std::str::FromStr;
     use td_database::pool::TdPool;
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::dxo::ui_data::UserUiDataDB;
     use td_objects::dxo::user::{UserDB, UserParam};
+    use td_objects::dxo::user_role::UserRoleDB;
     use td_objects::types::basic::{
         AccessTokenId, AtTime, UiDataDocument, UiDataEtag, UserEnabled, UserId, UserIdName,
-        UserName,
+        UserName, UserUiDataId,
     };
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
@@ -92,6 +70,7 @@ mod tests {
             .await
             .unwrap();
         db.insert(&UserUiDataDB {
+            id: UserUiDataId::default(),
             user_id: user.id,
             etag: UiDataEtag::mint(),
             modified_on: AtTime::default().into(),

@@ -6,11 +6,10 @@ use crate::auth::purge_expired_sessions::purge_expired_sessions;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
-use td_objects::dxo::auth::SessionInvalidateDB;
+use td_objects::dxo::auth::SessionDB;
 use td_objects::dxo::crudl::RequestContext;
-use td_objects::types::basic::SessionStatus;
 use td_queries::Queries;
 
 #[service_factory]
@@ -19,17 +18,12 @@ async fn logout(
     db: DbPool<Global>,
     ctx: RequestContext,
 ) -> Result<(), TdError> {
-    retrying(|attempt| async {
-        let mut gated_trx = db.begin(attempt).await?;
-        let conn = gated_trx.get(authz.none());
+    let mut gated_trx = db.begin().await?;
+    let conn = gated_trx.get(authz.none());
 
-        let logout = SessionInvalidateDB::new(ctx.time, SessionStatus::InvalidLogout);
-        conn.update(&logout, ctx.access_token_id).await?;
+    conn.delete::<SessionDB>(ctx.access_token_id).await?;
 
-        gated_trx.commit().await?;
-        Ok(())
-    })
-    .await?;
+    gated_trx.commit().await?;
     purge_expired_sessions(&db).await;
     Ok(())
 }
@@ -43,7 +37,7 @@ mod tests {
     use td_objects::dxo::auth::{Login, SessionDB};
     use td_objects::dxo::crudl::RequestContext;
     use td_objects::types::basic::AccessTokenId;
-    use td_objects::types::basic::{Password, SessionStatus, UserId, UserName};
+    use td_objects::types::basic::{Password, UserId, UserName};
     use td_queries::Queries;
 
     #[td_test::test(db)]
@@ -70,14 +64,7 @@ mod tests {
         assert!(res.is_ok());
 
         let session = db.fetch_optional::<SessionDB>(access_token_id).await?;
-        match session {
-            Some(session) => {
-                assert_eq!(session.status, SessionStatus::InvalidLogout);
-            }
-            None => {
-                panic!("Session not found");
-            }
-        }
+        assert!(session.is_none(), "a logout removes the session");
         Ok(())
     }
 }

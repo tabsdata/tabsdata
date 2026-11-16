@@ -63,6 +63,7 @@ pub(crate) mod v22_to_v23;
 pub(crate) mod v23_to_v24;
 pub(crate) mod v24_to_v25;
 pub(crate) mod v25_to_v26;
+pub(crate) mod v26_to_v27;
 pub(crate) mod v2_to_v3;
 pub(crate) mod v3_to_v4;
 pub(crate) mod v4_to_v5;
@@ -124,6 +125,7 @@ pub fn get(target_version: usize) -> Vec<String> {
         24 => v23_to_v24::Migration::up(),
         25 => v24_to_v25::Migration::up(),
         26 => v25_to_v26::Migration::up(),
+        27 => v26_to_v27::Migration::up(),
         _ => panic!("No delta migration for version {target_version}"),
     }
 }

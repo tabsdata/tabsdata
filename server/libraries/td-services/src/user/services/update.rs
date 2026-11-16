@@ -2,14 +2,14 @@
 // Copyright 2024 Tabsdata Inc.
 //
 
-use crate::auth::retire_sessions::retire_sessions;
+use crate::auth::off_thread::off_thread;
 use crate::user::UserError;
 use crate::user::assert_user_is_not_system;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{ManageAccess, SelfUser, User};
-use td_database::access::{DbPool, Global, retrying};
+use td_database::access::{DbPool, Global};
 use td_error::TdError;
 use td_objects::FromDao;
 use td_objects::dxo::crudl::UpdateRequest;
@@ -17,7 +17,7 @@ use td_objects::dxo::user::{
     UserDB, UserDBWithNames, UserParam, UserRead, UserUpdate, UserUpdateDB,
 };
 use td_objects::errors::SqlError;
-use td_objects::types::basic::{SessionStatus, UserEnabled, UserId};
+use td_objects::types::basic::UserId;
 use td_queries::Queries;
 use td_security::config::PasswordHashingConfig;
 
@@ -30,41 +30,32 @@ async fn update_user(
 ) -> Result<UserRead, TdError> {
     let (ctx, param, update) = request.into_parts();
     update_user_validate(&update)?;
-    let read = retrying(|attempt| async {
-        let mut gated_trx = db.begin(attempt).await?;
-        let conn = gated_trx.get(authz.none());
-        let user: UserDB = conn.fetch_one(&param.user).await?;
+    let (user_id, grant) = {
+        let mut conn = db.read().await?;
+        let user: UserDB = conn.get(authz.none()).fetch_one(&param.user).await?;
         assert_user_is_not_system(&user)?;
         let grant = authz
-            .require::<User, (SelfUser, ManageAccess)>(&mut gated_trx, &ctx, &user.id)
+            .require::<User, (SelfUser, ManageAccess)>(&mut conn, &ctx, &user.id)
             .await?;
-        let conn = gated_trx.get(grant);
-
         update_user_validate_password_change(&ctx.user_id, &update, &user)?;
         update_user_validate_enabled(&ctx.user_id, &user, &update)?;
+        (user.id, grant)
+    };
+    let update_db = if update.password.is_some() {
+        let config = password_hashing_config.clone();
+        off_thread(move || update.to_dao(&ctx, &config)).await?
+    } else {
+        update.to_dao(&ctx, &password_hashing_config)?
+    };
+    let mut gated_trx = db.begin().await?;
+    let conn = gated_trx.get(grant);
+    conn.update::<UserUpdateDB>(&update_db, user_id)
+        .await
+        .map_err(SqlError::already_exists)?;
 
-        let user_id = user.id;
-        let retired = if update.enabled == Some(UserEnabled::FALSE) && *user.enabled {
-            Some(SessionStatus::InvalidUserDisabled)
-        } else if update.password.is_some() {
-            Some(SessionStatus::InvalidPasswordChange)
-        } else {
-            None
-        };
-        let update_db = update.clone().to_dao(&ctx, &password_hashing_config)?;
-        conn.update::<UserUpdateDB>(&update_db, user_id)
-            .await
-            .map_err(SqlError::already_exists)?;
-        if let Some(status) = retired {
-            retire_sessions(conn, &user_id, ctx.time, status).await?;
-        }
-
-        let with_names: UserDBWithNames = conn.fetch_one(&user_id).await?;
-        let read = UserRead::from_dao(with_names)?;
-        gated_trx.commit().await?;
-        Ok(read)
-    })
-    .await?;
+    let with_names: UserDBWithNames = conn.fetch_one(&user_id).await?;
+    let read = UserRead::from_dao(with_names)?;
+    gated_trx.commit().await?;
     Ok(read)
 }
 

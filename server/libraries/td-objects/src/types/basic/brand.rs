@@ -36,9 +36,6 @@ pub struct Retry<T>(T);
 pub struct DestinationWrite<T>(T);
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
-pub struct StatusChange<T>(T);
-
-#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
 pub struct EndedHour<T>(T);
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]

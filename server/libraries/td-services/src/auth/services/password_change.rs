@@ -5,19 +5,18 @@
 use crate::auth::AuthError;
 use crate::auth::assert_current_password::assert_current_password;
 use crate::auth::assert_user_enabled::assert_user_enabled;
+use crate::auth::off_thread::off_thread;
 use crate::auth::purge_expired_sessions::purge_expired_sessions;
-use crate::auth::retire_sessions::retire_sessions;
 use argon2::PasswordHasher;
 use std::ops::Deref;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
-use td_database::access::{AccessMode, DbPool, DbScope, Global, Grant, retrying};
-use td_database::domain::{Apiserver, DomainConnection};
+use td_database::access::{DbPool, Global, Grant};
 use td_error::TdError;
+use td_objects::and;
 use td_objects::dxo::auth::PasswordChange;
 use td_objects::dxo::user::{UserDB, UserUpdateDB};
-use td_objects::types::basic::PasswordHash;
-use td_objects::types::basic::{AtTime, PasswordChangeTime, PasswordMustChange, SessionStatus};
+use td_objects::types::basic::{AtTime, PasswordChangeTime, PasswordHash, PasswordMustChange};
 use td_queries::Queries;
 use td_security::config::PasswordHashingConfig;
 
@@ -27,48 +26,57 @@ async fn password_change(
     db: DbPool<Global>,
     request: PasswordChange,
 ) -> Result<(), TdError> {
-    retrying(|attempt| async {
-        let mut gated_trx = db.begin(attempt).await?;
-        let conn = gated_trx.get(Grant::asserted("password-change credential verification"));
-        let at = AtTime::default();
+    let grant = Grant::asserted("password-change credential verification");
+    let at = AtTime::default();
 
-        // Unknown user and wrong current password both surface as
-        // AuthenticationFailed so neither can be distinguished.
-        let user = authenticate(conn, &request)
-            .await
+    // Unknown user and wrong current password both surface as
+    // AuthenticationFailed so neither can be distinguished.
+    let user: UserDB = {
+        let mut conn = db.read().await?;
+        conn.get(grant)
+            .fetch_optional(&request.name)
+            .await?
+            .ok_or_else(|| TdError::from(AuthError::AuthenticationFailed))?
+    };
+    let current = user.password_hash.clone();
+    let config = password_hashing_config.clone();
+    let PasswordChange {
+        old_password,
+        new_password,
+        ..
+    } = request;
+    let hash = off_thread(move || {
+        assert_current_password(&current, &old_password)
             .map_err(|_| TdError::from(AuthError::AuthenticationFailed))?;
-        assert_user_enabled(&user)?;
-
-        let hash = create_password_hash(&password_hashing_config, &request.new_password)?;
-        let updated = UserUpdateDB {
-            full_name: None,
-            email: None,
-            modified_on: at.into(),
-            modified_by_id: user.id.into(),
-            password_hash: Some(hash),
-            password_set_on: Some(PasswordChangeTime::try_from(&at)?),
-            password_must_change: Some(PasswordMustChange::FALSE),
-            enabled: None,
-        };
-        conn.update::<UserUpdateDB>(&updated, user.id).await?;
-
-        retire_sessions(conn, &user.id, at, SessionStatus::InvalidPasswordChange).await?;
-
-        gated_trx.commit().await?;
-        Ok(())
+        create_password_hash(&config, &new_password)
     })
     .await?;
+    assert_user_enabled(&user)?;
+
+    let updated = UserUpdateDB {
+        full_name: None,
+        email: None,
+        modified_on: at.into(),
+        modified_by_id: user.id.into(),
+        password_hash: Some(hash),
+        password_set_on: Some(PasswordChangeTime::try_from(&at)?),
+        password_must_change: Some(PasswordMustChange::FALSE),
+        enabled: None,
+    };
+    // Only over the hash the old password was checked against: a change
+    // that landed since then leaves nothing to update.
+    let mut gated_trx = db.begin().await?;
+    let changed = gated_trx
+        .get(grant)
+        .update::<UserUpdateDB>(&updated, and!(&user.id, &user.password_hash))
+        .await?
+        .rows_affected();
+    if changed == 0 {
+        Err(AuthError::AuthenticationFailed)?;
+    }
+    gated_trx.commit().await?;
     purge_expired_sessions(&db).await;
     Ok(())
-}
-
-async fn authenticate<S: DbScope, M: AccessMode>(
-    conn: &mut DomainConnection<Apiserver, S, M>,
-    request: &PasswordChange,
-) -> Result<UserDB, TdError> {
-    let user: UserDB = conn.fetch_one(&request.name).await?;
-    assert_current_password(&user.password_hash, &request.old_password)?;
-    Ok(user)
 }
 
 pub fn create_password_hash<P: Deref<Target = String>>(
@@ -89,15 +97,16 @@ mod tests {
     use super::*;
     use crate::Services;
     use crate::auth::AuthError;
+    use td_authz::session_provider::active_session;
     use td_common::jwt::decode_token;
     use td_database::pool::TdPool;
     use td_error::assert_service_error;
     use td_objects::dxo::auth::SessionDB;
     use td_objects::dxo::auth::{Login, PasswordChange};
     use td_objects::types::basic::AccessTokenId;
+    use td_objects::types::basic::Password;
     use td_objects::types::basic::UserName;
     use td_objects::types::basic::{NewPassword, OldPassword};
-    use td_objects::types::basic::{Password, SessionStatus};
     use td_queries::Queries;
 
     #[td_test::test(db)]
@@ -130,14 +139,9 @@ mod tests {
         assert!(res.is_ok());
 
         let session = db.fetch_optional::<SessionDB>(access_token_id).await?;
-        match session {
-            Some(session) => {
-                assert_eq!(session.status, SessionStatus::InvalidPasswordChange);
-            }
-            None => {
-                panic!("Session not found");
-            }
-        }
+        assert!(session.is_some(), "Session not found");
+        let served = active_session(&db, &access_token_id).await?;
+        assert!(served.is_none(), "the password change must end the session");
 
         Ok(())
     }

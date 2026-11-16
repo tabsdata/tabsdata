@@ -4,6 +4,7 @@
 
 use td_error::td_error;
 
+pub(crate) mod delete_user_rows;
 pub mod services;
 
 #[td_error]

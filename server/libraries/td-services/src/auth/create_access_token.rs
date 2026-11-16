@@ -4,19 +4,21 @@
 
 use td_common::jwt::{JwtConfig, TokenClaims, encode_token};
 use td_error::TdError;
-use td_objects::dxo::auth::{SessionDB, TokenResponse};
-use tracing::info;
+use td_objects::dxo::auth::TokenResponse;
+use td_objects::types::basic::{AccessTokenId, AtTime, Expires, RefreshTokenId};
 
 pub fn create_access_token(
     jwt_settings: &JwtConfig,
-    session: &SessionDB,
+    access_token_id: &AccessTokenId,
+    refresh_token_id: &RefreshTokenId,
+    expires_on: &Expires<AtTime>,
 ) -> Result<TokenResponse, TdError> {
     const BEARER: &str = "Bearer";
 
-    let id = *session.access_token_id;
-    let access_exp = session.expires_on.timestamp();
+    let id = **access_token_id;
+    let access_exp = expires_on.timestamp();
     let access_token = TokenClaims::new(id, access_exp);
-    let id = *session.refresh_token_id;
+    let id = **refresh_token_id;
     // `expires_on` is the access-token expiry (now + access_token_expiration); the
     // refresh token lives `refresh_token_expiration` from that same `now`.
     let refresh_token = TokenClaims::new(
@@ -30,10 +32,5 @@ pub fn create_access_token(
         token_type: BEARER.try_into()?,
         expires_in: jwt_settings.access_token_expiration.try_into()?,
     };
-    info!(
-        user_id = %session.user_id,
-        access_token_id = %session.access_token_id,
-        "auth.login: success"
-    );
     Ok(token)
 }

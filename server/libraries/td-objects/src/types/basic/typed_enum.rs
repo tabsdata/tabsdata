@@ -394,20 +394,6 @@ pub enum GrantType {
     RefreshToken,
 }
 
-#[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi)]
-pub enum GlobalStatus {
-    #[typed_enum(rename = "S")]
-    Scheduled,
-    #[typed_enum(rename = "R")]
-    Running,
-    #[typed_enum(rename = "L")]
-    Stalled,
-    #[typed_enum(rename = "F")]
-    Finished,
-    #[typed_enum(rename = "U")]
-    Unknown,
-}
-
 /// The entity type a permission targets — the `entity_type` half of the
 /// `(entity_type, entity_id)` pair.
 ///
@@ -574,23 +560,6 @@ pub enum RoleKind {
     Custom,
 }
 
-/// Kind of replay-audit row written by the replay / delete-replay
-/// endpoints to `logical_function_run_replays`.
-#[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Hash)]
-pub enum ReplayKind {
-    /// Operator created a fresh `PhysicalFunctionRunDB` and redirected the LFR
-    /// pointer to it.
-    #[typed_enum(rename = "R")]
-    Replay,
-    /// Operator undid the most-recent replay; LFR rebound to the prior
-    /// concrete FR.
-    #[typed_enum(rename = "B")]
-    Rollback,
-    /// Operator undid the LFR's only binding; LFR transitioned to Voided.
-    #[typed_enum(rename = "V")]
-    Void,
-}
-
 /// What a service token carries of its owner's grants.
 #[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Copy)]
 pub enum TokenScope {
@@ -600,20 +569,6 @@ pub enum TokenScope {
     /// Every grant the owner holds. No API creates one.
     #[typed_enum(rename = "identity")]
     Identity,
-}
-
-#[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq)]
-pub enum SessionStatus {
-    #[typed_enum(rename = "a")]
-    Active,
-    #[typed_enum(rename = "i_pc")]
-    InvalidPasswordChange,
-    #[typed_enum(rename = "i_nt")]
-    InvalidNewToken,
-    #[typed_enum(rename = "i_l")]
-    InvalidLogout,
-    #[typed_enum(rename = "i_ud")]
-    InvalidUserDisabled,
 }
 
 /// Kept 1:1 with `td_storage::location::StorageLocation`.
