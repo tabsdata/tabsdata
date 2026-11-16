@@ -6,7 +6,8 @@
 //! runs it (local supervisor, Kubernetes, …). [`BridgeProvider`] vends a
 //! store per concern — server catalog, [`worker`] store, collection
 //! [`connection`] store. Implementations live with their backend (e.g.
-//! `td-kubernetes`); [`SupervisorBridgeProvider`] is the local default.
+//! `td-kubernetes`), the default. [`SupervisorBridgeProvider`] belongs to the
+//! retired supervisor, and the apiserver refuses to build it.
 
 pub mod catalog;
 pub mod connection;
@@ -49,8 +50,8 @@ use strum::{AsRefStr, Display, EnumString};
 #[strum(serialize_all = "lowercase")]
 #[derive(Default)]
 pub enum Orchestrator {
-    #[default]
     Supervisor,
+    #[default]
     Kubernetes,
 }
 

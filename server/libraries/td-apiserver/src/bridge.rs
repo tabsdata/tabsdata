@@ -11,8 +11,11 @@
 use async_trait::async_trait;
 use std::error::Error;
 use std::sync::Arc;
-use td_bridge::{BridgeProvider, BridgeProviderFactory, Orchestrator, SupervisorBridgeProvider};
+use td_bridge::{BridgeProvider, BridgeProviderFactory, Orchestrator};
 use td_kubernetes::runtime::bridge::KubernetesBridgeProvider;
+
+const SUPERVISOR_DISABLED: &str = "The 'supervisor' orchestrator is retired and disabled. Set \
+    'orchestrator: kubernetes' in the apiserver configuration, or remove the setting.";
 
 /// Builds the bridge for whichever orchestrator the apiserver config names.
 pub(crate) struct ServerBridgeFactory;
@@ -24,7 +27,7 @@ impl BridgeProviderFactory for ServerBridgeFactory {
         orchestrator: Orchestrator,
     ) -> Result<Arc<dyn BridgeProvider>, Box<dyn Error + Send + Sync>> {
         match orchestrator {
-            Orchestrator::Supervisor => Ok(Arc::new(SupervisorBridgeProvider::new().await?)),
+            Orchestrator::Supervisor => Err(SUPERVISOR_DISABLED.into()),
             Orchestrator::Kubernetes => Ok(Arc::new(
                 KubernetesBridgeProvider::from_pod_environment().await?,
             )),
