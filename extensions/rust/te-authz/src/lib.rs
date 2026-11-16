@@ -6,15 +6,13 @@
 //!
 //! The OS build contributes no extra authorization surface: [`register_ext`] is
 //! a no-op and [`enable_extensions`] simply brings the built-in authz subsystem
-//! online (the `sys_admin` reconciliation and the simple-mode representability
-//! gate). The EE build ships a `te-authz` with the same public API that
+//! online (the simple-mode representability gate). The EE build ships a `te-authz` with the same public API that
 //! registers additional authorization surface, so the shared `td-apiserver`
 //! compiles against either.
 
 use std::sync::Arc;
 use td_authz::rbac::AuthzRegistry;
-use td_authz::security::sys_admin::ensure_sys_admin_permissions;
-use td_database::access::{DbPool, Global, Grant, retrying};
+use td_database::access::{DbPool, Global, Grant};
 use td_error::{TdError, td_error};
 use td_objects::types::basic::ServiceToken;
 use td_security::config::PasswordHashingConfig;
@@ -36,9 +34,9 @@ pub enum AuthzBootstrapError {
     NotRepresentable { count: usize, reasons: String } = 5002,
 }
 
-/// Build the [`AuthzRegistry`] and bring it online: reconcile `sys_admin` and —
-/// in `simple` security mode — verify the RBAC configuration is representable on
-/// the Simple surface. Returns the shared registry for the API server context.
+/// Build the [`AuthzRegistry`] and bring it online: in `simple` security mode,
+/// verify the RBAC configuration is representable on the Simple surface.
+/// Returns the shared registry for the API server context.
 ///
 /// `pw_cfg` and `seeded_tokens` are unused in the OS build (no extension
 /// identities to seed); they are accepted so the shared `td-apiserver` call,
@@ -52,17 +50,8 @@ pub async fn enable_extensions(
 ) -> Result<Arc<AuthzRegistry>, TdError> {
     let registry = register_ext(AuthzRegistry::default());
 
-    retrying(|attempt| async {
-        let mut trx = pools.begin(attempt).await?;
-        let conn = trx.get(Grant::asserted("authz bootstrap"));
-        ensure_sys_admin_permissions(conn, registry.sys_admin_permissions()).await?;
-        trx.commit().await?;
-        Ok(())
-    })
-    .await?;
-
     if simple_mode {
-        ensure_representable(pools, &registry).await?;
+        ensure_representable(pools).await?;
     } else {
         info!("Security mode 'rbac': RBAC management endpoints enabled");
     }
@@ -73,14 +62,10 @@ pub async fn enable_extensions(
 /// Simple Security Mode requires the current RBAC configuration to be
 /// representable on the flat Simple surface; refuse to start otherwise and list
 /// the offending rows so the operator can revert or boot in `rbac` mode.
-async fn ensure_representable(
-    pools: &DbPool<Global>,
-    registry: &AuthzRegistry,
-) -> Result<(), TdError> {
+async fn ensure_representable(pools: &DbPool<Global>) -> Result<(), TdError> {
     let mut conn = pools.read().await?;
     let reasons = td_authz::security::representability::check_representability(
         conn.get(Grant::asserted("authz representability check")),
-        registry.sys_admin_permissions(),
     )
     .await?;
     if reasons.is_empty() {

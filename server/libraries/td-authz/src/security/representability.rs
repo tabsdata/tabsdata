@@ -85,20 +85,15 @@ fn row_matches(perm: &PermissionDB, (et, on_all, pt): &(&str, bool, &str)) -> bo
 /// cannot be represented on the Simple surface (empty = representable).
 pub async fn check_representability<S: DbScope, M: AccessMode>(
     conn: &mut DomainConnection<Apiserver, S, M>,
-    sys_admin_extras: &[(&str, &str)],
 ) -> Result<Vec<String>, TdError> {
     let roles = conn.fetch_all::<RoleDB>(()).await?;
     let permissions = conn.fetch_all::<PermissionDB>(()).await?;
-    Ok(evaluate(&roles, &permissions, sys_admin_extras))
+    Ok(evaluate(&roles, &permissions))
 }
 
 /// Pure evaluation of the five conditions over already-loaded `roles` and
 /// `permissions`. Split out so it can be unit-tested without a DB.
-pub fn evaluate(
-    roles: &[RoleDB],
-    permissions: &[PermissionDB],
-    sys_admin_extras: &[(&str, &str)],
-) -> Vec<String> {
+pub fn evaluate(roles: &[RoleDB], permissions: &[PermissionDB]) -> Vec<String> {
     let mut reasons = Vec::new();
 
     // Index permissions by role for per-role composition checks.
@@ -121,7 +116,7 @@ pub fn evaluate(
             }
             // Condition 2: sys_admin must hold its default composition.
             RoleKind::SysAdmin => {
-                check_sys_admin(role, role_perms, &mut reasons, sys_admin_extras);
+                check_sys_admin(role, role_perms, &mut reasons);
             }
             // Condition 3: default role's composition must be Simple-describable.
             RoleKind::Default => {
@@ -166,23 +161,10 @@ pub fn evaluate(
 /// Condition 2: `sys_admin` holds exactly its fixed composition. Also
 /// covers condition 4 for `sys_admin` (a specific-project row would not match
 /// the expected wildcard composition and surfaces here).
-fn check_sys_admin(
-    role: &RoleDB,
-    perms: &[&PermissionDB],
-    reasons: &mut Vec<String>,
-    sys_admin_extras: &[(&str, &str)],
-) {
-    // Expected composition = the OS built-ins plus any extension permissions
-    // declared to ride on sys_admin (stored on `__all__`, like the system rows).
-    let expected: Vec<(&str, bool, &str)> = SYS_ADMIN_COMPOSITION
-        .iter()
-        .copied()
-        .chain(sys_admin_extras.iter().map(|(et, pt)| (*et, true, *pt)))
-        .collect();
-
+fn check_sys_admin(role: &RoleDB, perms: &[&PermissionDB], reasons: &mut Vec<String>) {
     // Any row not in the expected set is an unrepresentable modification.
     for p in perms {
-        if !expected.iter().any(|e| row_matches(p, e)) {
+        if !SYS_ADMIN_COMPOSITION.iter().any(|e| row_matches(p, e)) {
             reasons.push(format!(
                 "the 'sys_admin' role has been modified from its default composition: \
                  unexpected permission {}",
@@ -191,7 +173,7 @@ fn check_sys_admin(
         }
     }
     // Any expected row missing is also a modification.
-    for e in &expected {
+    for e in SYS_ADMIN_COMPOSITION {
         let (et, on_all, pt) = *e;
         if !perms.iter().any(|p| row_matches(p, e)) {
             let target = match (et, on_all) {
@@ -389,7 +371,7 @@ mod tests {
     async fn test_fresh_bootstrap_is_representable(db: TdPool) -> Result<(), TdError> {
         let mut conn =
             DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
-        let reasons = check_representability(&mut conn, &[]).await?;
+        let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons.is_empty(),
             "expected no violations, got: {reasons:?}"
@@ -404,7 +386,7 @@ mod tests {
         seed_per_project_roles(&db, &project).await?;
         let mut conn =
             DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
-        let reasons = check_representability(&mut conn, &[]).await?;
+        let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons.is_empty(),
             "expected no violations, got: {reasons:?}"
@@ -436,7 +418,7 @@ mod tests {
 
         let mut conn =
             DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
-        let reasons = check_representability(&mut conn, &[]).await?;
+        let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons
                 .iter()
@@ -464,7 +446,7 @@ mod tests {
 
         let mut conn =
             DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
-        let reasons = check_representability(&mut conn, &[]).await?;
+        let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons
                 .iter()
@@ -492,7 +474,7 @@ mod tests {
 
         let mut conn =
             DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
-        let reasons = check_representability(&mut conn, &[]).await?;
+        let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons
                 .iter()
@@ -541,13 +523,13 @@ mod tests {
         let roles = [maintainer.clone(), default.clone()];
 
         let held = [system_row(&maintainer, PermissionType::maintain_catalog())];
-        assert!(evaluate(&roles, &held, &[]).is_empty());
+        assert!(evaluate(&roles, &held).is_empty());
 
         let held = [
             system_row(&default, PermissionType::maintain_catalog()),
             system_row(&maintainer, PermissionType::manage_access()),
         ];
-        let reasons = evaluate(&roles, &held, &[]);
+        let reasons = evaluate(&roles, &held);
         assert_eq!(reasons.len(), 2, "{reasons:?}");
         assert!(reasons.iter().any(|r| r.contains("maintain_catalog")));
         assert!(reasons.iter().any(|r| r.contains("manage_access")));
@@ -566,7 +548,7 @@ mod tests {
 
         let mut conn =
             DomainConnection::<Apiserver, InProject, RW>::asserted(db.begin().await.unwrap());
-        let reasons = check_representability(&mut conn, &[]).await?;
+        let reasons = check_representability(&mut conn).await?;
         assert!(
             reasons
                 .iter()
