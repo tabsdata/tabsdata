@@ -6,6 +6,7 @@ tabsdata-api==2.5.0
 tabsdata-backend==2.5.0
 tabsdata-cli==2.5.0
 tabsdata-common==2.5.0
+tabsdata-conn-awsglue==2.5.0
 tabsdata-conn-azureblob==2.5.0
 tabsdata-conn-bigquery==2.5.0
 tabsdata-conn-clickhouse==2.5.0
