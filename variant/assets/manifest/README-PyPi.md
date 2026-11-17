@@ -60,7 +60,7 @@ Tabsdata requires Python 3.12 and runs on Windows (x86), macOS (Apple silicon) a
 and RedHat (x86). Install it inside a virtual environment:
 
 ```bash
-pip install "tabsdata[all]"
+pip install tabsdata
 ```
 
 Then run it. It prints the installed version and the commands for every step below, so start here
