@@ -80,6 +80,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::Services;
     use crate::collection::services::connection::test_support::create_collection;
+    use crate::execution::TriggerError;
     use crate::function::children::ChildFunctionError;
     use std::collections::{HashMap, HashSet};
     use std::error::Error;
@@ -121,7 +122,8 @@ pub(crate) mod tests {
         ExecutionStatus, FunctionName, FunctionOnly, GroupName, InputIdx, LogicalFunctionRunStatus,
         LogicalTableDataVersionId, OverrideDisabledTrigger, PhysicalFunctionRunId,
         PhysicalTableDataVersionId, ProjectId, ProjectName, SkipIfRunning, TableName, TableNameDto,
-        TransactionKey, TransactionStatus, TriggeredOn, UserId, VersionPos,
+        TransactionKey, TransactionStatus, TriggeredOn, UserId, VersionPos, WorkerConfig,
+        WorkerTypeDto,
     };
     use td_objects::types::basic::{CollectionIdName, ExternalUid, FunctionIdName, TableIdName};
     use td_objects::types::composed::{TableDependencyDto, TableTriggerDto};
@@ -1747,6 +1749,46 @@ pub(crate) mod tests {
         assert!(matches!(
             err.domain_err::<ChildFunctionError>(),
             ChildFunctionError::NotUserManaged(_)
+        ));
+        Ok(())
+    }
+
+    #[td_test::test(db)]
+    async fn test_manually_triggering_a_stage_publisher_is_refused(
+        db: TdPool,
+    ) -> Result<(), TdError> {
+        let p = db.seed().test_project().await?;
+        let collection = db
+            .scoped(p.project_id)
+            .seed()
+            .collection(&CollectionName::try_from("stage_guard")?, &UserId::admin())
+            .await?;
+        let create = FunctionRegister {
+            workers: Some(HashMap::from([(
+                WorkerTypeDto::StageTrigger,
+                WorkerConfig::default(),
+            )])),
+            ..FunctionRegister::publisher("stream_pub", "mysqlSrcConn", &["table_0"])
+        };
+        db.scoped(p.project_id)
+            .seed()
+            .function(&collection, &create)
+            .await?;
+
+        let err = execute_by_name(
+            &db,
+            p.project_id,
+            "stage_guard",
+            "stream_pub",
+            FunctionOnly::FALSE,
+            OverrideDisabledTrigger::FALSE,
+        )
+        .await
+        .expect_err("a stage publisher must not be triggered manually");
+
+        assert!(matches!(
+            err.domain_err::<TriggerError>(),
+            TriggerError::StageTriggered(_)
         ));
         Ok(())
     }

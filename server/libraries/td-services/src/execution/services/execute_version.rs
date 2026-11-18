@@ -95,7 +95,9 @@ async fn execute_function_version(
 mod tests {
     use super::*;
     use crate::Services;
+    use crate::execution::TriggerError;
     use crate::function::children::ChildFunctionError;
+    use std::collections::HashMap;
     use std::str::FromStr;
     use td_database::pool::TdPool;
     use td_database::pool::scoped::ScopedExt as _;
@@ -112,7 +114,7 @@ mod tests {
         FunctionIdName, FunctionName, FunctionOnly, LogicalFunctionRunStatus, ProjectId,
         SkipIfRunning, TableNameDto, TransactionKey, UserId,
     };
-    use td_objects::types::basic::{FunctionVersionId, TriggerType};
+    use td_objects::types::basic::{FunctionVersionId, TriggerType, WorkerConfig, WorkerTypeDto};
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
 
@@ -633,6 +635,104 @@ mod tests {
             err.domain_err::<ChildFunctionError>(),
             ChildFunctionError::NotUserManaged(_)
         ));
+        Ok(())
+    }
+
+    async fn seed_stage_publisher(
+        db: &TdPool,
+        project_id: ProjectId,
+    ) -> Result<FunctionDB, TdError> {
+        let collection = db
+            .scoped(project_id)
+            .seed()
+            .collection(&CollectionName::try_from("stage_guard")?, &UserId::admin())
+            .await?;
+        let create = FunctionRegister {
+            workers: Some(HashMap::from([(
+                WorkerTypeDto::StageTrigger,
+                WorkerConfig::default(),
+            )])),
+            ..FunctionRegister::publisher("stream_pub", "mysqlSrcConn", &["table_0"])
+        };
+        db.scoped(project_id)
+            .seed()
+            .function(&collection, &create)
+            .await
+    }
+
+    async fn trigger_version(
+        db: &TdPool,
+        function: &FunctionDB,
+        trigger_type: TriggerType,
+    ) -> Result<TriggerResponse, TdError> {
+        let request = RequestContext::with(AccessTokenId::default(), UserId::admin()).create(
+            FunctionVersionParam {
+                function_version: function.id.clone(),
+            },
+            InternalExecutionRequest {
+                name: None,
+                function_only: FunctionOnly::default(),
+                skip_if_running: SkipIfRunning::default(),
+                external_uid: None,
+                trigger_type,
+            },
+        );
+        Ok(Services::with_defaults(db.clone())
+            .execute_function_version(request)
+            .await?
+            .data)
+    }
+
+    #[td_test::test(db)]
+    async fn test_manual_trigger_of_a_stage_publisher_is_refused(
+        db: TdPool,
+    ) -> Result<(), TdError> {
+        let p = db.seed().test_project().await?;
+        let function = seed_stage_publisher(&db, p.project_id).await?;
+
+        let err = trigger_version(&db, &function, TriggerType::Manual)
+            .await
+            .expect_err("a stage publisher must not be triggered manually");
+
+        assert!(matches!(
+            err.domain_err::<TriggerError>(),
+            TriggerError::StageTriggered(_)
+        ));
+        let executions: Vec<ExecutionDB> = db.fetch_all(&function.id).await?;
+        assert!(executions.is_empty());
+        Ok(())
+    }
+
+    #[td_test::test(db)]
+    async fn test_stage_trigger_runs_its_publisher(db: TdPool) -> Result<(), TdError> {
+        let p = db.seed().test_project().await?;
+        let function = seed_stage_publisher(&db, p.project_id).await?;
+
+        let response = trigger_version(&db, &function, TriggerType::StageTrigger).await?;
+
+        assert_eq!(response.outcome, TriggerOutcome::Scheduled);
+        Ok(())
+    }
+
+    #[td_test::test(db)]
+    async fn test_manual_trigger_without_a_stage_trigger_runs(db: TdPool) -> Result<(), TdError> {
+        let p = db.seed().test_project().await?;
+        let collection = db
+            .scoped(p.project_id)
+            .seed()
+            .collection(&CollectionName::try_from("no_stage")?, &UserId::admin())
+            .await?;
+        let function = db
+            .scoped(p.project_id)
+            .seed()
+            .function(
+                &collection,
+                &FunctionRegister::publisher("plain_pub", "mysqlSrcConn", &["table_0"]),
+            )
+            .await?;
+        let response = trigger_version(&db, &function, TriggerType::Manual).await?;
+
+        assert_eq!(response.outcome, TriggerOutcome::Scheduled);
         Ok(())
     }
 }
