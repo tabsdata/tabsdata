@@ -330,6 +330,10 @@ class FrameMetadata:
             to the columns the previous ones left. A rule matching no
             column does nothing.
         inception: Which system columns serving creates for the frame.
+        known: Whether the frame has the columns of the table it
+            reads. `False` for an empty frame standing in for a table
+            whose columns cannot be learnt; the function sees it as
+            `TableFrame.known`.
 
     Raises:
         ValueError: A serialized or untyped frame has no format, or
@@ -346,6 +350,7 @@ class FrameMetadata:
     columns: MetadataSpec | None = None
     rules: tuple[ColumnsRule, ...] = ()
     inception: SystemColumnsInception = SystemColumnsInception.CREATE_ALL
+    known: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "rules", tuple(self.rules))
