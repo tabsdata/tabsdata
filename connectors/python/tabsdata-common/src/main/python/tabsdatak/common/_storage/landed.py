@@ -56,7 +56,6 @@ class MetadataKind(Enum):
     COLUMNS = "columns"
     RULES = "rules"
     INCEPTION = "inception"
-    KNOWN = "known"
 
 
 SERIALIZED_FORMATS = (SourceFormat.NDJSON,)
@@ -171,7 +170,6 @@ ADAPTERS: dict[MetadataKind, TypeAdapter] = {
     MetadataKind.COLUMNS: TypeAdapter(MetadataSpec),
     MetadataKind.RULES: TypeAdapter(tuple[StoredRule, ...]),
     MetadataKind.INCEPTION: TypeAdapter(SystemColumnsInception),
-    MetadataKind.KNOWN: TypeAdapter(StrictBool),
 }
 
 
@@ -217,7 +215,6 @@ class StoredMetadata:
             metadata.inception,
             ADAPTERS[MetadataKind.INCEPTION],
         )
-        add(MetadataKind.KNOWN, metadata.known, ADAPTERS[MetadataKind.KNOWN])
         return pl.DataFrame(
             {
                 KIND_COLUMN: [kind.value for kind, _ in entries],
@@ -261,7 +258,6 @@ class StoredMetadata:
                 inception=load(
                     MetadataKind.INCEPTION, SystemColumnsInception.CREATE_ALL
                 ),
-                known=load(MetadataKind.KNOWN, True),
             )
         except (TypeError, ValueError) as error:
             raise StoredMetadataError(

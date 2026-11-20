@@ -88,7 +88,6 @@ def test_data_lands_with_its_own_types_and_its_metadata(tmp_path):
         "typed": True,
         "columns": {"@query": "select 1"},
         "inception": "create_all",
-        "known": True,
     }
 
 
@@ -379,25 +378,11 @@ def test_metadata_without_columns_rules_stores_none():
 
 def test_metadata_stored_before_the_columns_rules_reads_with_their_defaults():
     stored = StoredMetadata.of(FrameMetadata()).filter(
-        ~pl.col("kind").is_in(["rules", "inception", "known"])
+        ~pl.col("kind").is_in(["rules", "inception"])
     )
     read = StoredMetadata.read(stored)
     assert read.rules == ()
     assert read.inception is SystemColumnsInception.CREATE_ALL
-    assert read.known is True
-
-
-@pytest.mark.parametrize("known", [True, False])
-def test_whether_the_columns_are_known_is_stored(known):
-    stored = StoredMetadata.of(FrameMetadata(known=known))
-    assert dict(stored.iter_rows())["known"] == json.dumps(known)
-    assert StoredMetadata.read(stored).known is known
-
-
-@pytest.mark.parametrize("content", ['"false"', "0", "null"])
-def test_a_stored_known_that_is_not_a_boolean_is_refused(content):
-    with pytest.raises(StoredMetadataError):
-        StoredMetadata.read(pl.DataFrame({"kind": ["known"], "content": [content]}))
 
 
 @pytest.mark.parametrize(
@@ -481,7 +466,6 @@ def test_metadata_stored_by_earlier_versions_reads_and_stores_the_same():
         for kind, content in StoredMetadata.of(read).iter_rows()
     }
     assert stored.pop("inception") == "create_all"
-    assert stored.pop("known") is True
     assert stored == {
         kind: json.loads(content) for kind, content in LEGACY_STORED_METADATA.items()
     }
@@ -634,7 +618,7 @@ def landed_record(
 def test_landed_inputs_get_their_metadata_and_system_columns(tmp_path):
     info = Info.model_validate(info_payload())
     record = landed_record(tmp_path, 0, 0, [1, 2])
-    served = LandedInputs(info).scan(record).frame.collect()
+    served = LandedInputs(info).scan(record).collect()
     expected = (
         LandedInputs(info).stamp(pl.LazyFrame({"id": [1, 2]}), {"@part": 0}).collect()
     )
@@ -684,7 +668,7 @@ def serve_remote(root: Path, metadata: FrameMetadata) -> tuple[pl.DataFrame, ...
     )
     landed = land(root, remote.lazy(), metadata)
     record = InputRecord(location=landed.data, metadata_location=landed.metadata)
-    served = LandedInputs(info).scan(record).frame.collect()
+    served = LandedInputs(info).scan(record).collect()
     local = LandedInputs(info).stamp(pl.LazyFrame({"id": [1]}), None).collect()
     return remote, served, local
 
@@ -755,46 +739,5 @@ def test_columns_rules_apply_to_the_columns_the_schema_serves(tmp_path):
     )
     landed = land(tmp_path, frame, metadata)
     record = InputRecord(location=landed.data, metadata_location=landed.metadata)
-    inputs = LandedInputs(Info.model_validate(info_payload()))
-    served = inputs.scan(record).frame.collect()
+    served = LandedInputs(Info.model_validate(info_payload())).scan(record).collect()
     assert served.select("_remote_@td.page", "id").row(0) == (1, 2)
-
-
-# --- frames of unknown columns -------------------------------------------------
-
-
-def unknown_record(root: Path) -> InputRecord:
-    landed = land(
-        root,
-        pl.LazyFrame(),
-        FrameMetadata(columns={"@page": 3}, known=False),
-    )
-    return InputRecord(location=landed.data, metadata_location=landed.metadata)
-
-
-def test_an_empty_frame_of_unknown_columns_is_served_with_the_added_columns(
-    tmp_path,
-):
-    info = Info.model_validate(info_payload())
-    scanned = LandedInputs(info).scan(unknown_record(tmp_path))
-    served = scanned.frame.collect()
-    local = LandedInputs(info).stamp(pl.LazyFrame({"id": [1]}), None).collect()
-    assert not scanned.known
-    assert served.height == 0
-    assert system_columns(served.columns) == system_columns(local.columns)
-    assert connector_columns(served.columns) == ["@td.@page"]
-
-
-def test_a_frame_landed_without_metadata_is_known(tmp_path):
-    inputs = LandedInputs(Info.model_validate(info_payload()))
-    assert inputs.scan(landed_record(tmp_path, 0, 0, [1])).known
-
-
-def test_a_frame_of_unknown_columns_with_rows_is_refused_at_landing(tmp_path):
-    with pytest.raises(MetadataMismatchError, match="must be empty"):
-        land(tmp_path, pl.LazyFrame({"id": [1]}), FrameMetadata(known=False))
-
-
-def test_unknown_columns_learnt_while_streaming_are_checked_once_landed(tmp_path):
-    with pytest.raises(MetadataMismatchError, match="must be empty"):
-        land(tmp_path, pl.LazyFrame({"id": [1]}), lambda: FrameMetadata(known=False))
