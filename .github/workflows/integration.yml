@@ -99,8 +99,19 @@ on:
         default: false
 
 jobs:
+  trunk-job:
+    name: Trunk Job
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the trunk of tabsdata-ci
+        uses: tabsdata/tabsdata-ci/.github/actions/check@main
+
   cap-job:
     name: Cap Job
+    needs:
+      - trunk-job
     permissions: write-all
     runs-on: ubuntu-latest
     outputs:

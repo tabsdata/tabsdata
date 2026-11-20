@@ -44,8 +44,19 @@ permissions:
   actions: read
 
 jobs:
+  trunk-job:
+    name: Trunk Job
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the trunk of tabsdata-ci
+        uses: tabsdata/tabsdata-ci/.github/actions/check@main
+
   portability:
     name: Portability
+    needs:
+      - trunk-job
     uses: tabsdata/tabsdata-ci/.github/workflows/portability.yml@main
     secrets:
       TOKEN_GITHUB_AOINOKIMI: ${{ secrets.TOKEN_GITHUB_AOINOKIMI }}
