@@ -11,12 +11,14 @@ use crate::daos::function_runs::chain::{
     ProducerLfr, Visibility, build_chain, producer_status_not_in, unmaterialized,
 };
 use crate::daos::function_runs::gates::is_subscriber;
+use crate::primitives::chunked::MAX_QUERY_CONDITIONS;
 use crate::primitives::scd2::open_interval_at;
 use crate::primitives::table::claim;
 use sea_query::{
     Asterisk, CommonTableExpression, Expr, ExprTrait, Func, Iden, JoinType, Order, Query,
-    SelectStatement, WithClause, WithQuery,
+    SelectStatement, UnionType, WithClause, WithQuery,
 };
+use std::collections::HashMap;
 use ta_objects::Dao;
 use ta_objects::SeaValue;
 use ta_objects::errors::SqlError;
@@ -83,6 +85,31 @@ where
             .fetch_optional(self.executor)
             .await
             .map_err(SqlError::on_read::<LogicalFunctionRunDB>)
+    }
+
+    /// [`Self::previous_for_function_at`] for many functions at once, in one
+    /// round trip per chunk.
+    pub async fn previous_for_functions_at(
+        self,
+        function_ids: &[FunctionId],
+        before_time: &AtTime,
+    ) -> Result<HashMap<FunctionId, LogicalFunctionRunDB>, SqlError> {
+        let mut executor = self.executor;
+        let mut by_function = HashMap::new();
+        for chunk in function_ids.chunks(MAX_QUERY_CONDITIONS) {
+            let Some(mut query) = previous_lfrs_query(chunk, before_time) else {
+                continue;
+            };
+            let rows: Vec<LogicalFunctionRunDB> = query
+                .build_query_as()
+                .fetch_all(&mut executor)
+                .await
+                .map_err(SqlError::on_read::<LogicalFunctionRunDB>)?;
+            for row in rows {
+                by_function.insert(row.function_id, row);
+            }
+        }
+        Ok(by_function)
     }
 
     /// One hop of the failure cascade: the runs consuming an output version
@@ -186,6 +213,56 @@ pub(crate) fn previous_lfr_query(
         .order_by(LogicalFunctionRunDBIden::Id, Order::Desc)
         .limit(1)
         .take()
+}
+
+#[derive(Iden, Clone, Copy)]
+struct WantedFunctions;
+
+#[derive(Iden, Clone, Copy)]
+struct WantedFunction;
+
+#[derive(Iden, Clone, Copy)]
+struct PreviousRun;
+
+pub(crate) fn previous_lfrs_query(
+    function_ids: &[FunctionId],
+    before_time: &AtTime,
+) -> Option<SelectStatement> {
+    let mut rows = function_ids.iter().map(|function_id| {
+        Query::select()
+            .expr_as(function_id.as_sea_expr(), WantedFunction)
+            .take()
+    });
+    let mut wanted = rows.next()?;
+    for row in rows {
+        wanted.union(UnionType::All, row);
+    }
+    type Lfr = LogicalFunctionRunDBIden;
+    let previous = Query::select()
+        .columns(LogicalFunctionRunDB::columns())
+        .from(LogicalFunctionRunDB::TABLE)
+        .and_where(
+            Expr::col((Lfr::Table, Lfr::FunctionId)).equals((WantedFunctions, WantedFunction)),
+        )
+        .and_where(Expr::col((Lfr::Table, Lfr::TriggeredOn)).lt(before_time.as_sea_expr()))
+        .and_where(
+            Expr::col((Lfr::Table, Lfr::Status)).is_not_in(
+                LogicalFunctionRunStatus::DISCARDED
+                    .iter()
+                    .map(SeaValue::as_sea_expr),
+            ),
+        )
+        .order_by((Lfr::Table, Lfr::TriggeredOn), Order::Desc)
+        .order_by((Lfr::Table, Lfr::Id), Order::Desc)
+        .limit(1)
+        .take();
+    Some(
+        Query::select()
+            .column((PreviousRun, Asterisk))
+            .from_subquery(wanted, WantedFunctions)
+            .join_lateral(JoinType::InnerJoin, previous, PreviousRun, Expr::val(true))
+            .take(),
+    )
 }
 
 #[derive(Iden, Clone, Copy)]
@@ -608,6 +685,20 @@ mod tests {
         assert_eq!(
             sql,
             r#"SELECT "id", "collection_id", "execution_id", "transaction_id", "function_id", "function_version_id", "trigger", "triggered_on", "triggered_by_id", "status", "group_id", "project_id", "recoveries" FROM "logical_function_runs" WHERE "function_id" = '00000000000000000000000f00' AND "triggered_on" < '2023-11-14 22:13:20.000000 +00:00' AND "status" NOT IN ('Y', 'X') ORDER BY "triggered_on" DESC, "id" DESC LIMIT 1"#
+        );
+    }
+
+    #[test]
+    fn test_previous_lfrs_query() {
+        let f0 = FunctionId::try_from("00000000000000000000000f00").unwrap();
+        let f1 = FunctionId::try_from("00000000000000000000000f10").unwrap();
+        let before = at();
+        let sql = previous_lfrs_query(&[f0, f1], &before)
+            .unwrap()
+            .to_string(PostgresQueryBuilder);
+        assert_eq!(
+            sql,
+            r#"SELECT "previous_run".* FROM (SELECT '00000000000000000000000f00' AS "wanted_function" UNION ALL (SELECT '00000000000000000000000f10' AS "wanted_function")) AS "wanted_functions" INNER JOIN LATERAL (SELECT "id", "collection_id", "execution_id", "transaction_id", "function_id", "function_version_id", "trigger", "triggered_on", "triggered_by_id", "status", "group_id", "project_id", "recoveries" FROM "logical_function_runs" WHERE "logical_function_runs"."function_id" = "wanted_functions"."wanted_function" AND "logical_function_runs"."triggered_on" < '2023-11-14 22:13:20.000000 +00:00' AND "logical_function_runs"."status" NOT IN ('Y', 'X') ORDER BY "logical_function_runs"."triggered_on" DESC, "logical_function_runs"."id" DESC LIMIT 1) AS "previous_run" ON TRUE"#
         );
     }
 

@@ -285,6 +285,12 @@ pub const LOAD_CASES: &[LoadCase] = &[
         status: Status::Implemented,
     },
     LoadCase {
+        name: "data_version::fetch_since",
+        covers: &["DataVersion::fetch_since"],
+        family: Family::DataVersion,
+        status: Status::Implemented,
+    },
+    LoadCase {
         name: "data_version::fetch_relative_offset",
         covers: &["DataVersion::fetch_relative_offset"],
         family: Family::DataVersion,
@@ -324,6 +330,12 @@ pub const LOAD_CASES: &[LoadCase] = &[
     LoadCase {
         name: "lfr::previous_for_function_at",
         covers: &["LogicalRuns::previous_for_function_at"],
+        family: Family::Chain,
+        status: Status::Implemented,
+    },
+    LoadCase {
+        name: "lfr::previous_for_functions_at",
+        covers: &["LogicalRuns::previous_for_functions_at"],
         family: Family::Chain,
         status: Status::Implemented,
     },

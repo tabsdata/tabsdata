@@ -255,6 +255,26 @@ async fn load_data_version_fetch_all(db: TdPool) -> Result<(), TdError> {
 }
 
 #[td_test::test(db(crate::dataversion_cases::LoadDvFixture))]
+async fn load_data_version_fetch_since(db: TdPool) -> Result<(), TdError> {
+    let on = after_all();
+    let p = p0();
+    let boundary = db
+        .timeline()
+        .at(&on, &p)
+        .fetch_one::<LoadDvDao>(&Versions::Single(Version::Head(-2)))
+        .await?;
+    let t = Instant::now();
+    let rows = db
+        .timeline()
+        .at(&on, &p)
+        .fetch_since::<LoadDvDao>(Some((&boundary.defined_on, &boundary.id)))
+        .await?;
+    record("data_version::fetch_since", t, rows.len());
+    assert_eq!(rows.len(), 2);
+    Ok(())
+}
+
+#[td_test::test(db(crate::dataversion_cases::LoadDvFixture))]
 async fn load_data_version_fetch_relative_offset(db: TdPool) -> Result<(), TdError> {
     let on = after_all();
     let p = p0();
@@ -370,6 +390,19 @@ pub(crate) async fn time_dv_queries(db: &TdPool) -> Result<Vec<(&'static str, f6
         (db).timeline()
             .at(&on, &p)
             .fetch_all::<LoadDvDao>(&Versions::Range(Version::Head(-2), Version::Head(0)))
+            .await?
+    );
+    let boundary = db
+        .timeline()
+        .at(&on, &p)
+        .fetch_one::<LoadDvDao>(&Versions::Single(Version::Head(-2)))
+        .await?;
+    let _ = timed!(
+        out,
+        "data_version::fetch_since",
+        (db).timeline()
+            .at(&on, &p)
+            .fetch_since::<LoadDvDao>(Some((&boundary.defined_on, &boundary.id)))
             .await?
     );
     let _ = timed!(

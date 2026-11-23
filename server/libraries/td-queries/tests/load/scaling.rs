@@ -184,6 +184,16 @@ async fn time_chain_queries(
     );
     let _ = timed!(
         out,
+        "lfr::previous_for_functions_at",
+        (db).logical_runs()
+            .previous_for_functions_at(
+                std::slice::from_ref(&h.consumer_function_id),
+                &AtTime::from(h.before_time),
+            )
+            .await?
+    );
+    let _ = timed!(
+        out,
         "lfr::for_dispatch",
         (db).logical_runs().for_dispatch(&h.fr_ids).await?
     );

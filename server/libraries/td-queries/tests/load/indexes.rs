@@ -267,7 +267,10 @@ const INDEX_CASES: &[IndexCase] = &[
     },
     IndexCase {
         index: "logical_function_runs___function_id__triggered_on__id___idx",
-        served_by: Queries(&["LogicalRuns::previous_for_function_at"]),
+        served_by: Queries(&[
+            "LogicalRuns::previous_for_function_at",
+            "LogicalRuns::previous_for_functions_at",
+        ]),
     },
     IndexCase {
         index: "logical_function_runs___function_version_id___idx",

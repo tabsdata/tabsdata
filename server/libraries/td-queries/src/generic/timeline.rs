@@ -18,6 +18,7 @@ impl<E> Reader<E, AllVersions> {
             on,
             partition,
             executor: self.executor,
+            without: (),
         }
     }
 
@@ -27,6 +28,7 @@ impl<E> Reader<E, AllVersions> {
             on,
             partitions,
             executor: self.executor,
+            without: (),
         }
     }
 

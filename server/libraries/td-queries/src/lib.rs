@@ -24,7 +24,7 @@ pub use daos::table_data_versions::TableDataVersions;
 
 pub use executor::{Inserts, QueryExecutor, Serves, Writes, WritesTo};
 pub use generic::chunked::Chunked;
-pub use generic::data_version::{DataVersion, Heads};
+pub use generic::data_version::{DataVersion, Exclusion, Heads, Without};
 pub use generic::for_update::ForUpdate;
 pub use generic::grain::{
     AllVersions, Current, Grain, LastVersion, OneRow, Until, Unversioned, VisibleAt,

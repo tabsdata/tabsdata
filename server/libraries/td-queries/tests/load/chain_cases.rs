@@ -79,6 +79,22 @@ async fn load_lfr_previous_for_function_at(db: TdPool) -> Result<(), TdError> {
         seeded,
     );
     assert!(row.is_some(), "consumer function has a prior run");
+    let t = Instant::now();
+    let rows = db
+        .logical_runs()
+        .previous_for_functions_at(
+            std::slice::from_ref(&h.consumer_function_id),
+            &AtTime::from(h.before_time),
+        )
+        .await?;
+    record(
+        "lfr::previous_for_functions_at",
+        profile,
+        t,
+        rows.len(),
+        seeded,
+    );
+    assert_eq!(rows.len(), 1);
     Ok(())
 }
 

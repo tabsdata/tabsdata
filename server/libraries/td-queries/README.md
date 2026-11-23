@@ -538,7 +538,7 @@ positional reads follow.
 
 The version log read by position: a `Versions` selector (`Single`, `List` or
 `Range` of `Head~k` / `Initial+k` / `Fixed` positions) over one partition at
-`on` — `fetch_one`, `fetch_optional`, `fetch_all`, `fetch_relative_offset`. Positions resolve as top-k scans and
+`on` — `fetch_one`, `fetch_optional`, `fetch_all`, `fetch_since`, `fetch_relative_offset`. Positions resolve as top-k scans and
 key probes on the `(partition, version_order, pk)` index, no window
 functions.
 
