@@ -48,22 +48,22 @@ on:
         # wheels: wheels only
         default: 'build'
       test_python:
-        description: "Test python (action test)"
+        description: "Test python (actions build and test)"
         required: false
         type: boolean
         default: true
       test_rust:
-        description: "Test rust (action test)"
+        description: "Test rust (actions build and test)"
         required: false
         type: boolean
         default: true
       test_go:
-        description: "Test go (action test)"
+        description: "Test go (actions build and test)"
         required: false
         type: boolean
         default: true
       test_typescript:
-        description: "Test typescript (action test)"
+        description: "Test typescript (actions build and test)"
         required: false
         type: boolean
         default: true
@@ -282,6 +282,7 @@ jobs:
             echo "❌ Action 'test' needs at least one language to test."
             exit 1
           fi
+          test_languages="${test_languages:-none}"
           echo "runner_action=${runner_action}" >> $GITHUB_ENV
           echo "runner_action=${runner_action}" >> $GITHUB_OUTPUT
           echo "test_languages=${test_languages}" >> $GITHUB_ENV
