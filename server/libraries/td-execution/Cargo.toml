@@ -67,7 +67,6 @@ td-queries = { workspace = true }
 # External dependencies
 
 derive_builder = { workspace = true }
-futures = { workspace = true }
 itertools = { workspace = true }
 petgraph = { workspace = true, features = ["serde-1"] }
 serde = { workspace = true }
@@ -78,6 +77,7 @@ tokio = { workspace = true, features = ["full"] }
 # Development dependencies
 
 [dev-dependencies]
+futures = { workspace = true }
 td-common = { workspace = true }
 td-execution = { workspace = true, features = ["td-test"] }
 td-test = { workspace = true }

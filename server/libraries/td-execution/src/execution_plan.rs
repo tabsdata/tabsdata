@@ -273,21 +273,16 @@ impl<F, T, V> ExecutionPlan<F, T, V> {
             .filter(|writer| self.nodes_in_trigger_path.contains(writer))
     }
 
-    pub async fn map<'a, CN, RN, CE, RE, FF, TT, VV>(
-        &'a self,
+    pub fn map<CN, CE, FF, TT, VV>(
+        &self,
         transform_nodes: CN,
         transform_edges: CE,
     ) -> Result<ExecutionPlan<FF, TT, VV>, TdError>
     where
-        CN: FnMut(&'a GraphNode<F, T>) -> RN,
-        RN: Future<Output = Result<GraphNode<FF, TT>, TdError>>,
-        CE: FnMut(&'a GraphEdge<V>, &'a GraphNode<F, T>, &'a GraphNode<F, T>) -> RE,
-        RE: Future<Output = Result<VV, TdError>>,
-        F: 'a,
-        T: 'a,
-        V: 'a,
+        CN: FnMut(&GraphNode<F, T>) -> Result<GraphNode<FF, TT>, TdError>,
+        CE: FnMut(&GraphEdge<V>, &GraphNode<F, T>, &GraphNode<F, T>) -> Result<VV, TdError>,
     {
-        let new_graph = self.graph.map(transform_nodes, transform_edges).await?;
+        let new_graph = self.graph.map(transform_nodes, transform_edges)?;
         Ok(ExecutionPlan {
             graph: new_graph,
             trigger_index: self.trigger_index,
@@ -309,22 +304,16 @@ mod tests {
         table_node, trigger, version,
     };
 
-    #[tokio::test]
-    async fn test_execution_plan_map_async() {
+    #[test]
+    fn test_execution_plan_map() {
         let graph = test_graph();
         let graph = ExecutionPlan::new(graph, &function_node(&FUNCTION_NAMES[0])).unwrap();
 
         let mapped = graph
             .map(
-                |node| async move {
-                    match node {
-                        GraphNode::Function(f) => Ok(GraphNode::Function(f.clone())),
-                        GraphNode::Table(t) => Ok(GraphNode::Table(t.clone())),
-                    }
-                },
-                |edge, _src, _dst| async move { Ok(edge.versions().clone()) },
+                |node| Ok(node.clone()),
+                |edge, _, _| Ok(edge.versions().clone()),
             )
-            .await
             .expect("map should succeed");
 
         assert_eq!(mapped.trigger_index, graph.trigger_index);

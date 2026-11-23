@@ -17,23 +17,17 @@ pub async fn graph_response(
     graph: &TopologyGraph,
     labels: GraphLabels,
 ) -> Result<GraphResponse, TdError> {
-    let graph = graph
-        .map(
-            |node| async move {
-                let response = match node {
-                    GraphNode::Function(function) => {
-                        GraphNode::Function(FunctionNodeResponse::from(function))
-                    }
-                    GraphNode::Table(table) => GraphNode::Table(TableNodeResponse::from(table)),
-                };
-                Ok::<_, TdError>(response)
-            },
-            |edge, _, _| async {
-                let table_versions = TableVersions::new(edge.versions());
-                Ok::<_, TdError>(table_versions)
-            },
-        )
-        .await?;
+    let graph = graph.map(
+        |node| {
+            Ok(match node {
+                GraphNode::Function(function) => {
+                    GraphNode::Function(FunctionNodeResponse::from(function))
+                }
+                GraphNode::Table(table) => GraphNode::Table(TableNodeResponse::from(table)),
+            })
+        },
+        |edge, _, _| Ok(TableVersions::new(edge.versions())),
+    )?;
 
     let relations = graph
         .relations()

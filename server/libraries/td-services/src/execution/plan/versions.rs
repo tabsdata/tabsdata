@@ -117,22 +117,17 @@ pub async fn resolve_execution_plan_versions<S: SeesProjectRows, M: AccessMode>(
         .collect();
 
     let mut edge_iter = edge_results.into_iter();
-    let execution_plan = execution_plan
-        .map(
-            |node| async move { Ok::<_, TdError>(node.clone()) },
-            |_versions, _source, _target| {
-                let resolved = edge_iter.next();
-                async move {
-                    resolved.ok_or_else(|| {
-                        api_error!(
-                            ApiError::InternalError,
-                            "Pre-computed edge results exhausted during execution plan resolution"
-                        )
-                    })
-                }
-            },
-        )
-        .await?;
+    let execution_plan = execution_plan.map(
+        |node| Ok(node.clone()),
+        |_versions, _source, _target| {
+            edge_iter.next().ok_or_else(|| {
+                api_error!(
+                    ApiError::InternalError,
+                    "Pre-computed edge results exhausted during execution plan resolution"
+                )
+            })
+        },
+    )?;
 
     Ok(execution_plan)
 }
@@ -201,15 +196,10 @@ pub async fn pinned_execution_plan_versions<S: SeesProjectRows, M: AccessMode>(
         lfr_of,
         inputs_of,
     };
-    execution_plan
-        .map(
-            |node| async move { Ok::<_, TdError>(node.clone()) },
-            |edge, source, target| {
-                let resolved = pinned.versions(edge, source, target);
-                async move { resolved }
-            },
-        )
-        .await
+    execution_plan.map(
+        |node| Ok(node.clone()),
+        |edge, source, target| pinned.versions(edge, source, target),
+    )
 }
 
 struct Pinned<'a> {

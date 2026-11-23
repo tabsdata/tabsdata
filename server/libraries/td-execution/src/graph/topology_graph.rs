@@ -2,7 +2,6 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
-use futures::future::try_join_all;
 use petgraph::Graph;
 use petgraph::dot::{Config, Dot};
 use petgraph::prelude::EdgeRef;
@@ -136,53 +135,35 @@ impl<F: Display, T: Display, V: Display> TopologyGraph<F, T, V> {
 }
 
 impl<F, T, V> TopologyGraph<F, T, V> {
-    pub async fn map<'a, CN, RN, CE, RE, FF, TT, VV>(
-        &'a self,
+    pub fn map<CN, CE, FF, TT, VV>(
+        &self,
         mut transform_nodes: CN,
         mut transform_edges: CE,
     ) -> Result<TopologyGraph<FF, TT, VV>, TdError>
     where
-        CN: FnMut(&'a GraphNode<F, T>) -> RN,
-        RN: Future<Output = Result<GraphNode<FF, TT>, TdError>>,
-        CE: FnMut(&'a GraphEdge<V>, &'a GraphNode<F, T>, &'a GraphNode<F, T>) -> RE,
-        RE: Future<Output = Result<VV, TdError>>,
+        CN: FnMut(&GraphNode<F, T>) -> Result<GraphNode<FF, TT>, TdError>,
+        CE: FnMut(&GraphEdge<V>, &GraphNode<F, T>, &GraphNode<F, T>) -> Result<VV, TdError>,
     {
-        let mut node_futures = Vec::new();
-        for (idx, node) in self.inner.node_references() {
-            let fut = transform_nodes(node);
-            node_futures.push(async move {
-                let new_node = fut.await?;
-                Ok::<_, TdError>((idx, new_node))
-            });
-        }
-        let mut updated_nodes = try_join_all(node_futures)
-            .await?
-            .into_iter()
-            .collect::<HashMap<_, _>>();
-
-        let mut edge_futures = Vec::new();
-        for edge in self.inner.edge_references() {
-            let source = &self.inner[edge.source()];
-            let target = &self.inner[edge.target()];
-            let fut = transform_edges(edge.weight(), source, target);
-            edge_futures.push(async move {
-                let new_version = fut.await?;
-                Ok::<_, TdError>((edge.id(), new_version))
-            });
-        }
-        let mut updated_versions = try_join_all(edge_futures)
-            .await?
-            .into_iter()
-            .collect::<HashMap<_, _>>();
-
+        let mut nodes = self
+            .inner
+            .node_references()
+            .map(|(_, node)| transform_nodes(node))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter();
+        let mut versions = self
+            .inner
+            .edge_references()
+            .map(|edge| {
+                let source = &self.inner[edge.source()];
+                let target = &self.inner[edge.target()];
+                transform_edges(edge.weight(), source, target)
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter();
         let new_graph = self.inner.map(
-            |node_idx, _| updated_nodes.remove(&node_idx).unwrap(),
-            |idx, edge_weight| {
-                let new_version = updated_versions.remove(&idx).unwrap();
-                edge_weight.versioned(new_version)
-            },
+            |_, _| nodes.next().expect("node count unchanged"),
+            |_, edge| edge.versioned(versions.next().expect("edge count unchanged")),
         );
-
         Ok(TopologyGraph { inner: new_graph })
     }
 }
@@ -342,23 +323,21 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn test_map_graph_versioned_structure() -> Result<(), TdError> {
+    #[test]
+    fn test_map_graph_versioned_structure() -> Result<(), TdError> {
         let graph = test_graph();
         let functions = graph.functions();
         let tables = graph.tables();
 
-        let new_graph = graph
-            .map(
-                |node| async move {
-                    Ok::<_, TdError>(match node {
-                        GraphNode::Function(f) => GraphNode::Function(f.name.clone()),
-                        GraphNode::Table(t) => GraphNode::Table(t.name.clone()),
-                    })
-                },
-                |_, _, _| async { Ok::<_, TdError>(1) },
-            )
-            .await?;
+        let new_graph = graph.map(
+            |node| {
+                Ok(match node {
+                    GraphNode::Function(f) => GraphNode::Function(f.name.clone()),
+                    GraphNode::Table(t) => GraphNode::Table(t.name.clone()),
+                })
+            },
+            |_, _, _| Ok(1),
+        )?;
 
         assert_eq!(new_graph.functions().len(), functions.len());
         assert_eq!(new_graph.tables().len(), tables.len());

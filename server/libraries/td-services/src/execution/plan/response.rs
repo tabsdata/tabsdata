@@ -94,51 +94,47 @@ pub async fn build_response(
             Ok::<_, TdError>(acc)
         })?;
 
-    let execution_plan = execution_plan
-        .map(
-            |node| async move {
-                let response = match node {
-                    GraphNode::Function(function) => {
-                        GraphNode::Function(FunctionNodeResponse::from(function))
-                    }
-                    GraphNode::Table(table) => GraphNode::Table(TableNodeResponse::from(table)),
-                };
-                Ok::<_, TdError>(response)
-            },
-            |edge, _, target| async move {
-                let inner = edge.versions().inner.clone();
+    let execution_plan = execution_plan.map(
+        |node| {
+            Ok(match node {
+                GraphNode::Function(function) => {
+                    GraphNode::Function(FunctionNodeResponse::from(function))
+                }
+                GraphNode::Table(table) => GraphNode::Table(TableNodeResponse::from(table)),
+            })
+        },
+        |edge, _, target| {
+            let inner = edge.versions().inner.clone();
 
-                // Pair each resolved slot with its persisted `input_idx`;
-                // slots without a matching LFRI row render as NO_DATA.
-                let input_idxs = match (edge.dependency_pos(), target) {
-                    (Some(dep_pos), GraphNode::Function(function)) => {
-                        let multiple = edge.versions().original.is_multiple();
-                        (0..inner.len())
-                            .map(|slot| {
-                                let version_pos = if multiple {
-                                    VersionPos::try_from(slot as i32)?
-                                } else {
-                                    VersionPos::SINGLE_VERSION
-                                };
-                                Ok(idx_by_slot
-                                    .get(&(function.function_id, *dep_pos, version_pos))
-                                    .copied()
-                                    .unwrap_or(InputIdx::NO_DATA))
-                            })
-                            .collect::<Result<Vec<_>, TdError>>()?
-                    }
-                    _ => Vec::new(),
-                };
+            // Pair each resolved slot with its persisted `input_idx`;
+            // slots without a matching LFRI row render as NO_DATA.
+            let input_idxs = match (edge.dependency_pos(), target) {
+                (Some(dep_pos), GraphNode::Function(function)) => {
+                    let multiple = edge.versions().original.is_multiple();
+                    (0..inner.len())
+                        .map(|slot| {
+                            let version_pos = if multiple {
+                                VersionPos::try_from(slot as i32)?
+                            } else {
+                                VersionPos::SINGLE_VERSION
+                            };
+                            Ok(idx_by_slot
+                                .get(&(function.function_id, *dep_pos, version_pos))
+                                .copied()
+                                .unwrap_or(InputIdx::NO_DATA))
+                        })
+                        .collect::<Result<Vec<_>, TdError>>()?
+                }
+                _ => Vec::new(),
+            };
 
-                let response = ResolvedVersionResponse {
-                    inner,
-                    input_idxs,
-                    original: edge.versions().original.clone(),
-                };
-                Ok::<_, TdError>(response)
-            },
-        )
-        .await?;
+            Ok(ResolvedVersionResponse {
+                inner,
+                input_idxs,
+                original: edge.versions().original.clone(),
+            })
+        },
+    )?;
 
     let relations = execution_plan
         .relations()
