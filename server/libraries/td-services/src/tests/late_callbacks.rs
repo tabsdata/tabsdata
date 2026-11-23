@@ -6,73 +6,35 @@
 //! gave up retrying, or one that outlived the attempt recovery replaced. They
 //! must not move any row of the run they belonged to.
 
-use crate::Services;
 use crate::dispatcher::test_wiring::dispatch_services;
 use crate::execution::update_status::tests::{
     TestExecution, TestFunction, TestTransaction, test_status_update,
 };
+use crate::test_flow::post_callback;
 use crate::tests::fixtures::register;
 use std::str::FromStr;
 use std::time::Duration;
 use ta_services::service::Ctx;
-use td_common::datetime::Timestamp;
 use td_common::execution_status::WorkerCallbackStatus;
-use td_common::status::ExitStatus;
 use td_database::pool::TdPool;
 use td_database::pool::scoped::ScopedExt;
 use td_error::TdError;
 use td_execution::{RecoveryConfig, StuckRequestedTimeout};
 use td_objects::and;
-use td_objects::dxo::callback::CallbackRequest;
-use td_objects::dxo::callback::ExecutionCallbackRequest;
 use td_objects::dxo::collection::CollectionParam;
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::execution::ExecutionRequest;
 use td_objects::dxo::function::FunctionParam;
 use td_objects::dxo::logical::LogicalFunctionRunDB;
-use td_objects::dxo::physical_function_run::{FunctionRunParam, PhysicalFunctionRunDB};
-use td_objects::dxo::worker::{WorkerDB, WorkerParam};
+use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
+use td_objects::dxo::worker::WorkerDB;
 use td_objects::types::basic::{
-    AccessTokenId, AtTime, CollectionIdName, CollectionName, ExecutionStatus, FunctionIdName,
-    FunctionName, LogicalFunctionRunStatus, PhysicalFunctionRunId, PhysicalFunctionRunStatus,
-    TableNameDto, TransactionStatus, UserId, WorkerId, WorkerStatus,
+    AccessTokenId, CollectionIdName, CollectionName, ExecutionStatus, FunctionIdName, FunctionName,
+    LogicalFunctionRunStatus, PhysicalFunctionRunStatus, TableNameDto, TransactionStatus, UserId,
+    WorkerStatus,
 };
 use td_queries::Queries;
 use td_queries::test_utils::SeedEntry;
-
-fn callback(status: WorkerCallbackStatus) -> CallbackRequest {
-    CallbackRequest {
-        start: Some(AtTime::from(Timestamp::try_from(123).unwrap())),
-        end: Some(AtTime::from(Timestamp::try_from(456).unwrap())),
-        status,
-        error_message: None,
-        exit_status: ExitStatus::Success.code(),
-        output: None,
-    }
-}
-
-pub(crate) async fn post_callback(
-    db: &TdPool,
-    function_run: &PhysicalFunctionRunId,
-    worker: &WorkerId,
-    status: WorkerCallbackStatus,
-) -> Result<(), TdError> {
-    let request = RequestContext::with(AccessTokenId::default(), UserId::admin()).update(
-        (
-            FunctionRunParam {
-                function_run: function_run.clone(),
-            },
-            WorkerParam {
-                worker: worker.clone(),
-            },
-        ),
-        ExecutionCallbackRequest::report(callback(status)),
-    );
-    Services::with_defaults(db.clone())
-        .execution_callback(request)
-        .await
-        .map(|_| ())
-}
 
 /// The pod's `Done` landed and committed the run, its response was
 /// lost, and after 120 s of retries the pod posts `Failed`. The committed

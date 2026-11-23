@@ -49,15 +49,6 @@ impl Display for Version {
     }
 }
 
-impl Version {
-    pub fn shift_mut(&mut self, pos: isize) {
-        // No need to shift INITIAL, as it does not change on new versions.
-        if let Version::Head(head) = self {
-            *head += pos
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Versions {
     None,
@@ -70,30 +61,6 @@ pub enum Versions {
 }
 
 impl Versions {
-    pub fn shift(&self, pos: isize) -> Self {
-        match self {
-            Versions::None => Versions::Single(Version::Head(pos)),
-            Versions::Single(version) => {
-                let mut version = version.clone();
-                version.shift_mut(pos);
-                Versions::Single(version)
-            }
-            Versions::List(versions) => {
-                let mut versions = versions.clone();
-                versions.iter_mut().for_each(|v| v.shift_mut(pos));
-                Versions::List(versions)
-            }
-            Versions::Range(from, to) => {
-                let mut from = from.clone();
-                from.shift_mut(pos);
-                let mut to = to.clone();
-                to.shift_mut(pos);
-                Versions::Range(from, to)
-            }
-            Versions::New => self.clone(),
-        }
-    }
-
     pub fn is_multiple(&self) -> bool {
         matches!(
             self,

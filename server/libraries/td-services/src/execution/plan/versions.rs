@@ -3,16 +3,16 @@
 //
 
 use petgraph::prelude::EdgeRef;
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use td_database::access::{AccessMode, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::{ApiError, TdError, api_error};
-use td_execution::{ExecutionPlan, ResolvedExecutionPlan, VersionResolver};
+use td_execution::{ExecutionPlan, PreviousRun, ResolvedExecutionPlan, VersionResolver};
 use td_objects::dxo::execution::ExecutionInsertDB;
-use td_objects::dxo::graph::{FunctionNode, GraphEdge, GraphNode, ResolvedVersion};
+use td_objects::dxo::graph::{FunctionNode, GraphEdge, GraphNode, ResolvedVersion, TableNode};
 use td_objects::dxo::logical::{
     LogicalFunctionRunInputInsertDB, LogicalFunctionRunInsertDB, LogicalTableDataVersionDB,
+    LogicalTableDataVersionInsertDB,
 };
 use td_objects::types::basic::{
     AtTime, FunctionId, LogicalFunctionRunId, LogicalTableDataVersionId, TableId, VersionPos,
@@ -20,116 +20,160 @@ use td_objects::types::basic::{
 use td_objects::types::table_ref::{Version, Versions};
 use td_queries::Queries;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ResolveKey<'a> {
+    table: TableId,
+    versions: &'a Versions,
+    reader: Option<FunctionId>,
+    before_written: bool,
+}
+
 pub async fn resolve_execution_plan_versions<S: SeesProjectRows, M: AccessMode>(
     conn: &mut DomainConnection<Apiserver, S, M>,
     execution: &ExecutionInsertDB,
     execution_plan: &ExecutionPlan,
+    minted: &[LogicalTableDataVersionInsertDB],
 ) -> Result<ResolvedExecutionPlan, TdError> {
     let at_time = AtTime::from(execution.triggered_on);
-
-    // Per-edge cache keys, in plan-iteration order; resolves are shared
-    // across edges asking for the same versions of a table, and only new
-    // versions depend on the function reading them.
-    type ResolveKey = (TableId, Versions, Option<FunctionId>);
-    let mut edge_meta: Vec<(Versions, ResolveKey)> = Vec::new();
-    let mut readers: HashMap<ResolveKey, FunctionId> = HashMap::new();
-    let mut ltdv_cache: HashMap<ResolveKey, Vec<Option<LogicalTableDataVersionId>>> =
-        HashMap::new();
-
-    // A table read before this plan writes it is pinned at the version before
-    // the one the plan writes: no run or transaction then waits on a write
-    // that triggers do not order before it.
+    let minted_by_table: HashMap<TableId, &LogicalTableDataVersionId> =
+        minted.iter().map(|v| (v.table_id, &v.id)).collect();
     let read_before_written = execution_plan.dependencies_read_before_written();
+
+    let mut newest_tables = HashSet::new();
+    let mut before_tables = HashSet::new();
+    let mut new_readers = HashSet::new();
+    let mut non_head_readers: HashMap<ResolveKey<'_>, FunctionId> = HashMap::new();
+
     for edge in execution_plan.graph.inner.edge_references() {
-        let source = &execution_plan.graph.inner[edge.source()];
-        let target = &execution_plan.graph.inner[edge.target()];
-        let versions = edge.weight();
-
-        let (versions_inner, function, table, unwritten_when_read) = match versions {
-            GraphEdge::Output { versions, .. } => (versions, source, target, false),
-            GraphEdge::Trigger { versions } => (versions, target, source, false),
-            GraphEdge::Dependency { versions, .. } => (
-                versions,
-                target,
-                source,
-                read_before_written.contains(&edge.id()),
-            ),
-        };
-        let function = match function {
-            GraphNode::Function(function) => function,
-            _ => unreachable!(),
-        };
-        let table = match table {
-            GraphNode::Table(table) => table,
-            _ => unreachable!(),
-        };
-
-        let lookup_versions = if unwritten_when_read {
-            // The newest version is the one this plan writes: step back past it.
-            Cow::Owned(versions_inner.shift(-1))
+        let before_written = read_before_written.contains(&edge.id());
+        let (versions, function, table) = edge_parts(
+            edge.weight(),
+            &execution_plan.graph.inner[edge.source()],
+            &execution_plan.graph.inner[edge.target()],
+        )?;
+        if is_head(versions) {
+            if before_written {
+                before_tables.insert(table.table_id);
+            } else if !minted_by_table.contains_key(&table.table_id) {
+                newest_tables.insert(table.table_id);
+            }
         } else {
-            Cow::Borrowed(versions_inner)
-        };
-
-        let reader = matches!(*lookup_versions, Versions::New).then_some(function.function_id);
-        let cache_key = (table.table_id, lookup_versions.into_owned(), reader);
-        readers
-            .entry(cache_key.clone())
-            .or_insert(function.function_id);
-        edge_meta.push((versions_inner.clone(), cache_key));
+            let reader = matches!(versions, Versions::New).then_some(function.function_id);
+            if let Some(reader) = reader {
+                new_readers.insert(reader);
+            }
+            non_head_readers
+                .entry(ResolveKey {
+                    table: table.table_id,
+                    versions,
+                    reader,
+                    before_written,
+                })
+                .or_insert(function.function_id);
+        }
     }
 
-    // Most edges read a table's newest version: those go in one batch.
-    let heads: Vec<TableId> = readers
-        .keys()
-        .filter(|(_, versions, _)| is_head(versions))
-        .map(|(table, _, _)| *table)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let newest = VersionResolver::resolve_heads(&mut *conn, &heads, &at_time).await?;
-    for (key, reader) in &readers {
-        let (table, versions, _) = key;
-        let ltdvs = if is_head(versions) {
-            vec![newest.get(table).map(|ltdv| ltdv.id.clone())]
-        } else {
-            VersionResolver::builder()
-                .function_id(reader)
-                .table_id(table)
-                .versions(versions)
-                .triggered_on(&at_time)
-                .build()?
-                .resolve(&mut *conn)
-                .await?
-                .into_iter()
-                .map(|ltdv| ltdv.map(|ltdv| ltdv.id.clone()))
-                .collect()
-        };
-        ltdv_cache.insert(key.clone(), ltdvs);
+    let newest_tables: Vec<TableId> = newest_tables.into_iter().collect();
+    let before_tables: Vec<TableId> = before_tables.into_iter().collect();
+    let new_readers: Vec<FunctionId> = new_readers.into_iter().collect();
+
+    let newest = VersionResolver::resolve_heads(&mut *conn, &newest_tables, &at_time, None).await?;
+    let before =
+        VersionResolver::resolve_heads(&mut *conn, &before_tables, &at_time, Some(&execution.id))
+            .await?;
+    let previous_runs = conn
+        .logical_runs()
+        .previous_for_functions_at(&new_readers, &at_time)
+        .await?;
+
+    let mut ltdv_cache: HashMap<ResolveKey<'_>, Vec<Option<LogicalTableDataVersionId>>> =
+        HashMap::with_capacity(non_head_readers.len());
+    for (key, reader) in non_head_readers {
+        let previous_run = key.reader.map_or(PreviousRun::Lookup, |r| {
+            PreviousRun::Known(previous_runs.get(&r))
+        });
+        let ltdvs = VersionResolver::builder()
+            .function_id(&reader)
+            .table_id(&key.table)
+            .versions(key.versions)
+            .triggered_on(&at_time)
+            .before_execution(key.before_written.then_some(&execution.id))
+            .previous_run(previous_run)
+            .build()?
+            .resolve(&mut *conn)
+            .await?
+            .into_iter()
+            .map(|ltdv| ltdv.map(|ltdv| ltdv.id.clone()))
+            .collect();
+        ltdv_cache.insert(key, ltdvs);
     }
 
-    let edge_results: Vec<ResolvedVersion> = edge_meta
-        .into_iter()
-        .map(|(original, cache_key)| ResolvedVersion {
-            inner: ltdv_cache[&cache_key].clone(),
-            original: original.into(),
-        })
-        .collect();
-
-    let mut edge_iter = edge_results.into_iter();
-    let execution_plan = execution_plan.map(
+    let mut edge_ids = execution_plan.graph.inner.edge_indices();
+    execution_plan.map(
         |node| Ok(node.clone()),
-        |_versions, _source, _target| {
-            edge_iter.next().ok_or_else(|| {
+        |edge, source, target| {
+            let edge_id = edge_ids.next().ok_or_else(|| {
                 api_error!(
                     ApiError::InternalError,
-                    "Pre-computed edge results exhausted during execution plan resolution"
+                    "Execution plan edge count mismatch"
                 )
+            })?;
+            let before_written = read_before_written.contains(&edge_id);
+            let (versions, function, table) = edge_parts(edge, source, target)?;
+            let inner = if is_head(versions) {
+                let id = if before_written {
+                    before.get(&table.table_id).map(|ltdv| ltdv.id.clone())
+                } else {
+                    minted_by_table
+                        .get(&table.table_id)
+                        .copied()
+                        .or_else(|| newest.get(&table.table_id).map(|ltdv| &ltdv.id))
+                        .cloned()
+                };
+                vec![id]
+            } else {
+                let key = ResolveKey {
+                    table: table.table_id,
+                    versions,
+                    reader: matches!(versions, Versions::New).then_some(function.function_id),
+                    before_written,
+                };
+                ltdv_cache
+                    .get(&key)
+                    .ok_or_else(|| {
+                        api_error!(
+                            ApiError::InternalError,
+                            "Resolved versions missing for execution plan edge"
+                        )
+                    })?
+                    .clone()
+            };
+            Ok(ResolvedVersion {
+                inner,
+                original: versions.clone().into(),
             })
         },
-    )?;
+    )
+}
 
-    Ok(execution_plan)
+fn edge_parts<'a>(
+    edge: &'a GraphEdge<Versions>,
+    source: &'a GraphNode,
+    target: &'a GraphNode,
+) -> Result<(&'a Versions, &'a FunctionNode, &'a TableNode), TdError> {
+    let (versions, function, table) = match edge {
+        GraphEdge::Output { versions, .. } => (versions, source, target),
+        GraphEdge::Trigger { versions } | GraphEdge::Dependency { versions, .. } => {
+            (versions, target, source)
+        }
+    };
+    match (function, table) {
+        (GraphNode::Function(function), GraphNode::Table(table)) => Ok((versions, function, table)),
+        _ => Err(api_error!(
+            ApiError::InternalError,
+            "Execution plan edge between unexpected nodes"
+        ))?,
+    }
 }
 
 fn is_head(versions: &Versions) -> bool {

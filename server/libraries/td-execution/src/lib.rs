@@ -12,7 +12,7 @@ pub use recovery_config::{
 };
 pub use te_execution::plan::ExecutionScope;
 pub use te_execution::transaction::TransactionBy;
-pub use version_resolver::{VersionResolver, VersionResolverError};
+pub use version_resolver::{PreviousRun, VersionResolver, VersionResolverError};
 pub use wakes::{Concerns, ProjectWakes};
 
 mod dispatcher_config;

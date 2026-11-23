@@ -162,7 +162,13 @@ pub(crate) async fn execute(
     )?;
     conn.chunked().insert(&logical_table_data_versions).await?;
 
-    let resolved_plan = resolve_execution_plan_versions(conn, &execution, &execution_plan).await?;
+    let resolved_plan = resolve_execution_plan_versions(
+        conn,
+        &execution,
+        &execution_plan,
+        &logical_table_data_versions,
+    )
+    .await?;
     let inputs = build_logical_function_run_inputs(
         transaction_by,
         &transaction_map,

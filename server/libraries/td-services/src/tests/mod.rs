@@ -29,6 +29,7 @@ mod lock_instants;
 mod lost_cascade;
 mod lost_updates;
 mod memberships;
+mod new_before_write;
 mod plan_replay;
 mod plan_scale;
 mod plan_versions;

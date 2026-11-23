@@ -203,7 +203,6 @@ pub fn build_logical_function_run_inputs(
             continue;
         }
 
-        // A self dependency's shift keeps the requested multiplicity.
         let multiple = edge.versions().original.is_multiple();
         for (slot, ltdv) in resolved.iter().enumerate() {
             let version_pos = if multiple {

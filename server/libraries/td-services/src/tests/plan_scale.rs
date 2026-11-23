@@ -23,6 +23,7 @@ use td_objects::dxo::collection::CollectionParam;
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::execution::{ExecutionDB, ExecutionParam, ExecutionRequest};
 use td_objects::dxo::function::{FunctionParam, FunctionRegister};
+use td_objects::dxo::logical::{LogicalTableDataVersionDB, LogicalTableDataVersionInsertDB};
 use td_objects::types::basic::{
     AccessTokenId, CollectionIdName, CollectionName, FunctionIdName, FunctionOnly,
     OverrideDisabledTrigger, UserId,
@@ -110,9 +111,16 @@ async fn test_plan_scale(db: TdPool) -> Result<(), TdError> {
     let validate = started.elapsed();
 
     let execution: ExecutionDB = conn.fetch_one(&executed.id).await?;
+    let minted: Vec<LogicalTableDataVersionInsertDB> = conn
+        .timeline()
+        .fetch_all::<LogicalTableDataVersionDB>(&executed.id)
+        .await?
+        .into_iter()
+        .map(|v| v.base)
+        .collect();
     let edges = plan.inner.edge_count();
     let started = Instant::now();
-    resolve_execution_plan_versions(conn, &execution, &plan).await?;
+    resolve_execution_plan_versions(conn, &execution, &plan, &minted).await?;
     let resolve = started.elapsed();
     drop(trx);
 

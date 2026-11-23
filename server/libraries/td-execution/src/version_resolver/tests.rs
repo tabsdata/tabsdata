@@ -10,7 +10,7 @@ use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::function::{FunctionDB, FunctionRegister};
 use td_objects::types::basic::{AtTime, TriggeredOn};
 
-use td_objects::dxo::logical::LogicalFunctionRunInsertDB;
+use td_objects::dxo::logical::{LogicalFunctionRunInputInsertDB, LogicalFunctionRunInsertDB};
 
 use td_objects::dxo::logical::LogicalTableDataVersionInsertDB;
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDB;
@@ -18,8 +18,8 @@ use td_objects::dxo::table::TableDB;
 use td_objects::types::basic::LogicalFunctionRunStatus;
 use td_objects::types::basic::Trigger;
 use td_objects::types::basic::{
-    CollectionName, LogicalFunctionRunId, Private, ProjectId, TableName, TableNameDto,
-    TransactionKey, UserId,
+    CollectionName, DependencyPos, InputIdx, LogicalFunctionRunId, LogicalFunctionRunInputId,
+    Private, ProjectId, TableName, TableNameDto, TransactionKey, UserId, VersionPos,
 };
 use td_queries::Queries;
 use td_queries::test_utils::SeedEntry;
@@ -107,236 +107,6 @@ async fn seed_ftdv_timeline(
     (collection, function, table.table_id, ltdvs)
 }
 
-#[td_test::test(db)]
-async fn test_resolve_logical_none(db: TdPool) -> Result<(), TdError> {
-    let (_collection, _function, table_id, ltdvs) = seed_ftdv_timeline(&db, 1).await;
-    let triggered_on = AtTime::now();
-
-    let mut conn =
-        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-    let found = VersionResolver::builder()
-        .function_id(&FunctionId::default())
-        .table_id(&table_id)
-        .versions(&Versions::None)
-        .triggered_on(&triggered_on)
-        .build()?
-        .resolve(&mut conn)
-        .await?;
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].as_ref().unwrap().id, ltdvs[0].id);
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn test_resolve_logical_single_head(db: TdPool) -> Result<(), TdError> {
-    let (_collection, _function, table_id, ltdvs) = seed_ftdv_timeline(&db, 3).await;
-    let mut conn =
-        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-
-    let cases = [
-        (Version::Head(0), Some(&ltdvs[2])),
-        (Version::Head(-1), Some(&ltdvs[1])),
-        (Version::Head(-2), Some(&ltdvs[0])),
-        (Version::Head(-3), None),
-    ];
-    for (version, expected) in cases {
-        let found = VersionResolver::builder()
-            .function_id(&FunctionId::default())
-            .table_id(&table_id)
-            .versions(&Versions::Single(version))
-            .triggered_on(&AtTime::now())
-            .build()?
-            .resolve(&mut conn)
-            .await?;
-        assert_eq!(found.len(), 1);
-        match expected {
-            Some(ltdv) => assert_eq!(found[0].as_ref().unwrap().id, ltdv.id),
-            None => assert!(found[0].is_none()),
-        }
-    }
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn test_resolve_logical_single_initial(db: TdPool) -> Result<(), TdError> {
-    let (_collection, _function, table_id, ltdvs) = seed_ftdv_timeline(&db, 3).await;
-    let mut conn =
-        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-
-    let cases = [
-        (Version::Initial(0), Some(&ltdvs[0])),
-        (Version::Initial(1), Some(&ltdvs[1])),
-        (Version::Initial(2), Some(&ltdvs[2])),
-        (Version::Initial(3), None),
-    ];
-    for (version, expected) in cases {
-        let found = VersionResolver::builder()
-            .function_id(&FunctionId::default())
-            .table_id(&table_id)
-            .versions(&Versions::Single(version))
-            .triggered_on(&AtTime::now())
-            .build()?
-            .resolve(&mut conn)
-            .await?;
-        assert_eq!(found.len(), 1);
-        match expected {
-            Some(ltdv) => assert_eq!(found[0].as_ref().unwrap().id, ltdv.id),
-            None => assert!(found[0].is_none()),
-        }
-    }
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn test_resolve_logical_list_relative(db: TdPool) -> Result<(), TdError> {
-    let (_collection, _function, table_id, ltdvs) = seed_ftdv_timeline(&db, 2).await;
-    let mut conn =
-        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-
-    let versions = Versions::List(vec![
-        Version::Head(0),
-        Version::Head(-1),
-        Version::Head(-2),
-        Version::Initial(0),
-        Version::Initial(1),
-        Version::Initial(2),
-    ]);
-    let found = VersionResolver::builder()
-        .function_id(&FunctionId::default())
-        .table_id(&table_id)
-        .versions(&versions)
-        .triggered_on(&AtTime::now())
-        .build()?
-        .resolve(&mut conn)
-        .await?;
-    assert_eq!(found.len(), 6);
-    assert_eq!(found[0].as_ref().unwrap().id, ltdvs[1].id);
-    assert_eq!(found[1].as_ref().unwrap().id, ltdvs[0].id);
-    assert!(found[2].is_none());
-    assert_eq!(found[3].as_ref().unwrap().id, ltdvs[0].id);
-    assert_eq!(found[4].as_ref().unwrap().id, ltdvs[1].id);
-    assert!(found[5].is_none());
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn test_resolve_logical_list_without_head_or_initial(db: TdPool) -> Result<(), TdError> {
-    let (_collection, _function, table_id, ltdvs) = seed_ftdv_timeline(&db, 3).await;
-    let mut conn =
-        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-
-    let versions = Versions::List(vec![
-        Version::Head(-1),
-        Version::Head(-2),
-        Version::Head(-3),
-        Version::Initial(2),
-        Version::Initial(1),
-        Version::Initial(3),
-    ]);
-    let found = VersionResolver::builder()
-        .function_id(&FunctionId::default())
-        .table_id(&table_id)
-        .versions(&versions)
-        .triggered_on(&AtTime::now())
-        .build()?
-        .resolve(&mut conn)
-        .await?;
-    assert_eq!(found.len(), 6);
-    assert_eq!(found[0].as_ref().unwrap().id, ltdvs[1].id);
-    assert_eq!(found[1].as_ref().unwrap().id, ltdvs[0].id);
-    assert!(found[2].is_none());
-    assert_eq!(found[3].as_ref().unwrap().id, ltdvs[2].id);
-    assert_eq!(found[4].as_ref().unwrap().id, ltdvs[1].id);
-    assert!(found[5].is_none());
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn test_resolve_logical_range_head(db: TdPool) -> Result<(), TdError> {
-    let (_collection, _function, table_id, ltdvs) = seed_ftdv_timeline(&db, 3).await;
-    let mut conn =
-        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-
-    let versions = Versions::Range(Version::Head(-2), Version::Head(0));
-    let found = VersionResolver::builder()
-        .function_id(&FunctionId::default())
-        .table_id(&table_id)
-        .versions(&versions)
-        .triggered_on(&AtTime::now())
-        .build()?
-        .resolve(&mut conn)
-        .await?;
-    assert_eq!(found.len(), 3);
-    assert_eq!(found[0].as_ref().unwrap().id, ltdvs[0].id);
-    assert_eq!(found[1].as_ref().unwrap().id, ltdvs[1].id);
-    assert_eq!(found[2].as_ref().unwrap().id, ltdvs[2].id);
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn test_resolve_logical_range_descending(db: TdPool) -> Result<(), TdError> {
-    let (_collection, _function, table_id, _ftdvs) = seed_ftdv_timeline(&db, 3).await;
-    let mut conn =
-        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-
-    let versions = Versions::Range(Version::Head(-1), Version::Head(-3));
-    let found = VersionResolver::builder()
-        .function_id(&FunctionId::default())
-        .table_id(&table_id)
-        .versions(&versions)
-        .triggered_on(&AtTime::now())
-        .build()?
-        .resolve(&mut conn)
-        .await?;
-    assert!(found.is_empty());
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn test_resolve_logical_range_initial(db: TdPool) -> Result<(), TdError> {
-    let (_collection, _function, table_id, ltdvs) = seed_ftdv_timeline(&db, 3).await;
-    let mut conn =
-        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-
-    let versions = Versions::Range(Version::Initial(0), Version::Initial(2));
-    let found = VersionResolver::builder()
-        .function_id(&FunctionId::default())
-        .table_id(&table_id)
-        .versions(&versions)
-        .triggered_on(&AtTime::now())
-        .build()?
-        .resolve(&mut conn)
-        .await?;
-    assert_eq!(found.len(), 3);
-    assert_eq!(found[0].as_ref().unwrap().id, ltdvs[0].id);
-    assert_eq!(found[1].as_ref().unwrap().id, ltdvs[1].id);
-    assert_eq!(found[2].as_ref().unwrap().id, ltdvs[2].id);
-    Ok(())
-}
-
-/// Mixed-side bounds don't define a deterministic range size, so the
-/// resolver returns the contiguous slice as-is without padding.
-#[td_test::test(db)]
-async fn test_resolve_logical_range_mixed_bounds(db: TdPool) -> Result<(), TdError> {
-    let (_collection, _function, table_id, ltdvs) = seed_ftdv_timeline(&db, 3).await;
-    let mut conn =
-        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-
-    let versions = Versions::Range(Version::Initial(0), Version::Head(0));
-    let found = VersionResolver::builder()
-        .function_id(&FunctionId::default())
-        .table_id(&table_id)
-        .versions(&versions)
-        .triggered_on(&AtTime::now())
-        .build()?
-        .resolve(&mut conn)
-        .await?;
-    assert_eq!(found.len(), 3);
-    assert_eq!(found[0].as_ref().unwrap().id, ltdvs[0].id);
-    assert_eq!(found[2].as_ref().unwrap().id, ltdvs[2].id);
-    Ok(())
-}
-
 /// With no prior execution, `Versions::New` returns the whole timeline.
 #[td_test::test(db)]
 async fn test_resolve_logical_new_no_prior_execution(db: TdPool) -> Result<(), TdError> {
@@ -388,6 +158,7 @@ async fn test_resolve_logical_new_downstream_consumer(db: TdPool) -> Result<(), 
     db.scoped(collection.project_id)
         .insert::<LogicalFunctionRunInsertDB>(&lfr_run1)
         .await?;
+    seed_given(&db, &collection, &lfr_run1, &ltdvs[0]).await?;
 
     let mut conn =
         DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
@@ -638,20 +409,34 @@ async fn test_resolve_logical_fixed_skips_canceled_producer(db: TdPool) -> Resul
 }
 
 /// The batched heads are what each table's `Versions::None` resolves to, at
-/// any instant; a table without versions has none.
+/// any instant and with or without an excluded execution; a table without
+/// versions has none.
 #[td_test::test(db)]
 async fn test_resolve_heads_matches_each_tables_head(db: TdPool) -> Result<(), TdError> {
     let (_collection, function, table_id, ltdvs) = seed_ftdv_timeline(&db, 3).await;
     let empty = TableId::default();
     let mut conn =
         DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-    for at in [AtTime::from(ltdvs[1].triggered_on), AtTime::now()] {
-        let heads = VersionResolver::resolve_heads(&mut conn, &[table_id, empty], &at).await?;
+    for (at, before) in [
+        (
+            AtTime::from(ltdvs[0].triggered_on),
+            Some(&ltdvs[0].execution_id),
+        ),
+        (AtTime::from(ltdvs[1].triggered_on), None),
+        (
+            AtTime::from(ltdvs[1].triggered_on),
+            Some(&ltdvs[1].execution_id),
+        ),
+        (AtTime::now(), None),
+    ] {
+        let heads =
+            VersionResolver::resolve_heads(&mut conn, &[table_id, empty], &at, before).await?;
         let head = VersionResolver::builder()
             .function_id(&function.function_id)
             .table_id(&table_id)
             .versions(&Versions::None)
             .triggered_on(&at)
+            .before_execution(before)
             .build()?
             .resolve(&mut conn)
             .await?;
@@ -688,6 +473,7 @@ async fn seed_consumer_run(
         .insert::<LogicalFunctionRunInsertDB>(&lfr)
         .await
         .unwrap();
+    seed_given(db, collection, &lfr, at).await.unwrap();
 }
 
 async fn new_after_second_run(
@@ -757,5 +543,135 @@ async fn test_resolve_logical_new_after_failed_run(db: TdPool) -> Result<(), TdE
 async fn test_resolve_logical_new_after_yanked_run(db: TdPool) -> Result<(), TdError> {
     let got = new_after_second_run(&db, LogicalFunctionRunStatus::Yanked).await?;
     assert_eq!(got, vec![1, 2], "R3 must take the yanked R2's v2 and v3");
+    Ok(())
+}
+
+async fn seed_given(
+    db: &TdPool,
+    collection: &CollectionDB,
+    run: &LogicalFunctionRunInsertDB,
+    ltdv: &LogicalTableDataVersionInsertDB,
+) -> Result<(), TdError> {
+    let input = LogicalFunctionRunInputInsertDB {
+        id: LogicalFunctionRunInputId::default(),
+        collection_id: collection.collection_id,
+        execution_id: run.execution_id.clone(),
+        transaction_id: run.transaction_id.clone(),
+        logical_function_run_id: run.id.clone(),
+        requirement_logical_table_data_version_id: Some(ltdv.id.clone()),
+        requirement_input_idx: Some(InputIdx::try_from(0)?),
+        requirement_dependency_pos: Some(DependencyPos::try_from(0)?),
+        requirement_version_pos: VersionPos::try_from(0)?,
+        requirement_table_version_id: None,
+    };
+    db.scoped(collection.project_id).insert(&input).await?;
+    Ok(())
+}
+
+fn positions(
+    found: &[Option<ActiveLogicalTableDataVersionDB>],
+    ltdvs: &[LogicalTableDataVersionInsertDB],
+) -> Vec<Option<usize>> {
+    found
+        .iter()
+        .map(|f| {
+            f.as_ref()
+                .map(|f| ltdvs.iter().position(|l| l.id == f.id).unwrap())
+        })
+        .collect()
+}
+
+fn expected_slots(versions: &Versions, visible: &[usize]) -> Vec<Option<usize>> {
+    let len = visible.len() as isize;
+    let position = |version: &Version| match version {
+        Version::Head(back) => len - 1 + back,
+        Version::Initial(forward) => *forward,
+        Version::Fixed(_) => unreachable!(),
+    };
+    let at = |pos: isize| {
+        usize::try_from(pos)
+            .ok()
+            .and_then(|p| visible.get(p).copied())
+    };
+    match versions {
+        Versions::None => vec![at(len - 1)],
+        Versions::Single(version) => vec![at(position(version))],
+        Versions::List(list) => list.iter().map(|v| at(position(v))).collect(),
+        Versions::Range(from, to) => {
+            let (from_pos, to_pos) = (position(from), position(to));
+            match (from, to) {
+                (Version::Head(f), Version::Head(t))
+                | (Version::Initial(f), Version::Initial(t))
+                    if f > t =>
+                {
+                    vec![]
+                }
+                (Version::Head(_), Version::Head(_))
+                | (Version::Initial(_), Version::Initial(_)) => {
+                    (from_pos..=to_pos).map(at).collect()
+                }
+                _ => (from_pos.max(0)..=to_pos.min(len - 1)).map(at).collect(),
+            }
+        }
+        Versions::New => unreachable!(),
+    }
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_matrix(db: TdPool) -> Result<(), TdError> {
+    let (_collection, _function, table_id, ltdvs) = seed_ftdv_timeline(&db, 3).await;
+    let mut conn =
+        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
+    let specs = [
+        "",
+        "HEAD",
+        "HEAD^",
+        "HEAD~2",
+        "INITIAL",
+        "INITIAL^",
+        "INITIAL~2",
+        "INITIAL..HEAD",
+        "INITIAL^..HEAD",
+        "HEAD^..HEAD",
+        "HEAD~2..HEAD",
+        "INITIAL..INITIAL^",
+        "INITIAL..INITIAL~2",
+        "HEAD..HEAD^",
+        "HEAD^,INITIAL",
+        "HEAD,HEAD^,HEAD~2",
+        "HEAD^,HEAD~2,HEAD~3",
+        "INITIAL~2,INITIAL^,INITIAL~3",
+        "HEAD,HEAD~2,INITIAL,INITIAL~2",
+    ];
+    let mut mismatches = Vec::new();
+    for len in 1..=3 {
+        let at = AtTime::from(ltdvs[len - 1].triggered_on);
+        for before in [false, true] {
+            let visible: Vec<usize> = (0..len - usize::from(before)).collect();
+            let execution = before.then_some(&ltdvs[len - 1].execution_id);
+            for spec in specs {
+                let versions = td_objects::parse::parse_versions(spec)?;
+                let found = VersionResolver::builder()
+                    .function_id(&FunctionId::default())
+                    .table_id(&table_id)
+                    .versions(&versions)
+                    .triggered_on(&at)
+                    .before_execution(execution)
+                    .build()?
+                    .resolve(&mut conn)
+                    .await?;
+                let (got, want) = (
+                    positions(&found, &ltdvs),
+                    expected_slots(&versions, &visible),
+                );
+                if got != want {
+                    mismatches.push(format!(
+                        "len {len} before {before} {spec:?}: want {want:?}, got {got:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
     Ok(())
 }

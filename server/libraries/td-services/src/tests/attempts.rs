@@ -9,8 +9,8 @@ use crate::dispatcher::test_wiring::dispatch_services;
 use crate::execution::update_status::tests::{
     TestExecution, TestFunction, TestTransaction, run_status_scenario, test_status_update,
 };
+use crate::test_flow::post_callback;
 use crate::tests::fixtures::register;
-use crate::tests::late_callbacks::post_callback;
 use td_common::execution_status::WorkerCallbackStatus;
 use td_database::pool::TdPool;
 use td_error::TdError;

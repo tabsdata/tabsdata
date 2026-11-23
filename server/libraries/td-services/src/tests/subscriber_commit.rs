@@ -15,8 +15,8 @@ use crate::execution::release::release_unblocked;
 use crate::execution::update_status::tests::{
     TestExecution, TestFunction, TestTransaction, run_status_scenario_with,
 };
+use crate::test_flow::post_callback;
 use crate::tests::fixtures::project_gate;
-use crate::tests::late_callbacks::post_callback;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::iter::once;

@@ -5,8 +5,6 @@
 //! Logical-version resolver over the LTDV timeline
 //! (`logical_table_data_versions`). Plan-build pins logical ids on the
 //! dependency-binding rows, so the resolver hands out LTDVs directly.
-//! Same-plan minted LTDVs are persisted before inputs are resolved, so
-//! they resolve through the same queries — there is no in-memory source.
 //!
 //! ### Versions semantics
 //!
@@ -18,7 +16,7 @@
 //! | `Single(Initial(k))`  | (k+1)-th oldest LTDV                                                        |
 //! | `Single(Fixed(id))`   | the LTDV identity row for `id` (active view)                                |
 //! | `Range` / `List`      | composed from the single-version cases                                      |
-//! | `New`                 | LTDVs minted after the requesting function's last not-Canceled/Yanked run   |
+//! | `New`                 | LTDVs after the last not-Canceled/Yanked run and its unpinned plan write    |
 //!
 //! ### Canceled/Yanked-produced LTDVs disappear
 //!
@@ -37,10 +35,15 @@ use std::collections::HashMap;
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::DisplayVec;
 use td_error::{TdError, td_error};
-use td_objects::dxo::logical::ActiveLogicalTableDataVersionDB;
-use td_objects::types::basic::{AtTime, FunctionId, LogicalTableDataVersionId, TableId};
+use td_objects::and;
+use td_objects::dxo::logical::{
+    ActiveLogicalTableDataVersionDB, LogicalFunctionRunDB, LogicalFunctionRunInputDB,
+};
+use td_objects::types::basic::{
+    AtTime, ExecutionId, FunctionId, LogicalTableDataVersionId, TableId,
+};
 use td_objects::types::table_ref::{Version, Versions};
-use td_queries::Queries;
+use td_queries::{DataVersion, Queries, Without};
 
 #[td_error]
 pub enum VersionResolverError {
@@ -50,6 +53,13 @@ pub enum VersionResolverError {
     InvalidRange(Versions),
 }
 
+#[derive(Clone, Copy, Default)]
+pub enum PreviousRun<'a> {
+    #[default]
+    Lookup,
+    Known(Option<&'a LogicalFunctionRunDB>),
+}
+
 #[derive(Builder)]
 #[builder(build_fn(error = "TdError"))]
 pub struct VersionResolver<'a> {
@@ -57,6 +67,10 @@ pub struct VersionResolver<'a> {
     table_id: &'a TableId,
     versions: &'a Versions,
     triggered_on: &'a AtTime,
+    #[builder(default)]
+    before_execution: Option<&'a ExecutionId>,
+    #[builder(default)]
+    previous_run: PreviousRun<'a>,
     #[builder(default = "false")]
     error_on_desc_range: bool,
 }
@@ -67,15 +81,18 @@ impl<'a> VersionResolver<'a> {
     }
 
     /// What `Versions::None` resolves to, for each of `tables` at once: its
-    /// newest active version at `triggered_on`, when it has one.
+    /// newest active version at `triggered_on` (excluding `before_execution`
+    /// when given), when it has one.
     pub async fn resolve_heads<S: SeesProjectRows, M: AccessMode>(
         conn: &mut DomainConnection<Apiserver, S, M>,
         tables: &[TableId],
         triggered_on: &AtTime,
+        before_execution: Option<&ExecutionId>,
     ) -> Result<HashMap<TableId, ActiveLogicalTableDataVersionDB>, TdError> {
         let heads: Vec<ActiveLogicalTableDataVersionDB> = conn
             .timeline()
             .heads_at(triggered_on, tables)
+            .without(before_execution)
             .fetch_all()
             .await?;
         Ok(heads
@@ -93,25 +110,13 @@ impl<'a> VersionResolver<'a> {
         &self,
         conn: &mut DomainConnection<Apiserver, S, M>,
     ) -> Result<Vec<Option<ActiveLogicalTableDataVersionDB>>, TdError> {
-        let table_id = self.table_id;
-        let triggered_on = self.triggered_on;
-
         let resolved = match self.versions {
-            Versions::None | Versions::Single(Version::Head(0)) => {
-                let v = conn
-                    .timeline()
-                    .at(triggered_on, table_id)
-                    .fetch_optional::<ActiveLogicalTableDataVersionDB>(self.versions)
-                    .await?;
-                vec![v]
-            }
-            Versions::Single(Version::Head(_) | Version::Initial(_)) => {
-                let v = conn
-                    .timeline()
-                    .at(triggered_on, table_id)
-                    .fetch_optional::<ActiveLogicalTableDataVersionDB>(self.versions)
-                    .await?;
-                vec![v]
+            Versions::None | Versions::Single(Version::Head(_) | Version::Initial(_)) => {
+                vec![
+                    self.timeline(conn)
+                        .fetch_optional::<ActiveLogicalTableDataVersionDB>(self.versions)
+                        .await?,
+                ]
             }
             Versions::Single(Version::Fixed(ltdv_id)) => {
                 let ltdv = self.fetch_ftdv_for_fixed(conn, ltdv_id).await?;
@@ -150,9 +155,8 @@ impl<'a> VersionResolver<'a> {
         conn: &mut DomainConnection<Apiserver, S, M>,
         ltdv_id: &LogicalTableDataVersionId,
     ) -> Result<Version, TdError> {
-        let rn = conn
-            .timeline()
-            .at(self.triggered_on, self.table_id)
+        let rn = self
+            .timeline(conn)
             .fetch_relative_offset::<ActiveLogicalTableDataVersionDB>(&Version::Fixed(
                 ltdv_id.clone(),
             ))
@@ -168,30 +172,22 @@ impl<'a> VersionResolver<'a> {
         conn: &mut DomainConnection<Apiserver, S, M>,
         versions: &[Version],
     ) -> Result<Vec<Option<ActiveLogicalTableDataVersionDB>>, TdError> {
-        let table_id = self.table_id;
-        let triggered_on = self.triggered_on;
+        let mut resolved = vec![None; versions.len()];
+        let mut fixed = Vec::new();
+        let mut head = Vec::new();
+        let mut initial = Vec::new();
+        for (index, version) in versions.iter().enumerate() {
+            match version {
+                Version::Fixed(id) => fixed.push((index, id)),
+                Version::Head(back) if *back <= 0 => head.push((index, *back)),
+                Version::Initial(forward) if *forward >= 0 => initial.push((index, *forward)),
+                Version::Head(_) | Version::Initial(_) => {}
+            }
+        }
 
-        let (fixed_versions, head_versions, initial_versions) =
-            versions.iter().cloned().enumerate().fold(
-                (HashMap::new(), HashMap::new(), HashMap::new()),
-                |(mut fixed, mut head, mut initial), (index, version)| {
-                    match version {
-                        Version::Fixed(_) => fixed.insert(index, version),
-                        Version::Head(_) => head.insert(index, version),
-                        Version::Initial(_) => initial.insert(index, version),
-                    };
-                    (fixed, head, initial)
-                },
-            );
-
-        let fixed_versions = if !fixed_versions.is_empty() {
-            let ids: Vec<LogicalTableDataVersionId> = fixed_versions
-                .values()
-                .map(|v| match v {
-                    Version::Fixed(id) => id.clone(),
-                    _ => unreachable!(),
-                })
-                .collect();
+        if !fixed.is_empty() {
+            let ids: Vec<LogicalTableDataVersionId> =
+                fixed.iter().map(|(_, id)| (*id).clone()).collect();
             let by_id: HashMap<_, _> = conn
                 .timeline()
                 .chunked()
@@ -200,18 +196,11 @@ impl<'a> VersionResolver<'a> {
                 .into_iter()
                 .map(|f| (f.id.clone(), f))
                 .collect();
-            let mut out = HashMap::new();
             let mut not_found = Vec::new();
-            for (i, v) in fixed_versions {
-                let id = match v {
-                    Version::Fixed(id) => id,
-                    _ => unreachable!(),
-                };
-                match by_id.get(&id) {
-                    Some(ltdv) => {
-                        out.insert(i, Some(ltdv.clone()));
-                    }
-                    None => not_found.push(id),
+            for (index, id) in fixed {
+                match by_id.get(id) {
+                    Some(ltdv) => resolved[index] = Some(ltdv.clone()),
+                    None => not_found.push(id.clone()),
                 }
             }
             if !not_found.is_empty() {
@@ -219,63 +208,40 @@ impl<'a> VersionResolver<'a> {
                     not_found.into(),
                 ))?
             }
-            out
-        } else {
-            HashMap::new()
-        };
+        }
 
-        let mut find_min_max_range = async |versions: HashMap<usize, Version>, reverse: bool| {
-            let minmax = versions
-                .values()
-                .minmax()
-                .into_option()
-                .map(|(min, max)| (min.clone(), max.clone()));
+        if let Some((&(_, oldest), &(_, newest))) =
+            head.iter().minmax_by_key(|(_, b)| *b).into_option()
+        {
+            let mut found: Vec<ActiveLogicalTableDataVersionDB> = self
+                .timeline(conn)
+                .fetch_all(&Versions::Range(
+                    Version::Head(oldest),
+                    Version::Head(newest),
+                ))
+                .await?;
+            found.reverse();
+            for (index, back) in head {
+                resolved[index] = found.get((newest - back) as usize).cloned();
+            }
+        }
 
-            let resolved = if let Some((min, max)) = minmax {
-                let mut found: Vec<ActiveLogicalTableDataVersionDB> = conn
-                    .timeline()
-                    .at(triggered_on, table_id)
-                    .fetch_all::<ActiveLogicalTableDataVersionDB>(&Versions::Range(
-                        min.clone(),
-                        max.clone(),
-                    ))
-                    .await?;
-                if reverse {
-                    found.reverse();
-                }
-                // `found` starts at the newest head or the oldest initial asked for.
-                let map: HashMap<_, _> = versions
-                    .iter()
-                    .map(|(i, v)| {
-                        let pos = match (v, &min, &max) {
-                            (Version::Head(back), _, Version::Head(newest)) => newest - back,
-                            (Version::Initial(forward), Version::Initial(oldest), _) => {
-                                forward - oldest
-                            }
-                            _ => unreachable!(),
-                        };
-                        (*i, found.get(pos as usize).cloned())
-                    })
-                    .collect();
-                map
-            } else {
-                HashMap::new()
-            };
-            Ok::<_, TdError>(resolved)
-        };
-        let head_versions = find_min_max_range(head_versions, true).await?;
-        let initial_versions = find_min_max_range(initial_versions, false).await?;
+        if let Some((&(_, oldest), &(_, newest))) =
+            initial.iter().minmax_by_key(|(_, f)| *f).into_option()
+        {
+            let found: Vec<ActiveLogicalTableDataVersionDB> = self
+                .timeline(conn)
+                .fetch_all(&Versions::Range(
+                    Version::Initial(oldest),
+                    Version::Initial(newest),
+                ))
+                .await?;
+            for (index, forward) in initial {
+                resolved[index] = found.get((forward - oldest) as usize).cloned();
+            }
+        }
 
-        let sorted: Vec<_> = fixed_versions
-            .into_iter()
-            .chain(head_versions)
-            .chain(initial_versions)
-            .collect::<HashMap<_, _>>()
-            .into_iter()
-            .sorted_by_key(|&(index, _)| index)
-            .map(|(_, version)| version)
-            .collect();
-        Ok(sorted)
+        Ok(resolved)
     }
 
     /// Fixed boundaries convert to Head offsets first; the result is padded
@@ -284,8 +250,6 @@ impl<'a> VersionResolver<'a> {
         &self,
         conn: &mut DomainConnection<Apiserver, S, M>,
     ) -> Result<Vec<Option<ActiveLogicalTableDataVersionDB>>, TdError> {
-        let table_id = self.table_id;
-        let triggered_on = self.triggered_on;
         let (from, to) = match self.versions {
             Versions::Range(f, t) => (f, t),
             _ => unreachable!(),
@@ -315,9 +279,8 @@ impl<'a> VersionResolver<'a> {
         }
 
         let substituted = Versions::Range(relative_from.clone(), relative_to.clone());
-        let mut found = conn
-            .timeline()
-            .at(triggered_on, table_id)
+        let mut found = self
+            .timeline(conn)
             .fetch_all::<ActiveLogicalTableDataVersionDB>(&substituted)
             .await?
             .into_iter()
@@ -347,71 +310,87 @@ impl<'a> VersionResolver<'a> {
         Ok(found)
     }
 
-    /// `Versions::New`: all LTDVs minted after the requesting function's
-    /// previous run that was not Canceled or Yanked, so such a run's
-    /// versions go to the next run. Cutoff is the prior LFR for
-    /// `self.function_id` —
-    /// LFRs partition on the function actually running, while `executions`
-    /// partitions on the plan's trigger function, so only the LFR source
-    /// surfaces a downstream consumer's prior runs.
+    /// `Versions::New`: all LTDVs after the newest active version at the
+    /// requesting function's previous not-Canceled/Yanked run, excluding that
+    /// run's own plan's write when it was not pinned as a dependency (so
+    /// versions read before-written go to the next run). Cutoff is the prior
+    /// LFR for `self.function_id` — LFRs partition on the function actually
+    /// running, while `executions` partitions on the plan's trigger function,
+    /// so only the LFR source surfaces a downstream consumer's prior runs.
     async fn resolve_new<S: SeesProjectRows, M: AccessMode>(
         &self,
         conn: &mut DomainConnection<Apiserver, S, M>,
     ) -> Result<Vec<Option<ActiveLogicalTableDataVersionDB>>, TdError> {
-        let table_id = self.table_id;
-        let triggered_on = self.triggered_on;
-
-        let last_lfr = conn
-            .logical_runs()
-            .previous_for_function_at(self.function_id, triggered_on)
-            .await?;
+        let looked_up;
+        let last_lfr = match self.previous_run {
+            PreviousRun::Lookup => {
+                looked_up = conn
+                    .logical_runs()
+                    .previous_for_function_at(self.function_id, self.triggered_on)
+                    .await?;
+                looked_up.as_ref()
+            }
+            PreviousRun::Known(last) => last,
+        };
 
         let last_logical = match last_lfr {
-            Some(last) => {
-                conn.timeline()
-                    .at(&last.triggered_on, table_id)
-                    .fetch_optional::<ActiveLogicalTableDataVersionDB>(&Versions::None)
-                    .await?
-            }
+            Some(last) => self.newest_given(conn, last).await?,
             None => None,
         };
 
-        let resolved = match last_logical {
-            Some(boundary) => {
-                // Strictly newer than the boundary: range from one-newer to Head(0).
-                let boundary_offset = self.fixed_to_head_offset(conn, &boundary.id).await?;
-                let boundary_pos = match boundary_offset {
-                    Version::Head(k) => -k as usize,
-                    _ => unreachable!(),
-                };
-                if boundary_pos == 0 {
-                    Vec::new()
-                } else {
-                    conn.timeline()
-                        .at(triggered_on, table_id)
-                        .fetch_all::<ActiveLogicalTableDataVersionDB>(&Versions::Range(
-                            Version::Head(-((boundary_pos - 1) as isize)),
-                            Version::Head(0),
-                        ))
-                        .await?
-                        .into_iter()
-                        .map(Some)
-                        .collect::<Vec<_>>()
-                }
-            }
-            None => conn
-                .timeline()
-                .at(triggered_on, table_id)
-                .fetch_all::<ActiveLogicalTableDataVersionDB>(&Versions::Range(
-                    Version::Initial(0),
-                    Version::Head(0),
-                ))
-                .await?
-                .into_iter()
-                .map(Some)
-                .collect(),
+        let after = last_logical
+            .as_ref()
+            .map(|boundary| (&boundary.triggered_on, &boundary.id));
+        Ok(self
+            .timeline(conn)
+            .fetch_since::<ActiveLogicalTableDataVersionDB>(after)
+            .await?
+            .into_iter()
+            .map(Some)
+            .collect())
+    }
+
+    fn timeline<'c, S: SeesProjectRows, M: AccessMode>(
+        &self,
+        conn: &'c mut DomainConnection<Apiserver, S, M>,
+    ) -> DataVersion<
+        'a,
+        &'c mut DomainConnection<Apiserver, S, M>,
+        AtTime,
+        TableId,
+        Without<'a, ExecutionId>,
+    > {
+        conn.timeline()
+            .at(self.triggered_on, self.table_id)
+            .without(self.before_execution)
+    }
+
+    async fn newest_given<S: SeesProjectRows, M: AccessMode>(
+        &self,
+        conn: &mut DomainConnection<Apiserver, S, M>,
+        last: &LogicalFunctionRunDB,
+    ) -> Result<Option<ActiveLogicalTableDataVersionDB>, TdError> {
+        let mut recent: Vec<ActiveLogicalTableDataVersionDB> = conn
+            .timeline()
+            .at(&last.triggered_on, self.table_id)
+            .fetch_all(&Versions::Range(Version::Head(-1), Version::Head(0)))
+            .await?;
+        let Some(newest) = recent.pop() else {
+            return Ok(None);
         };
-        Ok(resolved)
+        if newest.execution_id != last.execution_id {
+            return Ok(Some(newest));
+        }
+        let pinned = conn
+            .fetch_all::<LogicalFunctionRunInputDB>(and!(&last.id, &newest.id))
+            .await?;
+        if pinned
+            .iter()
+            .any(|input| input.requirement_dependency_pos.is_some())
+        {
+            return Ok(Some(newest));
+        }
+        Ok(recent.pop())
     }
 }
 

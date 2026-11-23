@@ -169,8 +169,8 @@ impl<V> GraphEdge<V> {
 
     /// True for `Dependency` edges marked `self_dependency` (a function
     /// depending on its own output table). Self-dep semantics: the consumer
-    /// reads the *previous* version, not the current one — V2 plan-build
-    /// shifts `Versions` by -1 before resolving, mirroring V1's resolver.
+    /// reads the table as it was before its plan writes it — plan-build
+    /// resolves the edge without the plan's own version.
     pub fn is_self_dependency(&self) -> bool {
         match self {
             GraphEdge::Dependency { dependency, .. } => *dependency.self_dependency,

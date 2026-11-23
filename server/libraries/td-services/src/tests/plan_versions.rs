@@ -16,10 +16,9 @@ use td_database::domain::DomainPools;
 use td_database::pool::TdPool;
 use td_database::pool::scoped::ScopedExt as _;
 use td_error::TdError;
-use td_execution::ExecutionPlan;
-use td_execution::VersionResolver;
 use td_execution::graph::TopologyGraph;
 use td_execution::topology::ProjectTopology;
+use td_execution::{ExecutionPlan, VersionResolver};
 use td_objects::and;
 use td_objects::dxo::collection::CollectionParam;
 use td_objects::dxo::crudl::RequestContext;
@@ -27,15 +26,16 @@ use td_objects::dxo::execution::{ExecutionDB, ExecutionRequest};
 use td_objects::dxo::function::{FunctionParam, FunctionRegister};
 use td_objects::dxo::graph::{GraphDependency, GraphEdge, GraphNode, TableNode};
 use td_objects::dxo::logical::{
-    LogicalFunctionRunDB, LogicalFunctionRunInputDB, LogicalFunctionRunInsertDB,
-    LogicalTableDataVersionDB,
+    LogicalFunctionRunDB, LogicalFunctionRunInputDB, LogicalFunctionRunInputInsertDB,
+    LogicalFunctionRunInsertDB, LogicalTableDataVersionDB,
 };
 use td_objects::dxo::table::TableDB;
 use td_objects::dxo::transaction::{TransactionDB, TransactionParam};
 use td_objects::types::basic::{
     AccessTokenId, AtTime, CollectionIdName, CollectionName, DependencyPos, ExecutionId,
-    FunctionIdName, LogicalFunctionRunId, LogicalFunctionRunStatus, LogicalTableDataVersionId,
-    OverrideDisabledTrigger, ProjectId, SelfDependency, SkipIfRunning, TableName, Trigger, UserId,
+    FunctionIdName, InputIdx, LogicalFunctionRunId, LogicalFunctionRunInputId,
+    LogicalFunctionRunStatus, LogicalTableDataVersionId, OverrideDisabledTrigger, ProjectId,
+    SelfDependency, SkipIfRunning, TableName, Trigger, UserId, VersionPos,
 };
 use td_objects::types::composed::TableDependencyDto;
 use td_objects::types::table_ref::Versions;
@@ -100,21 +100,40 @@ async fn test_new_versions_resolve_per_reading_function(db: TdPool) -> Result<()
         .await?
         .remove(0);
     let run_1_execution: ExecutionDB = db.scoped(p.project_id).fetch_one(&run_1).await?;
+    let first_run_1 = LogicalFunctionRunInsertDB {
+        id: LogicalFunctionRunId::new(),
+        collection_id: collection.collection_id,
+        execution_id: run_1.clone(),
+        transaction_id: run_1_transaction.id.clone(),
+        function_id: first.function_id,
+        function_version_id: first.base.id,
+        trigger: Trigger::Dependency,
+        triggered_on: run_1_execution.triggered_on,
+        triggered_by_id: UserId::admin(),
+        status: LogicalFunctionRunStatus::Committed,
+        group_id: collection.group_id,
+    };
     db.scoped(p.project_id)
-        .insert::<LogicalFunctionRunInsertDB>(&LogicalFunctionRunInsertDB {
-            id: LogicalFunctionRunId::new(),
-            collection_id: collection.collection_id,
-            execution_id: run_1.clone(),
-            transaction_id: run_1_transaction.id.clone(),
-            function_id: first.function_id,
-            function_version_id: first.base.id,
-            trigger: Trigger::Dependency,
-            triggered_on: run_1_execution.triggered_on,
-            triggered_by_id: UserId::admin(),
-            status: LogicalFunctionRunStatus::Committed,
-            group_id: collection.group_id,
-        })
+        .insert::<LogicalFunctionRunInsertDB>(&first_run_1)
         .await?;
+    let written: Vec<LogicalTableDataVersionDB> =
+        db.scoped(p.project_id).timeline().fetch_all(&run_1).await?;
+    for version in written {
+        db.scoped(p.project_id)
+            .insert(&LogicalFunctionRunInputInsertDB {
+                id: LogicalFunctionRunInputId::default(),
+                collection_id: collection.collection_id,
+                execution_id: run_1.clone(),
+                transaction_id: run_1_transaction.id.clone(),
+                logical_function_run_id: first_run_1.id.clone(),
+                requirement_logical_table_data_version_id: Some(version.base.id),
+                requirement_input_idx: Some(InputIdx::try_from(0)?),
+                requirement_dependency_pos: Some(DependencyPos::try_from(0)?),
+                requirement_version_pos: VersionPos::try_from(0)?,
+                requirement_table_version_id: None,
+            })
+            .await?;
+    }
 
     let pools =
         DbPool::<AcrossProjects>::new(DomainPools::of_apiserver(db.clone()), AcrossProjects);
@@ -162,7 +181,7 @@ async fn test_new_versions_resolve_per_reading_function(db: TdPool) -> Result<()
     let plan = ExecutionPlan::new(TopologyGraph { inner: graph }, &trigger)?;
 
     let execution: ExecutionDB = conn.fetch_one(&run_2).await?;
-    let resolved = resolve_execution_plan_versions(conn, &execution, &plan).await?;
+    let resolved = resolve_execution_plan_versions(conn, &execution, &plan, &[]).await?;
 
     let mut compared = Vec::new();
     for edge in resolved.inner.edge_indices() {

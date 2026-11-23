@@ -48,6 +48,8 @@ pub mod simple_permission;
 pub mod system;
 pub mod table;
 pub mod tag;
+#[cfg(feature = "test-utils")]
+pub mod test_flow;
 #[cfg(test)]
 mod tests;
 pub mod token;

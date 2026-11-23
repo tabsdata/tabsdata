@@ -254,11 +254,21 @@ impl<F, T, V> ExecutionPlan<F, T, V> {
             let Some(writer) = self.writer_in_plan(table) else {
                 continue;
             };
+            if writer == reader {
+                read_before_written.insert(edge.id());
+                continue;
+            }
+            if self
+                .inner
+                .edges_connecting(table, reader)
+                .any(|e| matches!(e.weight(), GraphEdge::Trigger { .. }))
+            {
+                continue;
+            }
             let downstream = downstream_of
                 .entry(writer)
                 .or_insert_with(|| Dfs::new(&run_order, writer).iter(&run_order).collect());
-            let written_before = writer != reader && downstream.contains(&reader);
-            if !written_before {
+            if !downstream.contains(&reader) {
                 read_before_written.insert(edge.id());
             }
         }
