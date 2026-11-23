@@ -293,7 +293,6 @@ pub fn restarted_service(view: &InstanceView) {
 pub fn initialized_service(settings: &InstanceSettings, with_hint: bool) {
     info!("Initialized tabsdata instance '{}'.", settings.name);
     info!("  - state........: {}", settings.state.as_str());
-    info!("  - version......: {}", version_cell(settings));
     if settings.provider == ClusterProvider::Kminus {
         match settings.loglevel {
             Some(loglevel) => info!("  - log level....: {}", loglevel.as_str()),
