@@ -8,4 +8,5 @@ mod consistency;
 mod lock_order;
 mod project_scoping;
 mod schema_consistency;
+mod status_codes;
 mod unique_keys;
