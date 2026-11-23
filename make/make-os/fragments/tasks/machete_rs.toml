@@ -13,8 +13,8 @@ script = [
     !include_files ./make/make-os/libraries/log.ds
 
     fn run_machete_rs
-        debug "🚀 machete --with-metadata"
-        exec --fail-on-error cargo machete --with-metadata
+        debug "🚀 cargo machete"
+        exec --fail-on-error cargo machete
     end
 
     on_ga = get_env TD_ON_GA
