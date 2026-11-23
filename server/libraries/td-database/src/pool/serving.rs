@@ -54,7 +54,7 @@ impl TdPool {
         Ok(Self {
             pool,
             acquire_timeout,
-            lock_ranks: SharedLockRanks::default(),
+            lock_ranks: Default::default(),
         })
     }
 

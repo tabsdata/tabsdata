@@ -10,8 +10,9 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-BUILD_PROFILE_HEADER = "X-Build-Profile"
-BUILD_TARGET_HEADER = "X-Build-Target"
+BUILD_FILE = "td-build.md"
+BUILD_PROFILE_FIELD = "Build-Profile"
+BUILD_TARGET_FIELD = "Build-Target"
 NO_BUILD_TARGET = "-"
 ASSEMBLY_PROFILE = "assembly"
 

@@ -17,8 +17,9 @@ from setuptools.command.editable_wheel import editable_wheel as _editable_wheel
 from setuptools.command.sdist import sdist as _sdist
 
 from tabsdatax.setup.common.config import (
-    BUILD_PROFILE_HEADER,
-    BUILD_TARGET_HEADER,
+    BUILD_FILE,
+    BUILD_PROFILE_FIELD,
+    BUILD_TARGET_FIELD,
     NO_BUILD_TARGET,
     get_build_profile,
     get_td_target,
@@ -32,24 +33,17 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-METADATA_FILE = "METADATA"
-HEADERS_SEPARATOR = "\n\n"
 
-
-def build_headers() -> list[str]:
+def build_fields() -> list[str]:
     return [
-        f"{BUILD_PROFILE_HEADER}: {get_build_profile()}",
-        f"{BUILD_TARGET_HEADER}: {get_td_target() or NO_BUILD_TARGET}",
+        f"{BUILD_PROFILE_FIELD}: {get_build_profile()}",
+        f"{BUILD_TARGET_FIELD}: {get_td_target() or NO_BUILD_TARGET}",
     ]
 
 
-def stamp_metadata(distinfo_folder: str) -> None:
-    metadata_path = Path(distinfo_folder) / METADATA_FILE
-    content = metadata_path.read_text(encoding="utf-8")
-    headers, separator, body = content.partition(HEADERS_SEPARATOR)
-    stamped = "\n".join([headers.rstrip("\n"), *build_headers()])
-    tail = f"{separator}{body}" if separator else "\n"
-    metadata_path.write_text(f"{stamped}{tail}", encoding="utf-8")
+def write_build_file(distinfo_folder: str) -> None:
+    content = "\n".join([*build_fields(), ""])
+    (Path(distinfo_folder) / BUILD_FILE).write_bytes(content.encode("utf-8"))
 
 
 def create_custom_bdist_egg_class() -> type[_bdist_egg]:
@@ -104,7 +98,7 @@ def create_custom_bdist_wheel_class(
 
         def write_wheelfile(self, wheelfile_base: str, *arguments, **keywords) -> None:
             super().write_wheelfile(wheelfile_base, *arguments, **keywords)
-            stamp_metadata(wheelfile_base)
+            write_build_file(wheelfile_base)
 
         def run(self) -> None:
             build_dir = os.path.join(

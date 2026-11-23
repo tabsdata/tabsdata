@@ -12,7 +12,11 @@ from email.parser import HeaderParser
 from pathlib import Path
 from types import ModuleType
 
-from tabsdatax.setup.common.config import ASSEMBLY_PROFILE, BUILD_PROFILE_HEADER
+from tabsdatax.setup.common.config import (
+    ASSEMBLY_PROFILE,
+    BUILD_FILE,
+    BUILD_PROFILE_FIELD,
+)
 
 
 # noinspection DuplicatedCode
@@ -41,7 +45,7 @@ DIST_PATTERNS = (
     "connectors.ee/python/*/target/python/dist/*.whl",
 )
 
-METADATA_SUFFIX = ".dist-info/METADATA"
+BUILD_FILE_SUFFIX = f".dist-info/{BUILD_FILE}"
 
 
 def mib(size: int) -> str:
@@ -57,13 +61,13 @@ def final_wheels(roots: list[Path]) -> list[Path]:
 
 
 def wheel_profile(archive: zipfile.ZipFile) -> str | None:
-    metadata_names = [
-        name for name in archive.namelist() if name.endswith(METADATA_SUFFIX)
+    build_names = [
+        name for name in archive.namelist() if name.endswith(BUILD_FILE_SUFFIX)
     ]
-    if not metadata_names:
+    if not build_names:
         return None
-    metadata = archive.read(metadata_names[0]).decode("utf-8")
-    return HeaderParser().parsestr(metadata).get(BUILD_PROFILE_HEADER)
+    build = archive.read(build_names[0]).decode("utf-8")
+    return HeaderParser().parsestr(build).get(BUILD_PROFILE_FIELD)
 
 
 def check_wheel(
@@ -137,7 +141,9 @@ def main() -> int:
         with zipfile.ZipFile(wheel) as archive:
             profile = wheel_profile(archive)
             if profile is None:
-                errors.append(f"wheel {wheel} carries no {BUILD_PROFILE_HEADER}")
+                errors.append(
+                    f"wheel {wheel} carries no {BUILD_PROFILE_FIELD} in {BUILD_FILE}"
+                )
                 logger.info(f"❌ {'unstamped':>10}  {wheel.name}")
             elif profile != ASSEMBLY_PROFILE:
                 skipped += 1
