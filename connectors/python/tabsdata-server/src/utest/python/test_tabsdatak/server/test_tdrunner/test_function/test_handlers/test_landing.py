@@ -651,7 +651,7 @@ def system_columns(names: list[str]) -> list[str]:
     return [name for name in names if name.startswith("$td.")]
 
 
-def connector_columns(names: list[str]) -> list[str]:
+def meta_columns(names: list[str]) -> list[str]:
     return [name for name in names if name.startswith("@td.")]
 
 
@@ -682,7 +682,7 @@ def test_a_remote_table_is_served_with_only_its_own_system_columns(tmp_path):
     assert system_columns(served.columns) == system_columns(local.columns)
     assert "$td.future.x" not in served.columns
     assert served["$td.id"].to_list() != remote["$td.id"].to_list()
-    assert connector_columns(served.columns) == ["@td.@page"]
+    assert meta_columns(served.columns) == ["@td.@page"]
     assert served["@td.@page"].to_list() == [3, 3]
     assert served["_remote_@td.@part"].to_list() == [7, 7]
     assert served["_remote_@td.new.y"].to_list() == [9, 9]
@@ -702,7 +702,7 @@ def test_a_remote_table_keeps_the_system_columns_it_has_when_creating_the_missin
     assert set(system_columns(local.columns)) <= set(served.columns)
     assert served["$td.id"].to_list() == remote["$td.id"].to_list()
     assert served["$td.future.x"].to_list() == ["f", "f"]
-    assert connector_columns(served.columns) == []
+    assert meta_columns(served.columns) == []
     assert served["_remote_@td.@part"].to_list() == [7, 7]
 
 

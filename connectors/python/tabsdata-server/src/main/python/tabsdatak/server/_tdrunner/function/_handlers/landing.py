@@ -32,8 +32,8 @@ from tabsdatak.spi import (
     SystemColumnsInception,
 )
 from tabsdatak.tableframe import TableFrame
-from tabsdatak.tableframe._engine.column.connector import add_connector_columns
 from tabsdatak.tableframe._engine.column.generator import IdxGenerator
+from tabsdatak.tableframe._engine.column.meta import add_meta_columns
 from tabsdatak.tableframe._engine.constant.emptiness import EMPTY_VERSION
 from tabsdatak.tableframe._engine.model.frame import DataVersion
 from tabsdatak.tableframe._engine.taxonomy.frame import CreationMode
@@ -195,7 +195,7 @@ class LandedInputs:
         inception: SystemColumnsInception = SystemColumnsInception.CREATE_ALL,
     ) -> pl.LazyFrame:
         return TableFrame._build(
-            add_connector_columns(frame, metadata),
+            add_meta_columns(frame, metadata),
             INCEPTION_MODES[inception],
             idx=self.idx(),
             version=self.version,

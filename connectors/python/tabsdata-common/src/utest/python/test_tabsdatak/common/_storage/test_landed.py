@@ -138,23 +138,23 @@ SPECIAL = pl.LazyFrame({
 })
 
 DROP_SYSTEM = DropColumnsRule(r"\$td\..*")
-DROP_CONNECTOR = DropColumnsRule(r"@td\..*")
+DROP_META = DropColumnsRule(r"@td\..*")
 DROP_ORIGIN = DropColumnsRule(r"@td\.origin\..*")
 DROP_PREFIXED = DropColumnsRule(r"_r_.*")
 DROP_NOTHING = DropColumnsRule("no column has this name")
 PREFIX_SYSTEM = PrefixColumnsRule(r"\$td\..*", "_s_")
-PREFIX_CONNECTOR = PrefixColumnsRule(r"@td\..*", "_r_")
+PREFIX_META = PrefixColumnsRule(r"@td\..*", "_r_")
 PREFIX_PREFIXED = PrefixColumnsRule(r"_r_.*", "_b_")
 PREFIX_ALL = PrefixColumnsRule(".*", "_x_")
 
 SHAPES = (
     DROP_SYSTEM,
-    DROP_CONNECTOR,
+    DROP_META,
     DROP_ORIGIN,
     DROP_PREFIXED,
     DROP_NOTHING,
     PREFIX_SYSTEM,
-    PREFIX_CONNECTOR,
+    PREFIX_META,
     PREFIX_PREFIXED,
     PREFIX_ALL,
 )
@@ -213,11 +213,11 @@ def test_a_frame_with_no_columns_rules_is_left_untouched():
     "rules, served",
     [
         (
-            (DROP_SYSTEM, PREFIX_CONNECTOR),
+            (DROP_SYSTEM, PREFIX_META),
             ["id", "name", "_r_@td.page", "_r_@td.origin.file", "nested"],
         ),
         (
-            (PREFIX_CONNECTOR, PREFIX_PREFIXED),
+            (PREFIX_META, PREFIX_PREFIXED),
             [
                 "id",
                 "name",
@@ -229,15 +229,15 @@ def test_a_frame_with_no_columns_rules_is_left_untouched():
             ],
         ),
         (
-            (PREFIX_CONNECTOR, DROP_PREFIXED),
+            (PREFIX_META, DROP_PREFIXED),
             ["id", "name", "$td.id", "$td.ver.x", "nested"],
         ),
         (
-            (DROP_CONNECTOR, PREFIX_CONNECTOR),
+            (DROP_META, PREFIX_META),
             ["id", "name", "$td.id", "$td.ver.x", "nested"],
         ),
         (
-            (DROP_ORIGIN, PREFIX_CONNECTOR, DROP_SYSTEM),
+            (DROP_ORIGIN, PREFIX_META, DROP_SYSTEM),
             ["id", "name", "_r_@td.page", "nested"],
         ),
         (
@@ -266,7 +266,7 @@ def test_a_frame_with_no_columns_rules_is_left_untouched():
         ),
     ],
     ids=[
-        "drop system, prefix connector",
+        "drop system, prefix meta",
         "prefix twice",
         "prefix then drop the prefixed",
         "drop then prefix the dropped",
@@ -304,7 +304,7 @@ def test_columns_rules_keep_the_types_and_values_of_the_columns():
         "escaped dot",
         "escaped plus",
         "system prefix",
-        "connector prefix",
+        "meta prefix",
         "flags",
     ],
 )
@@ -314,12 +314,12 @@ def test_a_columns_rule_matches_the_whole_name_as_written(rule, served):
 
 def test_a_rename_onto_an_existing_column_is_refused():
     with pytest.raises(ColumnsRuleError, match="_r_@td.page"):
-        apply_columns_rules(COLLIDING, (PREFIX_CONNECTOR,))
+        apply_columns_rules(COLLIDING, (PREFIX_META,))
 
 
 def test_a_rename_onto_a_column_a_later_rule_drops_is_still_refused():
     with pytest.raises(ColumnsRuleError):
-        apply_columns_rules(COLLIDING, (PREFIX_CONNECTOR, DROP_PREFIXED))
+        apply_columns_rules(COLLIDING, (PREFIX_META, DROP_PREFIXED))
 
 
 def test_columns_rules_add_a_single_step_to_the_plan():
