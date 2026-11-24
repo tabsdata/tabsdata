@@ -2,46 +2,52 @@
 # Copyright 2026 Tabsdata Inc.
 #
 
-apiVersion: batch/v1
-kind: Job
+apiVersion: apps/v1
+kind: Deployment
 metadata:
-  name: td-connection-probe
+  name: srv-explorer
   namespace: ${{system:tdk_namespace_name}}
   annotations:
-    tabsdata.com/description: "Tabsdata connection probe"
+    tabsdata.com/description: "Tabsdata connection explorer (connection checks and samples, and the schema sweep)"
     kubernetes.io/change-cause: ""
   labels:
     app.kubernetes.io/name: tabsdata
     app.kubernetes.io/instance: tabsdata
     app.kubernetes.io/version: "${{system:tdk_tabsdata_version}}"
-    app.kubernetes.io/component: connection-probe
+    app.kubernetes.io/component: connection-explorer
     app.kubernetes.io/part-of: tabsdata
     app.kubernetes.io/managed-by: tdkserver
-    tabsdata.com/tier: ephemeral
-    tabsdata.com/worker: connection-probe
+    tabsdata.com/tier: regular
 spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: 330
-  ttlSecondsAfterFinished: 600
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tabsdata
+      app.kubernetes.io/instance: tabsdata
+      app.kubernetes.io/component: connection-explorer
   template:
     metadata:
+      annotations:
+        tabsdata.com/secret-delivery: file
       labels:
         app.kubernetes.io/name: tabsdata
         app.kubernetes.io/instance: tabsdata
         app.kubernetes.io/version: "${{system:tdk_tabsdata_version}}"
-        app.kubernetes.io/component: connection-probe
+        app.kubernetes.io/component: connection-explorer
         app.kubernetes.io/part-of: tabsdata
         app.kubernetes.io/managed-by: tdkserver
-        tabsdata.com/tier: ephemeral
-        tabsdata.com/worker: connection-probe
+        tabsdata.com/tier: regular
     spec:
-      restartPolicy: Never
+      restartPolicy: Always
       serviceAccountName: default
       automountServiceAccountToken: false
+      enableServiceLinks: false
       terminationGracePeriodSeconds: 60
       dnsPolicy: ClusterFirst
       securityContext:
-        fsGroup: 10400
+        fsGroup: 10500
         seccompProfile:
           type: RuntimeDefault
       initContainers:
@@ -54,8 +60,6 @@ spec:
             set -eu
             curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
                --output /tabsdata/certs/ca-mozilla.pem https://curl.se/ca/cacert.pem
-            curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
-               --output /tabsdata/certs/ca-aws.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -71,8 +75,6 @@ spec:
             - $(CONTAINER_ROOT)/tabsdata/assets/venvloader.sh
             - --output
             - ${{system:tdk_runtimes_root}}
-            - --image
-            - tdvenvs-${{system:tdk_cluster_name}}-${{system:tdk_namespace_name}}.tar.zst
             - --venv
             - fn
             - --storage-config
@@ -99,41 +101,54 @@ spec:
               readOnly: true
             - name: runtimes
               mountPath: /tabsdata/runtimes
+            - name: storage
+              mountPath: /tabsdata/repository/storage
       containers:
-        - name: 1000-probe
+        - name: 1000-explorer
           image: ubuntu:24.04
           imagePullPolicy: IfNotPresent
-          command: ["${{system:tdk_pyenv_fn_root}}/bin/td-probe-connection"]
+          command: ["${{system:tdk_pyenv_fn_root}}/bin/td-connection-explorer"]
           args:
-            - --shared-folder
-            - $(CONTAINER_ROOT)/tabsdata/shared
-            - --work-folder
-            - $(CONTAINER_ROOT)/tabsdata/work
+            - --listen-address
+            - 0.0.0.0
+            - --listen-port
+            - "${{system:tdk_explorer_private_port}}"
+            - --service-token
+            - env:TD_EXPLORER_TOKEN
+            - --apiserver-url
+            - "http://net-apiserver.${{system:tdk_namespace_name}}.svc.cluster.local:${{system:tdk_apiserver_private_port}}"
             - --logging-configuration
             - $(CONTAINER_ROOT)/tabsdata/config/tabsdata.log.py.yaml
-            - --liveness
-            - $(CONTAINER_ROOT)/tabsdata/liveness/liveness
-            - --responder-url
-            - env:SECRET__TD_RESPONDER_URL
-            - --responder-method
-            - env:SECRET__TD_RESPONDER_METHOD
-            - --responder-authorization
-            - env:SECRET__TD_RESPONDER_AUTHORIZATION
-            - --journal-file
-            - $(CONTAINER_ROOT)/tabsdata/shared/journal/journal.yaml
-            - --connection-file
-            - $(CONTAINER_ROOT)/tabsdata/connection/connection.yaml
-            - --request
-            - $(CONTAINER_ROOT)/tabsdata/probe/request.json
+          ports:
+            - name: private-http
+              containerPort: ${{system:tdk_explorer_private_port}}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: private-http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: private-http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 3
           securityContext:
             runAsNonRoot: true
-            runAsUser: 10400
-            runAsGroup: 10400
+            runAsUser: 10500
+            runAsGroup: 10500
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           env:
+            - name: TD_EXPLORER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: EXPLORER_TOKEN
+                  name: td-app-apiserver-secret-config-apiserver.service.yaml
             - name: CONTAINER_ROOT
               value: ""
             - name: HOME
@@ -156,31 +171,16 @@ spec:
               value: "${{system:tdk_pyenv_fn_root}}/${{system:tdk_pyenv_scripts_folder}}"
             - name: TD_AFTER_PATH
               value: ""
-          envFrom:
-            - secretRef:
-                name: ${{system:tdk_connection_secret_name}}
           volumeMounts:
             - name: certs
               mountPath: /tabsdata/certs
               readOnly: true
-            - name: config-probe
+            - name: config
               mountPath: /tabsdata/config
               readOnly: true
-            - name: connection
-              mountPath: /tabsdata/connection
-              readOnly: true
-            - name: probe-request
-              mountPath: /tabsdata/probe
-              readOnly: true
-            - name: liveness
-              mountPath: /tabsdata/liveness
             - name: runtimes
               mountPath: /tabsdata/runtimes
               readOnly: true
-            - name: shared
-              mountPath: /tabsdata/shared
-            - name: work
-              mountPath: /tabsdata/work
             - name: tmp
               mountPath: /tmp
       volumes:
@@ -206,7 +206,7 @@ spec:
                   name: td-app-tabsdata-requirements-asset-tabsdata-requirements.txt
         - name: certs
           emptyDir: {}
-        - name: config-probe
+        - name: config
           projected:
             sources:
               - configMap:
@@ -218,30 +218,12 @@ spec:
             sources:
               - configMap:
                   name: td-app-apiserver-config-apiserver.storage.yaml
-        - name: connection
-          projected:
-            sources:
-              - configMap:
-                  name: ${{system:tdk_connection_configmap_name}}
-                  items:
-                    - key: connection.yaml
-                      path: connection.yaml
-        - name: liveness
-          emptyDir: {}
-        - name: probe-request
-          projected:
-            sources:
-              - configMap:
-                  name: ${{system:tdk_probe_request_configmap_name}}
-                  items:
-                    - key: request.json
-                      path: request.json
         - name: runtimes
           emptyDir: {}
-        - name: shared
-          emptyDir: {}
-        - name: work
-          emptyDir: {}
+        - name: storage
+          hostPath:
+            path: ${{system:tdk_storage_path}}
+            type: DirectoryOrCreate
         - name: tmp
           emptyDir:
             sizeLimit: 512Mi

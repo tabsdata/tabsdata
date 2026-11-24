@@ -9,6 +9,8 @@ internal_addresses:
 - 127.0.0.1:${{system:tdk_apiserver_private_port}}
 - "[::1]:${{system:tdk_apiserver_private_port}}"
 advertised_internal_host: 127.0.0.1
+explorer_addresses:
+- 127.0.0.1:${{system:tdk_explorer_private_port}}
 password:
   algorithm: argon2id
   version: 19
@@ -18,6 +20,7 @@ password:
 jwt:
   secret: ${{secretAuto:jwt_signing_key}}
   access_token_expiration: 3600
+explorer_token: ${{secretAuto:explorer_service_token?}}
 request_timeout: 60
 check_frequency: 60
 stuck_requested_timeout: 1800

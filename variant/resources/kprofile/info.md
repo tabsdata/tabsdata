@@ -70,6 +70,27 @@ configs/dbmanager.database.yaml:
       entry administers the database its component names. Only td_dbmanager
       reads it.
 
+configs/apiserver.service.yaml:
+  explorer_addresses:
+    help: >
+      Where the apiserver calls the connection explorer (the srv-explorer
+      deployment) to check connections and sample their rows. The explorer
+      reads connection schemas on its own sweep, asking the apiserver's
+      private listener for the next connection due and posting back what it
+      read. Without it, or without explorer_token, none of these is
+      available.
+  explorer_token:
+    help: >
+      The token shared by the apiserver and the connection explorer, generated
+      when the instance is created. It authenticates both directions: the
+      apiserver presents it when it calls the explorer for checks and samples,
+      and the explorer presents it to the apiserver on its schema sweep.
+      Without it, or without explorer_addresses, none of these is available.
+      The explorer container is given this one key of the apiserver's secret
+      and no other secret (its venvloader init container gets the storage
+      secret): each call and each connection its sweep receives carries the
+      secrets of that connection only.
+
 pods/apiserver_kminus.yaml:
   spec.volumes.resources:
     help: >
