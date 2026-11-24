@@ -202,6 +202,211 @@ configs:
           from:
             file: dbmanager.database.yaml
             leaf: database_server.postgres.ssl_root_cert
+  apiserver.service.yaml:
+    apiserver.service_aks.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: advertised_internal_host
+          sibling: explorer_addresses
+          placement: after
+          value:
+            - net-explorer.${{system:tdk_namespace_name}}.svc.cluster.local:${{system:tdk_explorer_private_port}}
+        - op: insert-sibling-if-existing
+          leaf: jwt
+          sibling: explorer_token
+          placement: after
+          value: ${{secretAuto:explorer_service_token?}}
+    apiserver.service_docker.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: advertised_internal_host
+          sibling: explorer_addresses
+          placement: after
+          value:
+            - net-explorer.${{system:tdk_namespace_name}}.svc.cluster.local:${{system:tdk_explorer_private_port}}
+        - op: insert-sibling-if-existing
+          leaf: jwt
+          sibling: explorer_token
+          placement: after
+          value: ${{secretAuto:explorer_service_token?}}
+    apiserver.service_eks.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: advertised_internal_host
+          sibling: explorer_addresses
+          placement: after
+          value:
+            - net-explorer.${{system:tdk_namespace_name}}.svc.cluster.local:${{system:tdk_explorer_private_port}}
+        - op: insert-sibling-if-existing
+          leaf: jwt
+          sibling: explorer_token
+          placement: after
+          value: ${{secretAuto:explorer_service_token?}}
+    apiserver.service_fargate.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: advertised_internal_host
+          sibling: explorer_addresses
+          placement: after
+          value:
+            - net-explorer.${{system:tdk_namespace_name}}.svc.cluster.local:${{system:tdk_explorer_private_port}}
+        - op: insert-sibling-if-existing
+          leaf: jwt
+          sibling: explorer_token
+          placement: after
+          value: ${{secretAuto:explorer_service_token?}}
+    apiserver.service_gke.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: advertised_internal_host
+          sibling: explorer_addresses
+          placement: after
+          value:
+            - net-explorer.${{system:tdk_namespace_name}}.svc.cluster.local:${{system:tdk_explorer_private_port}}
+        - op: insert-sibling-if-existing
+          leaf: jwt
+          sibling: explorer_token
+          placement: after
+          value: ${{secretAuto:explorer_service_token?}}
+    apiserver.service_kminus.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: advertised_internal_host
+          sibling: explorer_addresses
+          placement: after
+          value:
+            - 127.0.0.1:${{system:tdk_explorer_private_port}}
+        - op: insert-sibling-if-existing
+          leaf: jwt
+          sibling: explorer_token
+          placement: after
+          value: ${{secretAuto:explorer_service_token?}}
+  tabsdata.yaml:
+    tabsdata_aks.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: pods.service.apiserver
+          sibling: connection-explorer
+          placement: after
+          value:
+            resources:
+              cpu: '0.5'
+              memory: 2Gi
+              disk: 2Gi
+              limits:
+                memory: 4Gi
+            placement:
+              selectors:
+                role: tabsdata-services
+              tolerations: []
+        - op: remove-leaf-if
+          leaf: pods.probe
+    tabsdata_docker.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: pods.service.apiserver
+          sibling: connection-explorer
+          placement: after
+          value:
+            resources:
+              cpu: '0.5'
+              memory: 2Gi
+              disk: 2Gi
+              limits:
+                memory: 4Gi
+            placement:
+              selectors: {}
+              tolerations: []
+        - op: remove-leaf-if
+          leaf: pods.probe
+    tabsdata_eks.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: pods.service.apiserver
+          sibling: connection-explorer
+          placement: after
+          value:
+            resources:
+              cpu: '0.5'
+              memory: 2Gi
+              disk: 2Gi
+              limits:
+                memory: 4Gi
+            placement:
+              selectors: {}
+              tolerations: []
+        - op: remove-leaf-if
+          leaf: pods.probe
+    tabsdata_fargate.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: pods.service.apiserver
+          sibling: connection-explorer
+          placement: after
+          value:
+            resources:
+              cpu: '0.5'
+              memory: 2Gi
+              disk: 2Gi
+              limits:
+                memory: 4Gi
+            placement:
+              selectors: {}
+              tolerations: []
+        - op: remove-leaf-if
+          leaf: pods.probe
+    tabsdata_gke.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: pods.service.apiserver
+          sibling: connection-explorer
+          placement: after
+          value:
+            resources:
+              cpu: '0.5'
+              memory: 2Gi
+              disk: 2Gi
+              limits:
+                memory: 4Gi
+            placement:
+              selectors:
+                role: tabsdata-services
+              tolerations: []
+        - op: remove-leaf-if
+          leaf: pods.probe
+    tabsdata_kminus.yaml:
+      action: modify
+      changes:
+        - op: insert-sibling-if-existing
+          leaf: pods.service.apiserver
+          sibling: connection-explorer
+          placement: after
+          value:
+            resources:
+              cpu: '0.5'
+              memory: 2Gi
+              disk: 2Gi
+              limits:
+                memory: 4Gi
+            placement:
+              selectors: {}
+              tolerations:
+                - key: virtual-kubelet.io/provider
+                  operator: Exists
+                  effect: NoSchedule
+        - op: remove-leaf-if
+          leaf: pods.probe
 pods:
   apiserver.yaml:
     apiserver_aks.yaml:
@@ -216,6 +421,43 @@ pods:
       action: replace
     apiserver_kminus.yaml:
       action: replace
+  connection-explorer-endpoint.yaml:
+    connection-explorer-endpoint_aks.yaml:
+      action: create
+    connection-explorer-endpoint_docker.yaml:
+      action: create
+    connection-explorer-endpoint_eks.yaml:
+      action: create
+    connection-explorer-endpoint_fargate.yaml:
+      action: create
+    connection-explorer-endpoint_gke.yaml:
+      action: create
+  connection-explorer.yaml:
+    connection-explorer_aks.yaml:
+      action: create
+    connection-explorer_docker.yaml:
+      action: create
+    connection-explorer_eks.yaml:
+      action: create
+    connection-explorer_fargate.yaml:
+      action: create
+    connection-explorer_gke.yaml:
+      action: create
+    connection-explorer_kminus.yaml:
+      action: create
+  connection-probe.yaml:
+    connection-probe_aks.yaml:
+      action: delete
+    connection-probe_docker.yaml:
+      action: delete
+    connection-probe_eks.yaml:
+      action: delete
+    connection-probe_fargate.yaml:
+      action: delete
+    connection-probe_gke.yaml:
+      action: delete
+    connection-probe_kminus.yaml:
+      action: delete
   tdmanager.yaml:
     tdmanager_aks.yaml:
       action: replace
