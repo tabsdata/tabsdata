@@ -106,3 +106,11 @@ def merge_column_key(name: str) -> str:
 DATABRICKS_DISTINCT_TABLES_VALIDATION = distinct_names_validate(
     _DATABRICKS_FQN_DEF, str.lower, fold_quoted=True
 )
+
+
+def quote_identifier(name: str) -> str:
+    """``name`` as one backtick-quoted identifier, whatever it holds. Unlike
+    ``fqn``, it never passes a name already wrapped in backticks through
+    unescaped. Databricks resolves a quoted name as it resolves a bare one: the
+    backticks do not make it case-sensitive."""
+    return "`" + name.replace("`", "``") + "`"

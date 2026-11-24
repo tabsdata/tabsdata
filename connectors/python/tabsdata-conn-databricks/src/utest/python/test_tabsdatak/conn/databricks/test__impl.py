@@ -1310,3 +1310,7 @@ def test_replace_never_drops_or_recreates_the_table(monkeypatch, tmp_path):
         assert not any(
             s.startswith(("DROP", "CREATE OR REPLACE")) for s in cursor.log
         ), evolution
+
+
+def test_columns_from_the_data_are_quoted_even_when_wrapped_in_backticks():
+    assert _impl._quote_columns(["`a` INT, `b`", "c"]) == "```a`` INT, ``b```, `c`"

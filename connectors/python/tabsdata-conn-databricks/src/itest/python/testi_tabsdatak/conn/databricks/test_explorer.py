@@ -4,8 +4,11 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 from databricks.sdk.errors import DatabricksError
+from databricks.sql.exc import ServerOperationError
 from tabsdatax.itest.fixture.backends.databricks import (
     DatabricksDomain,
     databricks_domain,
@@ -148,3 +151,19 @@ def test_data_respects_limit(
 
     rows = explorer.data(conn, employees, limit=2)
     assert len(rows) == 2
+
+
+@databricks_domain("databricks_employees_xs")
+def test_data_never_runs_sql_carried_by_a_name(
+    domain_databricks_employees_xs: DatabricksDomain,
+):
+    conn = src_conn(domain_databricks_employees_xs)
+    explorer = DatabricksConnectionExplorer()
+    departments = _entity_by_table(explorer.metadata(conn), DEPARTMENTS)
+    entity = dataclasses.replace(
+        departments,
+        table=f"{DEPARTMENTS}` WHERE 1 = 0 UNION ALL SELECT 'x', 'injected' --",
+    )
+
+    with pytest.raises(ServerOperationError, match="TABLE_OR_VIEW_NOT_FOUND"):
+        explorer.data(conn, entity, limit=10)

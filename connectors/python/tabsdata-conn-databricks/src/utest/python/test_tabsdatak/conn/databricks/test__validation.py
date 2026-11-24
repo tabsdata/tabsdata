@@ -252,3 +252,17 @@ def test_merge_column_key_treats_quoted_and_bare_as_one_column():
 
 def test_merge_column_key_unescapes_a_doubled_backtick():
     assert _validation.merge_column_key("`we``ird`") == "we`ird"
+
+
+@pytest.mark.parametrize(
+    ("name", "quoted"),
+    [
+        ("departments", "`departments`"),
+        ("dep`artments", "`dep``artments`"),
+        ("`departments`", "```departments```"),
+        ("a.b c", "`a.b c`"),
+        ("`a` INT, `b`", "```a`` INT, ``b```"),
+    ],
+)
+def test_quote_identifier_doubles_every_backtick(name, quoted):
+    assert _validation.quote_identifier(name) == quoted

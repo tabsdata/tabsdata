@@ -40,7 +40,7 @@ from tenacity import (
     wait_fixed,
 )
 
-from tabsdatak.conn.common._validation import complete_levels, fqn, unfqn
+from tabsdatak.conn.common._validation import complete_levels, unfqn
 
 # noinspection PyProtectedMember
 from tabsdatak.conn.common.sql._merge._driver import merge_batch
@@ -58,7 +58,7 @@ from tabsdatak.conn.common.sql.cdc.constants import (
 from tabsdatak.conn.common.types import _convert
 from tabsdatak.conn.databricks import DatabricksDestConn, DatabricksSrcConn, MergeCfg
 from tabsdatak.conn.databricks._merge import DatabricksMergeDialect
-from tabsdatak.conn.databricks._validation import _DATABRICKS_FQN_DEF
+from tabsdatak.conn.databricks._validation import _DATABRICKS_FQN_DEF, quote_identifier
 from tabsdatak.spi import DestContext
 
 # Conn helpers operate on both Src and Dest variants.
@@ -586,10 +586,10 @@ def _fq_for_sql(fq_table: str) -> str:
 
     Accepts a bare dotted name (output of :func:`_fully_qualify_table`)
     OR a name whose parts are already backtick-quoted -- a single
-    ``unfqn`` -> ``fqn`` round-trip strips any pre-existing quotes so
+    ``unfqn`` -> :func:`quote_identifier` round-trip strips any pre-existing quotes so
     the result never double-quotes.
     """
-    return fqn(_bare_parts(fq_table), _DATABRICKS_FQN_DEF)
+    return ".".join(quote_identifier(part) for part in _bare_parts(fq_table))
 
 
 def _bare_parts(fq_table: str) -> list[str]:
@@ -702,7 +702,7 @@ def _temp_table_name(fq_table: str) -> str:
     """
     parts = _bare_parts(fq_table)
     parts[-1] = f"{parts[-1]}_{uuid.uuid4().hex[:8]}"
-    return fqn(parts, _DATABRICKS_FQN_DEF)
+    return ".".join(quote_identifier(part) for part in parts)
 
 
 def _create_scratch_table(
@@ -768,18 +768,8 @@ def _volume_schema_projection(exclude: Collection[str] = ()) -> str:
     return f"* EXCEPT ({_quote_columns(exclude)})"
 
 
-def _quote_column(name: str) -> str:
-    """A column reference, backtick-quoted.
-
-    Safe unconditionally: quoting is the only way to spell a name that is not a
-    legal bare identifier, and Databricks resolves a quoted name the same way it
-    resolves a bare one -- the backticks do not make it case-sensitive.
-    """
-    return fqn([name], _DATABRICKS_FQN_DEF)
-
-
 def _quote_columns(names: Collection[str]) -> str:
-    return ", ".join(_quote_column(name) for name in names)
+    return ", ".join(quote_identifier(name) for name in names)
 
 
 # --- Watermark ------------------------------------------------------
@@ -822,7 +812,7 @@ def has_watermark_column(cursor, fq_table: str, column: str) -> bool:
     """
     catalog, schema, table = _bare_parts(fq_table)
     cursor.execute(
-        f"SELECT COUNT(*) FROM {fqn([catalog], _DATABRICKS_FQN_DEF)}"
+        f"SELECT COUNT(*) FROM {quote_identifier(catalog)}"
         f".information_schema.columns"
         f" WHERE table_schema = {string_literal(schema.lower())}"
         f" AND table_name = {string_literal(table.lower())}"
@@ -846,7 +836,7 @@ def check_watermark_column(
         return False
     cursor.execute(
         f"SELECT COUNT(*) > 0 FROM {sql_fq}"
-        f" WHERE {_quote_column(column)} = {string_literal(transaction_id)}"
+        f" WHERE {quote_identifier(column)} = {string_literal(transaction_id)}"
     )
     row = cursor.fetchone()
     return bool(row and row[0])
@@ -867,7 +857,8 @@ def ensure_watermark_column(cursor, fq_table: str, sql_fq: str, column: str) -> 
         return False
     logger.debug("Adding watermark column %s to %s", column, sql_fq)
     cursor.execute(
-        f"ALTER TABLE {sql_fq} ADD COLUMNS ({_quote_column(column)} {WATERMARK_TYPE})"
+        f"ALTER TABLE {sql_fq}"
+        f" ADD COLUMNS ({quote_identifier(column)} {WATERMARK_TYPE})"
     )
     return True
 
@@ -1074,9 +1065,9 @@ def copy_into_table(
         casts = _hold_to_strict(cursor, sql_fq, file_in_volume, footer)
         if casts:
             projection = ", ".join(
-                f"CAST({_quote_column(name)} AS {type_}) AS {_quote_column(name)}"
+                f"CAST({quote_identifier(name)} AS {type_}) AS {quote_identifier(name)}"
                 if type_
-                else _quote_column(name)
+                else quote_identifier(name)
                 for name, type_ in casts.items()
             )
             copy_stmt = copy_stmt.replace(

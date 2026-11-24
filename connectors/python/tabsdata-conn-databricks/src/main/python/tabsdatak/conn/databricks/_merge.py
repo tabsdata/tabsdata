@@ -35,6 +35,7 @@ from tabsdatak.conn.common.sql._schema.evolution import evolve_with_iceberg
 # noinspection PyProtectedMember
 from tabsdatak.conn.common.sql._schema.policy import UPDATE, SchemaEvolution
 from tabsdatak.conn.databricks import _types
+from tabsdatak.conn.databricks._validation import quote_identifier
 from tabsdatak.conn.databricks.error import DatabricksErrorCode
 
 if TYPE_CHECKING:
@@ -117,10 +118,7 @@ class DatabricksMergeDialect(MergeDialect):
         return _ERRORS
 
     def quote_column(self, name: str) -> str:
-        # noinspection PyProtectedMember
-        from tabsdatak.conn.databricks._impl import _quote_column
-
-        return _quote_column(name)
+        return quote_identifier(name)
 
     def fold(self, name: str) -> str:
         """Databricks resolves identifiers case-insensitively, and backticks do

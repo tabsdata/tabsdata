@@ -22,6 +22,7 @@ from typing import ClassVar, TypeAlias
 from tabsdatak.conn.common._explorer import Column
 from tabsdatak.conn.common.sql._explorer import SQLConnMetaModel, SQLEntity
 from tabsdatak.conn.databricks import DatabricksDestConn, DatabricksSrcConn
+from tabsdatak.conn.databricks._validation import quote_identifier
 from tabsdatak.spi import ConnMetaModel, Entity, Explorer
 
 logger = logging.getLogger(__name__)
@@ -116,15 +117,13 @@ class DatabricksConnectionExplorer(Explorer):
         # neither is set); Unity Catalog metadata above needs none.
         client = _impl._build_workspace_client(conn)
         fqn = ".".join(
-            f"`{part}`"
+            quote_identifier(part)
             for part in (entity.database, entity.schema, entity.table)
             if part
         )
         connection = _impl._build_sql_connection(client, conn)
         try:
             with connection.cursor() as cursor:
-                # ``limit`` is coerced to int so it can't smuggle SQL; the
-                # identifiers come from our own Unity Catalog scan.
                 cursor.execute(f"SELECT * FROM {fqn} LIMIT {int(limit)}")
                 columns = [c[0] for c in cursor.description]
                 rows = cursor.fetchall() or []
