@@ -30,6 +30,7 @@ from tabsdatak.server._tdrunner.function._commons.error.command import (
     CommandErrorCode,
     InvalidOptionsError,
 )
+from tabsdatak.server._tdrunner.function._commons.document.journal import Journal
 from tabsdatak.server._tdrunner.function._commons.document.message.callback import CallbackRequest
 
 pytestmark = [pytest.mark.unit, pytest.mark.tabsdatak]
@@ -258,6 +259,21 @@ def test_a_destination_write_names_its_operation_only(monkeypatch):
     bodies = _posted(monkeypatch)
     Responder(_arguments()).destination_write()
     assert bodies == [{"op": "destination_write"}]
+
+
+def test_the_done_report_never_logs_the_output(monkeypatch, caplog, tmp_path):
+    _posted(monkeypatch)
+    journal_file = tmp_path / "journal.yaml"
+    Journal(start=1, end=2).save(journal_file)
+    arguments = CommandArguments(
+        liveness=tmp_path / "liveness",
+        responder_url="http://localhost/responder",
+        responder_method="POST",
+        responder_authorization="Bearer tok",
+        journal_file=journal_file,
+    )
+    Responder(arguments).done(output={"rows": [["SENTINEL-ROW-VALUE"]]})
+    assert "SENTINEL-ROW-VALUE" not in caplog.text
 
 
 def test_a_command_logs_the_query_engine_settings_in_effect(monkeypatch, caplog):
