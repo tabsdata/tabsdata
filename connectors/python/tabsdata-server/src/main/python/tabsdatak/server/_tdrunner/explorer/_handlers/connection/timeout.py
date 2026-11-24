@@ -4,19 +4,20 @@
 
 from __future__ import annotations
 
-import contextvars
 import threading
 from collections.abc import Callable
 from typing import Any
 
 
-class ProbeTimeout(Exception):
+class EntityTimeout(Exception):
     pass
 
 
-# The call runs on a daemon thread that is abandoned past the timeout: a driver
-# with no socket timeout of its own would otherwise hold the pod until its
-# deadline.
+# Set once a call outlives its timeout: its thread, and whatever the driver
+# holds, stays in this process, so the worker that ran it is retired.
+left_behind = threading.Event()
+
+
 def call_with_timeout(call: Callable[[], Any], timeout: float) -> Any:
     outcome: list[tuple[bool, Any]] = []
 
@@ -26,15 +27,12 @@ def call_with_timeout(call: Callable[[], Any], timeout: float) -> Any:
         except BaseException as error:  # noqa: BLE001 - raised again by the caller
             outcome.append((False, error))
 
-    worker = threading.Thread(
-        target=contextvars.copy_context().run,
-        args=(run,),
-        daemon=True,
-    )
+    worker = threading.Thread(target=run, daemon=True)
     worker.start()
     worker.join(timeout)
-    if worker.is_alive():
-        raise ProbeTimeout(f"exceeded {timeout:g}s")
+    if not outcome:
+        left_behind.set()
+        raise EntityTimeout(f"exceeded {timeout:g}s")
     succeeded, value = outcome[0]
     if not succeeded:
         raise value

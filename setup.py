@@ -190,7 +190,7 @@ LIBEXEC_COMMANDS_SOURCES: list[LibexecCommandsSource] = [
             "tabsdatak",
             "server",
             "_tdrunner",
-            "probe",
+            "explorer",
             "commands",
         ),
     ),

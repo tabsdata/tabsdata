@@ -5,11 +5,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import yaml
 
-from tabsdatak.common._json_serde import env_hydrate
+from tabsdatak.common._json_serde import KeyValue, env_hydrate, hydrate
 from tabsdatak.spi import Conn
 
 ENCODING = "utf-8"
@@ -40,3 +40,7 @@ class ConnectionDocument:
             return Conn.from_dict(cast(dict, env_hydrate(document)))
         except Exception as error:
             raise InvalidConnectionError(self.path, str(error)) from error
+
+
+def hydrated_connection(document: Any, secrets: list[KeyValue]) -> Conn:
+    return Conn.from_dict(cast(dict, hydrate(document, secrets)))

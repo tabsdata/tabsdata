@@ -7,10 +7,14 @@ from __future__ import annotations
 import pytest
 import yaml
 
+from tabsdatak.api import Secret
+from tabsdatak.common._error import CommonRuntimeException
+from tabsdatak.common._json_serde import KeyValue
 from tabsdatak.conn.localfile import LocalFileSrcConn
 from tabsdatak.server._tdrunner.function._commons.document.connection import (
     ConnectionDocument,
     InvalidConnectionError,
+    hydrated_connection,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.tabsdatak]
@@ -36,3 +40,21 @@ def test_a_connection_that_cannot_be_loaded_is_refused(tmp_path, text):
     with pytest.raises(InvalidConnectionError) as raised:
         ConnectionDocument(path).load()
     assert raised.value.path == path
+
+
+def test_a_connection_is_built_from_secrets_held_in_memory(tmp_path, monkeypatch):
+    monkeypatch.setenv("SECRET_CONN__BASE_PATH", str(tmp_path / "from-env"))
+    document = LocalFileSrcConn(base_path=Secret(str(tmp_path))).to_dict()
+    held = str(tmp_path / "held")
+    connection = hydrated_connection(
+        document, [KeyValue(key="SECRET_CONN__BASE_PATH", value=held)]
+    )
+    assert isinstance(connection, LocalFileSrcConn)
+    assert connection._base_path() == held
+
+
+def test_a_connection_missing_a_secret_held_in_memory_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv("SECRET_CONN__BASE_PATH", str(tmp_path))
+    document = LocalFileSrcConn(base_path=Secret(str(tmp_path))).to_dict()
+    with pytest.raises(CommonRuntimeException, match="SECRET_CONN__BASE_PATH"):
+        hydrated_connection(document, [])

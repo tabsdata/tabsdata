@@ -25,6 +25,7 @@ cryptography==50.0.2
 databricks-sdk==0.158.0
 databricks-sql-connector==4.8.0
 databricks-sqlalchemy==2.0.10
+fastapi==0.162.0
 fastavro==1.13.1
 fastparquet==2026.9.0
 filelock==3.32.7
@@ -92,4 +93,5 @@ urllib3==2.8.0
 uuid-v7==1.0.0
 uuid6==2025.0.1
 uv==0.13.6
+uvicorn==0.54.0
 zstandard==0.25.0
