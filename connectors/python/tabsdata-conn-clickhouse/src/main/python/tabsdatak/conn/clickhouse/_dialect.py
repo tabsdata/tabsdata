@@ -30,7 +30,7 @@ from tabsdatak.conn.clickhouse._results import BulkLoadResult
 
 # noinspection PyProtectedMember
 from tabsdatak.conn.clickhouse._statuses import BulkLoadStatus
-from tabsdatak.conn.clickhouse._validation import CLICKHOUSE_FQN_DEF, quote_column
+from tabsdatak.conn.clickhouse._validation import CLICKHOUSE_FQN_DEF, quote_identifier
 from tabsdatak.conn.clickhouse.error import ClickHouseErrorCode
 
 # noinspection PyProtectedMember
@@ -254,10 +254,11 @@ def clickhouse_fqn_parts(table_name: str, default_db: str) -> tuple[str, str]:
 
 def clickhouse_fqn(table_name: str, default_db: str) -> str:
     """Return the fully-qualified, backtick-escaped name for use in
-    SQL: ``` `<db>`.`<table>` ```. Embedded backticks are doubled.
+    SQL: ``` `<db>`.`<table>` ```. Embedded backticks are doubled and
+    backslashes escaped.
     """
     db, tbl = clickhouse_fqn_parts(table_name, default_db)
-    return fqn([db, tbl], CLICKHOUSE_FQN_DEF)
+    return f"{quote_identifier(db)}.{quote_identifier(tbl)}"
 
 
 # --- ClickHouse Dialect ------------------------------------------
@@ -359,7 +360,7 @@ class ClickHouseDialect(Dialect):
     ) -> None:
         col_defs = schema_to_clickhouse_columns(arrow_schema)
         columns = ",\n    ".join(
-            f"{quote_column(name)} {typ}" for name, typ in col_defs
+            f"{quote_identifier(name)} {typ}" for name, typ in col_defs
         )
         fq = self._fqn(table_name)
         ddl = (
@@ -519,7 +520,7 @@ class ClickHouseDialect(Dialect):
         own column.
         """
         fq = self._fqn(table_name)
-        named = ", ".join(fqn([column], CLICKHOUSE_FQN_DEF) for column in columns)
+        named = ", ".join(quote_identifier(column) for column in columns)
         partition_key = self._partition_key(table_name)
         for ref in staged_file_refs:
             table_fn = self._cloud_storage.clickhouse_table_function(ref)

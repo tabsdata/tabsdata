@@ -107,7 +107,7 @@ class ClickHouseStore(SqlStore):
 
     def quote(self, identifier: str) -> str:
         open_, close = DELIMITERS
-        return f"{open_}{identifier}{close}"
+        return f"{open_}{identifier.replace(close, close * 2)}{close}"
 
     def read_table(self, table: str) -> pl.DataFrame:
         result = self._client.query(f"SELECT * FROM {self._fqn(table)}")

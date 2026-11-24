@@ -14,7 +14,7 @@ from __future__ import annotations
 
 # noinspection PyProtectedMember
 # noinspection PyProtectedMember
-from tabsdatak.conn.clickhouse._validation import quote_column
+from tabsdatak.conn.clickhouse._validation import quote_identifier
 from tabsdatak.conn.common.sql._schema.delta import (
     Action,
     ColumnDef,
@@ -79,7 +79,7 @@ class ClickHouseRenderer(DialectRenderer):
         default: str | None,
     ) -> str:
         effective_type = f"Nullable({type_})" if nullable else type_
-        col = f"{quote_column(name)} {effective_type}"
+        col = f"{quote_identifier(name)} {effective_type}"
         if default is not None:
             col += f" DEFAULT {default}"
         return col
@@ -91,7 +91,7 @@ class ClickHouseRenderer(DialectRenderer):
     ) -> str | None:
         d = change.detail
         t = table_name
-        column = quote_column(change.column)
+        column = quote_identifier(change.column)
 
         if change.action == Action.ADD_COLUMN:
             effective_type = (
@@ -136,7 +136,7 @@ class ClickHouseRenderer(DialectRenderer):
                 return f"ALTER TABLE {t} MODIFY COLUMN {column} {effective_type} FIRST"
             return (
                 f"ALTER TABLE {t} MODIFY COLUMN "
-                f"{column} {effective_type} AFTER {quote_column(after)}"
+                f"{column} {effective_type} AFTER {quote_identifier(after)}"
             )
 
         return None

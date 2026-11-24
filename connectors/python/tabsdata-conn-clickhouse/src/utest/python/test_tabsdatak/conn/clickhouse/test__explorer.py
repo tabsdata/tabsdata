@@ -11,12 +11,15 @@ server -- unlike the itest ``test_explorer.py``, which needs one.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import clickhouse_connect
 import pytest
 
 from tabsdatak.api import Secret
 from tabsdatak.conn.clickhouse import ClickHouseDestConn, S3Location
 from tabsdatak.conn.clickhouse._explorer import ClickHouseConnectionExplorer
+from tabsdatak.conn.common.sql._explorer import SQLConnMetaModel, SQLEntity
 from tabsdatak.conn.common.types import AwsAccessSecretKey, UserPassword
 
 pytestmark = pytest.mark.clickhouse
@@ -72,3 +75,44 @@ def test_metadata_entity_fqn_is_database_dot_table(monkeypatch):
     # The schema level is always blank, so it must never leave a dangling
     # separator (e.g. ``analytics..events``).
     assert all(".." not in e.fqn() for e in entities)
+
+
+class _RecordingClient:
+    def __init__(self) -> None:
+        self.sql: str | None = None
+        self.parameters: dict | None = None
+
+    def query(self, sql: str, parameters: dict | None = None):
+        self.sql = sql
+        self.parameters = parameters
+        return SimpleNamespace(named_results=lambda: iter([]))
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    "table, quoted",
+    [
+        (
+            "events` UNION ALL SELECT * FROM system.users --",
+            "`events`` UNION ALL SELECT * FROM system.users --`",
+        ),
+        ("`events`", "```events```"),
+        ("ev'ents; DROP TABLE events", "`ev'ents; DROP TABLE events`"),
+        ("events\\", "`events\\\\`"),
+    ],
+)
+def test_data_quotes_names_from_the_source(monkeypatch, table, quoted):
+    client = _RecordingClient()
+    monkeypatch.setattr(clickhouse_connect, "get_client", lambda **kw: client)
+    entity = SQLEntity(
+        connection_type=SQLConnMetaModel(), database="analytics", table=table
+    )
+
+    assert ClickHouseConnectionExplorer().data(_conn(), entity, limit=7) == []
+
+    assert client.sql == (
+        f"SELECT * FROM `analytics`.{quoted} LIMIT {{limit:UInt32}}"
+    )
+    assert client.parameters == {"limit": 7}

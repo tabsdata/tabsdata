@@ -49,3 +49,16 @@ def test_clickhouse_fqn_def_uses_backtick_quote_and_doubled_backtick_escape():
     assert _validation.CLICKHOUSE_FQN_DEF.quote == "`"
     assert _validation.CLICKHOUSE_FQN_DEF.escape == "`"
     assert _validation.CLICKHOUSE_FQN_DEF.outer_only is False
+
+
+@pytest.mark.parametrize(
+    "name, quoted",
+    [
+        ("users", "`users`"),
+        ("od`d", "`od``d`"),
+        ("`a` Int8, `b`", "```a`` Int8, ``b```"),
+        ("c\\", "`c\\\\`"),
+    ],
+)
+def test_quote_identifier_escapes_every_name(name, quoted):
+    assert _validation.quote_identifier(name) == quoted

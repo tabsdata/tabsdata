@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError
 from tabsdatax.itest.fixture.backends.clickhouse import (
     ClickhouseDomain,
     clickhouse_domain,
@@ -139,5 +142,41 @@ def test_data_respects_limit(domain_clickhouse: ClickhouseDomain):
         entity = _entity_by_table(explorer.metadata(conn), table)
 
         assert len(explorer.data(conn, entity, limit=2)) == 2
+    finally:
+        db.drop_table(table)
+
+
+@clickhouse_domain("clickhouse")
+def test_data_reads_a_table_whose_name_holds_quotes(
+    domain_clickhouse: ClickhouseDomain,
+):
+    db = store(domain_clickhouse)
+    table = "td_explorer `odd' name; x"
+    db.create_int_table(table, SEEDED_ROWS)
+    try:
+        conn = explorer_conn(domain_clickhouse)
+        explorer = ClickHouseConnectionExplorer()
+        entity = _entity_by_table(explorer.metadata(conn), table)
+
+        assert explorer.data(conn, entity, limit=len(SEEDED_ROWS)) == SEEDED_ROWS
+    finally:
+        db.drop_table(table)
+
+
+@clickhouse_domain("clickhouse")
+def test_data_never_runs_sql_carried_by_a_name(domain_clickhouse: ClickhouseDomain):
+    db = store(domain_clickhouse)
+    table = "td_explorer_breakout"
+    db.create_int_table(table, SEEDED_ROWS)
+    try:
+        conn = explorer_conn(domain_clickhouse)
+        explorer = ClickHouseConnectionExplorer()
+        entity = dataclasses.replace(
+            _entity_by_table(explorer.metadata(conn), table),
+            table=f"{table}` WHERE 0 UNION ALL SELECT 99, 'injected' --",
+        )
+
+        with pytest.raises(DatabaseError, match="UNKNOWN_TABLE"):
+            explorer.data(conn, entity, limit=10)
     finally:
         db.drop_table(table)

@@ -5,6 +5,7 @@
 """ClickHouse metadata explorer."""
 
 from tabsdatak.conn.clickhouse import ClickHouseDestConn
+from tabsdatak.conn.clickhouse._validation import quote_identifier
 from tabsdatak.conn.common._explorer import Column
 from tabsdatak.conn.common.sql._explorer import SqlAlchemyConnectionExplorer, SQLEntity
 
@@ -66,10 +67,11 @@ class ClickHouseConnectionExplorer(SqlAlchemyConnectionExplorer):
         database = entity.database or (_convert(conn.database, str) or "default")
         client = _client(conn)
         try:
-            fqn = f"`{database}`.`{entity.table}`"
-            # ``limit`` is coerced to int so it can't smuggle SQL; the
-            # identifiers come from our own metadata scan (system.tables).
-            result = client.query(f"SELECT * FROM {fqn} LIMIT {int(limit)}")
+            table = f"{quote_identifier(database)}.{quote_identifier(entity.table)}"
+            result = client.query(
+                f"SELECT * FROM {table} LIMIT {{limit:UInt32}}",
+                parameters={"limit": int(limit)},
+            )
             return [dict(row) for row in result.named_results()]
         finally:
             client.close()

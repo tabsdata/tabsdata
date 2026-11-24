@@ -95,6 +95,11 @@ class TestClickhouseFqn:
             "`weird db`.`weird tbl`", "default"
         ) == "`weird db`.`weird tbl`"
 
+    def test_a_table_named_in_backticks_keeps_them(self):
+        assert clickhouse_fqn(
+            "db.```x```", "default"
+        ) == "`db`.```x```"
+
     def test_three_parts_raises(self):
         # max_parts=2 enforced by unfqn.
         with pytest.raises(ValueError, match="exceeds total_parts=2"):
