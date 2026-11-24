@@ -17,6 +17,8 @@ use td_bridge::BridgeProviderHandle;
 use td_database::access::{Holds, InProject, ProjectLock};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::TdError;
+use td_execution::TransactionBy;
+use td_execution::topology::ProjectTopology;
 use td_objects::and;
 use td_objects::dxo::bundle::BundleStatusUpdateDB;
 use td_objects::dxo::collection::CollectionDBWithNames;
@@ -27,7 +29,7 @@ use td_objects::dxo::function::{
 use td_objects::dxo::topology::TopologyInstant;
 use td_objects::errors::SqlError;
 use td_objects::types::basic::{
-    FunctionId, FunctionType, TableNameDto, WorkerConfig, WorkerTypeDto,
+    FunctionId, FunctionType, ProjectId, TableNameDto, WorkerConfig, WorkerTypeDto,
 };
 use td_queries::Queries;
 
@@ -195,6 +197,19 @@ pub async fn delete_one(
         .close::<FunctionDB>(&function.function_id, topology_at)
         .await?;
     Ok(())
+}
+
+/// Runs once the parent and all its children are written: per function, it
+/// would see a parent's writes without its children's.
+pub async fn validate_topology(
+    conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
+    project: &ProjectId,
+    function: &FunctionId,
+    transaction_by: &TransactionBy,
+) -> Result<(), TdError> {
+    ProjectTopology::current(conn, project)
+        .await?
+        .ensure_acyclic(function, transaction_by)
 }
 
 /// Mark the uploaded bundle as Registered (kept as a durable record, not deleted).

@@ -3,7 +3,7 @@
 //
 
 use crate::function::children::reconcile_children;
-use crate::function::lifecycle::register_one;
+use crate::function::lifecycle::{register_one, validate_topology};
 use crate::function::workers::validate_workers;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
@@ -12,7 +12,7 @@ use td_authz::rbac::{DevelopProject, Project};
 use td_bridge::BridgeProviderHandle;
 use td_database::access::{DbPool, InProject};
 use td_error::TdError;
-use td_execution::{Concerns, ProjectWakes};
+use td_execution::{Concerns, ProjectWakes, TransactionBy};
 use td_objects::FromDao;
 use td_objects::dxo::collection::CollectionDBWithNames;
 use td_objects::dxo::collection::CollectionParam;
@@ -24,6 +24,7 @@ use td_queries::Queries;
 async fn register_function(
     authz: Ctx<AuthzContext>,
     wakes: Ctx<ProjectWakes>,
+    transaction_by: Ctx<TransactionBy>,
     bridge: Ctx<BridgeProviderHandle>,
     db: DbPool<InProject>,
     request: WithinProject<CreateRequest<FunctionRegister, CollectionParam>>,
@@ -63,6 +64,7 @@ async fn register_function(
         topology_at,
     )
     .await?;
+    validate_topology(conn, &project, &function.function_id, &transaction_by).await?;
 
     let with_names: FunctionDBWithNames = conn.timeline().fetch_one(&function.id).await?;
     let read = Function::from_dao(with_names)?;

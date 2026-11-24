@@ -110,6 +110,10 @@ async fn test_plan_scale(db: TdPool) -> Result<(), TdError> {
     plan.validate(&TransactionBy::default())?;
     let validate = started.elapsed();
 
+    let started = Instant::now();
+    topology.ensure_acyclic(&parent.function_id, &TransactionBy::default())?;
+    let acyclic = started.elapsed();
+
     let execution: ExecutionDB = conn.fetch_one(&executed.id).await?;
     let minted: Vec<LogicalTableDataVersionInsertDB> = conn
         .timeline()
@@ -134,9 +138,29 @@ async fn test_plan_scale(db: TdPool) -> Result<(), TdError> {
         .await?;
     let read = started.elapsed();
 
+    let downstream = FunctionRegister {
+        triggers: Some(vec![TableTriggerDto::try_from("parent_t0")?]),
+        ..register("downstream", None)
+    };
+    let started = Instant::now();
+    services
+        .register_function(
+            RequestContext::with(AccessTokenId::default(), UserId::admin())
+                .create(
+                    CollectionParam {
+                        collection: CollectionIdName::from_str("c")?,
+                    },
+                    downstream,
+                )
+                .in_project(p.project_id),
+        )
+        .await?;
+    let registered = started.elapsed();
+
     eprintln!(
         "plan of {} functions, {edges} edges: execute {execute:?} | load {load:?}, plan {planned:?}, \
-         validate {validate:?}, resolve {resolve:?} | read {read:?}",
+         validate {validate:?}, resolve {resolve:?} | read {read:?} | cycle check {acyclic:?}, \
+         register {registered:?}",
         children + 1
     );
     Ok(())

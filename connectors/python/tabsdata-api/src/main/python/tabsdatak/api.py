@@ -689,7 +689,8 @@ def transformer(
             version from before the plan, without waiting for the write.
             The default triggers on every input, so every input is read in
             the same plan's version; with `TablesTrigger`, list every input
-            the function must read in that version.
+            the function must read in that version. Registration refuses
+            triggers that would close a cycle back to the function.
         on_tables: Optional list of `OnTablesAction` side-effects.
 
     Returns:

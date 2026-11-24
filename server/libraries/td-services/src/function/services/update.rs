@@ -5,7 +5,7 @@
 use crate::collection::resolve_collection_id;
 use crate::function::children::ensure_user_managed_now;
 use crate::function::children::reconcile_children;
-use crate::function::lifecycle::update_one;
+use crate::function::lifecycle::{update_one, validate_topology};
 use crate::function::workers::validate_workers;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
@@ -15,7 +15,7 @@ use td_bridge::BridgeProviderHandle;
 use td_database::access::{AccessMode, DbPool, InProject, SeesProjectRows};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::TdError;
-use td_execution::{Concerns, ProjectWakes};
+use td_execution::{Concerns, ProjectWakes, TransactionBy};
 use td_objects::dxo::collection::{CollectionDBWithNames, CollectionParam};
 use td_objects::dxo::crudl::{UpdateRequest, WithinProject};
 use td_objects::dxo::function::FunctionParam;
@@ -28,6 +28,7 @@ use td_queries::Queries;
 async fn update_function(
     authz: Ctx<AuthzContext>,
     wakes: Ctx<ProjectWakes>,
+    transaction_by: Ctx<TransactionBy>,
     bridge: Ctx<BridgeProviderHandle>,
     db: DbPool<InProject>,
     request: WithinProject<UpdateRequest<FunctionUpdate, (CollectionParam, FunctionParam)>>,
@@ -78,6 +79,7 @@ async fn update_function(
         topology_at,
     )
     .await?;
+    validate_topology(conn, &project, &function.function_id, &transaction_by).await?;
 
     let with_names: FunctionDBWithNames = conn.timeline().fetch_one(&function.id).await?;
     let read = Function::from_dao(with_names)?;

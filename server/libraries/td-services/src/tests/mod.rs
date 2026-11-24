@@ -45,6 +45,7 @@ mod subscriber_commit;
 mod table_delete;
 mod topology_versions;
 mod transaction_settlement;
+mod trigger_cycles;
 mod unmintable_runs;
 mod upload_transaction;
 mod worker_stops;

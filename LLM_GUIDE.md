@@ -369,6 +369,14 @@ that read its new table versions wait for a trigger of their own. The
 enterprise edition also runs, in the same execution plan, every function
 downstream of it that those new versions trigger.
 
+Registering or updating a function is refused when its triggers would close a
+cycle, in every edition: a function may not end up triggered, directly or
+further downstream, by a table it writes. In the enterprise edition, where a
+transaction spans a collection, an execution plan may not trigger two
+collections in both directions either, even through different functions;
+independent flows that never share an execution plan may still cross the same
+collections in opposite directions.
+
 Only triggers order the functions of an execution plan. A function reads a
 table in the version the same plan writes only when the table's writer runs
 before it through triggers, directly or further upstream. Otherwise it reads

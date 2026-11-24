@@ -20,6 +20,9 @@ use td_objects::types::basic::{
 use td_objects::types::label::Label;
 use td_queries::Queries;
 
+mod cycles;
+#[cfg(test)]
+mod cycles_tests;
 mod graph;
 mod plan;
 pub(crate) mod tags;

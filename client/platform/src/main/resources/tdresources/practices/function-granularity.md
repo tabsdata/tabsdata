@@ -100,5 +100,9 @@ named `publish_<model>`.
   written by different functions gets this run's version only of the tables
   written upstream of it through its triggers, and the previous version of
   the others: leave `trigger_by` out, or list every table it must read fresh.
+- Triggers may not form a cycle: registration refuses a function triggered,
+  however far downstream, by its own tables. In the enterprise edition two
+  collections may not trigger each other both ways within the same execution
+  plan.
 - In the enterprise edition a transaction spans the collection by default, so
   one function's failure still holds back the rest of its collection's commit.
