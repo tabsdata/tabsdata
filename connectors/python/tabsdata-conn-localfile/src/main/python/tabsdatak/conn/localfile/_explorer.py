@@ -50,14 +50,12 @@ class LocalFileExplorer(Explorer):
     entity_type: ClassVar[type[Entity]] = FileStorageEntity
 
     def check_connect(self, conn: LocalFileConn) -> None:
-        base = conn._base_path()
-        if not os.path.isdir(base):
-            raise NotADirectoryError(f"base_path is not a directory: {base}")
+        _base_dir(conn)
 
     def metadata(self, conn: LocalFileConn) -> list[FileStorageEntity]:
-        base = conn._base_path()
+        base = _base_dir(conn)
         entities: list[FileStorageEntity] = []
-        for dirpath, _dirnames, filenames in os.walk(base):
+        for dirpath, _dirnames, filenames in os.walk(base, onerror=_unlisted(base)):
             for filename in filenames:
                 _, ext = os.path.splitext(filename)
                 try:
@@ -96,6 +94,25 @@ class LocalFileExplorer(Explorer):
                 return _read_parquet(path, limit)
             case _:
                 return _read_csv(path, limit)
+
+
+def _base_dir(conn: LocalFileConn) -> str:
+    base = conn._base_path()
+    if not os.path.isdir(base):
+        raise NotADirectoryError(f"base_path is not a directory: {base}")
+    return base
+
+
+def _unlisted(base: str):
+    """``os.walk`` yields nothing for a directory it cannot list: an empty
+    catalog would replace the stored one. A subdirectory it cannot list is
+    left out, as an unreadable file is."""
+
+    def refuse(error: OSError) -> None:
+        if error.filename == base:
+            raise error
+
+    return refuse
 
 
 def _path(entity: FileStorageEntity) -> str:
