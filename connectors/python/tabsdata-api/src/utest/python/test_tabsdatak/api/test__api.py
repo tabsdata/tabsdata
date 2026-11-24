@@ -1049,7 +1049,7 @@ def test_naive_datetime_rejected_on_load_from_json():
 # parsed Version/Versions values are server-side concerns).
 # ---------------------------------------------------------------------------
 
-FIXED_ID = "0123456789ABCDEFGHIJKLMNOP"
+FIXED_ID = "dv20260101-123"
 
 
 def test_parse_version():
@@ -1062,9 +1062,8 @@ def test_parse_version():
     assert _api.VERSION_REGEX.match("INITIAL~1")
     assert not _api.VERSION_REGEX.match("INITIAL~a")
     assert _api.VERSION_REGEX.match(FIXED_ID)
-    # "A" * 26 satisfies the pattern; Rust rejects it in IdL::parse, a
-    # semantic id check that exists only on the server side.
-    assert _api.VERSION_REGEX.match("A" * 26)
+    assert _api.VERSION_REGEX.match("dv20260101-0000000123")
+    assert not _api.VERSION_REGEX.match("A" * 26)
 
 
 def test_parse_versions():
@@ -1091,7 +1090,22 @@ def test_parse_versions():
     assert _api.VERSIONS_REGEX.search(f"{FIXED_ID},INITIAL~2")
     assert _api.VERSIONS_REGEX.search(f"INITIAL~2,{FIXED_ID}")
 
-    assert not _api.VERSIONS_REGEX.search("HEAD~a")
+    assert _api.VERSIONS_REGEX.search("NEW")
+    assert _api.VERSIONS_REGEX.search(f"{FIXED_ID}..NEW")
+
+    for versions in [
+        "HEAD~a",
+        "xNEWy",
+        "NEWS",
+        "NEW..HEAD",
+        "HEAD..NEW",
+        "INITIAL..NEW",
+        "NEW,HEAD",
+        f"NEW..{FIXED_ID}",
+        f"{FIXED_ID}.NEW",
+        "HEADxxHEAD",
+    ]:
+        assert not _api.VERSIONS_REGEX.search(versions), versions
 
 
 def test_parse_versioned_table_ref():
@@ -1106,6 +1120,9 @@ def test_parse_versioned_table_ref():
         "abc/abc@HEAD..HEAD..HEAD",
         "abc/abc@HEAD~",
         "abc/abc@HEAD,,HEAD",
+        "abc/abc@HEAD..NEW",
+        "abc/abc@NEW..HEAD",
+        "abc/abc@xNEWy",
     ]
     for value in invalid:
         with pytest.raises(ConstraintError):
@@ -1147,9 +1164,23 @@ def test_parse_valid_versioned_table_refs():
         "collection/table@INITIAL^^^^,HEAD^,INITIAL",
         "collection/table@NEW",
         f"collection/table@{FIXED_ID}",
+        f"collection/table@{FIXED_ID}..HEAD",
+        f"collection/table@{FIXED_ID}..NEW",
     ]
     for value in valid_tables:
         assert _api.COLL_TABLE_VERSIONS_NAME_VALIDATION.validate(value) == value
+
+
+def test_reads_several_versions():
+    for reference in [
+        "table@NEW",
+        f"table@{FIXED_ID}..NEW",
+        "table@HEAD^..HEAD",
+        "table@HEAD^,HEAD",
+    ]:
+        assert _api.reads_several_versions(reference), reference
+    for reference in ["table", "table@HEAD", f"table@{FIXED_ID}"]:
+        assert not _api.reads_several_versions(reference), reference
 
 
 def test_parse_invalid_table_refs():

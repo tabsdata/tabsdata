@@ -17,6 +17,7 @@
 //! | `Single(Fixed(id))`   | the LTDV identity row for `id` (active view)                                |
 //! | `Range` / `List`      | composed from the single-version cases                                      |
 //! | `New`                 | LTDVs after the last not-Canceled/Yanked run and its unpinned plan write    |
+//! | `New` from `id`       | `New`, minus the LTDVs older than `id`                                      |
 //!
 //! ### Canceled/Yanked-produced LTDVs disappear
 //!
@@ -25,7 +26,9 @@
 //! means. A Canceled/Yanked *producer* produced no data, so its LTDV
 //! disappears: all reads go through `logical_table_data_versions__active`, so
 //! `Head(0)` falls back to the previous live version and a `Fixed` pin to
-//! such an LTDV resolves to `FixedTableDataVersionsNotFound`.
+//! such an LTDV resolves to `FixedTableDataVersionsNotFound`. The `from` of
+//! a `New` is only a position in the timeline, so it is looked up whatever its
+//! producer's status: a Canceled/Yanked one bounds the range all the same.
 
 use td_database::access::{AccessMode, SeesProjectRows};
 
@@ -38,12 +41,13 @@ use td_error::{TdError, td_error};
 use td_objects::and;
 use td_objects::dxo::logical::{
     ActiveLogicalTableDataVersionDB, LogicalFunctionRunDB, LogicalFunctionRunInputDB,
+    LogicalTableDataVersionDB,
 };
 use td_objects::types::basic::{
     AtTime, ExecutionId, FunctionId, LogicalTableDataVersionId, TableId,
 };
 use td_objects::types::table_ref::{Version, Versions};
-use td_queries::{DataVersion, Queries, Without};
+use td_queries::{DataVersion, Queries, Since, Without};
 
 #[td_error]
 pub enum VersionResolverError {
@@ -124,7 +128,7 @@ impl<'a> VersionResolver<'a> {
             }
             Versions::List(versions) => self.resolve_list(conn, versions).await?,
             Versions::Range(_, _) => self.resolve_range(conn).await?,
-            Versions::New => self.resolve_new(conn).await?,
+            Versions::New { from } => self.resolve_new(conn, from.as_ref()).await?,
         };
 
         Ok(resolved)
@@ -142,6 +146,23 @@ impl<'a> VersionResolver<'a> {
             .timeline()
             .fetch_optional::<ActiveLogicalTableDataVersionDB>(ltdv_id)
             .await?
+            .filter(|ltdv| ltdv.table_id == *self.table_id)
+            .ok_or_else(|| {
+                VersionResolverError::FixedTableDataVersionsNotFound(vec![ltdv_id.clone()].into())
+            })?;
+        Ok(ltdv)
+    }
+
+    async fn fetch_new_from<S: SeesProjectRows, M: AccessMode>(
+        &self,
+        conn: &mut DomainConnection<Apiserver, S, M>,
+        ltdv_id: &LogicalTableDataVersionId,
+    ) -> Result<LogicalTableDataVersionDB, TdError> {
+        let ltdv = conn
+            .timeline()
+            .fetch_optional::<LogicalTableDataVersionDB>(ltdv_id)
+            .await?
+            .filter(|ltdv| ltdv.table_id == *self.table_id)
             .ok_or_else(|| {
                 VersionResolverError::FixedTableDataVersionsNotFound(vec![ltdv_id.clone()].into())
             })?;
@@ -194,6 +215,7 @@ impl<'a> VersionResolver<'a> {
                 .fetch_all::<ActiveLogicalTableDataVersionDB>(&ids, ())
                 .await?
                 .into_iter()
+                .filter(|f| f.table_id == *self.table_id)
                 .map(|f| (f.id.clone(), f))
                 .collect();
             let mut not_found = Vec::new();
@@ -317,10 +339,17 @@ impl<'a> VersionResolver<'a> {
     /// LFR for `self.function_id` — LFRs partition on the function actually
     /// running, while `executions` partitions on the plan's trigger function,
     /// so only the LFR source surfaces a downstream consumer's prior runs.
+    /// With `from`, the LTDVs older than `from` are left out.
     async fn resolve_new<S: SeesProjectRows, M: AccessMode>(
         &self,
         conn: &mut DomainConnection<Apiserver, S, M>,
+        from: Option<&LogicalTableDataVersionId>,
     ) -> Result<Vec<Option<ActiveLogicalTableDataVersionDB>>, TdError> {
+        let from = match from {
+            Some(id) => Some(self.fetch_new_from(conn, id).await?),
+            None => None,
+        };
+
         let looked_up;
         let last_lfr = match self.previous_run {
             PreviousRun::Lookup => {
@@ -338,12 +367,15 @@ impl<'a> VersionResolver<'a> {
             None => None,
         };
 
-        let after = last_logical
-            .as_ref()
-            .map(|boundary| (&boundary.triggered_on, &boundary.id));
+        let since = Since {
+            after: last_logical
+                .as_ref()
+                .map(|boundary| (&boundary.triggered_on, &boundary.id)),
+            from: from.as_ref().map(|from| (&from.triggered_on, &from.id)),
+        };
         Ok(self
             .timeline(conn)
-            .fetch_since::<ActiveLogicalTableDataVersionDB>(after)
+            .fetch_since::<ActiveLogicalTableDataVersionDB>(since)
             .await?
             .into_iter()
             .map(Some)

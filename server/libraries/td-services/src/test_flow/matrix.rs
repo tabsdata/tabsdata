@@ -184,7 +184,8 @@ fn picked(versions: &Versions, visible: &[usize], delivered: &mut BTreeSet<usize
             let to = position(to, len).min(len as isize - 1);
             (from..=to).map(|pos| visible[pos as usize]).collect()
         }
-        Versions::New => visible
+        Versions::New { from: Some(_) } => unreachable!("no fixed selector in the matrix"),
+        Versions::New { from: None } => visible
             .iter()
             .copied()
             .filter(|v| delivered.insert(*v))
@@ -242,7 +243,7 @@ async fn mismatches(
                 continue;
             }
         };
-        let mut got = flow.run(db, shape.watched, overlapping).await?;
+        let mut got = flow.run(db, shape.watched, 1..=3, overlapping).await?;
         let reads: Vec<Versions> = spec
             .split('+')
             .map(parse_versions)

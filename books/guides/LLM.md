@@ -284,7 +284,10 @@ Specifically:
     stream source hands over the files of one batch per slot.
   - For `@transformer` / `@subscriber`, an input that can hand over
     several versions of its table -- `@NEW` (every version since the
-    function's previous run), a `v..v` range or a `v,v` list -- must
+    function's previous run, or since its creation before its first
+    run), `@<id>..NEW` (the same, without the versions older than
+    `<id>`, a version id of `tdk table versions`), a `v..v` range or a
+    `v,v` list -- must
     be `list[TableFrame]` (`TableFramesSpec`), one element per
     version; registration refuses a single slot for it. Any other
     input may be either `TableFrame` or `list[TableFrame]`.

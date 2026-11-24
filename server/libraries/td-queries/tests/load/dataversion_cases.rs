@@ -21,7 +21,7 @@ use td_database::pool::TdPool;
 use td_error::TdError;
 use td_objects::types::basic::{AtTime, LogicalTableDataVersionId, Scd2ValidFrom};
 use td_objects::types::table_ref::{Version, Versions};
-use td_queries::Queries;
+use td_queries::{Queries, Since};
 use td_schema::schema::render::{render_query, render_schema};
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq)]
@@ -267,7 +267,10 @@ async fn load_data_version_fetch_since(db: TdPool) -> Result<(), TdError> {
     let rows = db
         .timeline()
         .at(&on, &p)
-        .fetch_since::<LoadDvDao>(Some((&boundary.defined_on, &boundary.id)))
+        .fetch_since::<LoadDvDao>(Since {
+            after: Some((&boundary.defined_on, &boundary.id)),
+            from: None,
+        })
         .await?;
     record("data_version::fetch_since", t, rows.len());
     assert_eq!(rows.len(), 2);
@@ -402,7 +405,10 @@ pub(crate) async fn time_dv_queries(db: &TdPool) -> Result<Vec<(&'static str, f6
         "data_version::fetch_since",
         (db).timeline()
             .at(&on, &p)
-            .fetch_since::<LoadDvDao>(Some((&boundary.defined_on, &boundary.id)))
+            .fetch_since::<LoadDvDao>(Since {
+                after: Some((&boundary.defined_on, &boundary.id)),
+                from: None,
+            })
             .await?
     );
     let _ = timed!(

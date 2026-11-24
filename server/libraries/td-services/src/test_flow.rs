@@ -3,9 +3,11 @@
 //
 
 pub mod matrix;
+pub mod new_from;
 
 use crate::Services;
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::str::FromStr;
 use td_common::datetime::Timestamp;
 use td_common::execution_status::WorkerCallbackStatus;
@@ -20,7 +22,8 @@ use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::execution::ExecutionRequest;
 use td_objects::dxo::function::{FunctionDB, FunctionParam, FunctionRegister, FunctionUpdate};
 use td_objects::dxo::logical::{
-    LogicalFunctionRunDB, LogicalFunctionRunInputDB, LogicalTableDataVersionDB,
+    ActiveLogicalTableDataVersionDB, LogicalFunctionRunDB, LogicalFunctionRunInputDB,
+    LogicalTableDataVersionDB,
 };
 use td_objects::dxo::physical_function_run::{FunctionRunParam, PhysicalFunctionRunDB};
 use td_objects::dxo::table::TableDB;
@@ -32,8 +35,8 @@ use td_objects::types::basic::{
     TableId, TableName, TableNameDto, UserId, WorkerId,
 };
 use td_objects::types::composed::{TableDependencyDto, TableTriggerDto};
-use td_queries::Queries;
 use td_queries::test_utils::SeedEntry;
+use td_queries::{Queries, Since};
 
 const ROUNDS: usize = 10;
 
@@ -266,23 +269,63 @@ impl Flow {
         Ok(outcomes)
     }
 
-    async fn run(
-        &mut self,
-        db: &TdPool,
-        watched: &str,
-        overlapping: bool,
-    ) -> Result<Vec<BTreeMap<String, Outcome>>, TdError> {
+    async fn table(&self, db: &TdPool, name: &str) -> Result<TableId, TdError> {
         let table: TableDB = db
             .scd2()
             .fetch_first(and!(
                 &self.collection.collection_id,
-                &TableName::try_from(watched)?
+                &TableName::try_from(name)?
             ))
             .await?
             .expect("the watched table is registered");
+        Ok(table.table_id)
+    }
+
+    /// The version of `table` the execution of `round` wrote.
+    async fn version(
+        &self,
+        db: &TdPool,
+        table: &str,
+        round: usize,
+    ) -> Result<LogicalTableDataVersionId, TdError> {
+        let table_id = self.table(db, table).await?;
+        let versions: Vec<ActiveLogicalTableDataVersionDB> = db
+            .scoped(self.project)
+            .timeline()
+            .at(&AtTime::now(), &table_id)
+            .fetch_since(Since::ALL)
+            .await?;
+        let version = versions
+            .into_iter()
+            .find(|v| self.rounds.get(&v.execution_id) == Some(&round))
+            .expect("the round wrote the table");
+        Ok(version.id.clone())
+    }
+
+    /// Executes `function` alone as `round`.
+    async fn alone(
+        &mut self,
+        db: &TdPool,
+        function: &str,
+        watched: &str,
+        round: usize,
+    ) -> Result<BTreeMap<String, Outcome>, TdError> {
+        let execution = self.execute(function, round).await?;
+        let table_id = self.table(db, watched).await?;
+        self.drive(db, &execution, &table_id).await
+    }
+
+    async fn run(
+        &mut self,
+        db: &TdPool,
+        watched: &str,
+        rounds: RangeInclusive<usize>,
+        overlapping: bool,
+    ) -> Result<Vec<BTreeMap<String, Outcome>>, TdError> {
+        let table_id = self.table(db, watched).await?;
         let mut planned = Vec::new();
         let mut outcomes = Vec::new();
-        for round in 1..=3 {
+        for round in rounds {
             let source = match self.source.clone() {
                 Some(source) => Some(self.execute(&source, round).await?),
                 None => None,
@@ -291,11 +334,11 @@ impl Flow {
             if overlapping {
                 planned.push((source, parent));
             } else {
-                outcomes.push(self.finish(db, (source, parent), &table.table_id).await?);
+                outcomes.push(self.finish(db, (source, parent), &table_id).await?);
             }
         }
         for round in planned {
-            outcomes.push(self.finish(db, round, &table.table_id).await?);
+            outcomes.push(self.finish(db, round, &table_id).await?);
         }
         Ok(outcomes)
     }

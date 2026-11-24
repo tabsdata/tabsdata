@@ -253,7 +253,7 @@ where
             }
         }
         Versions::Range(_, _) => unreachable!("ranges resolve via range_scan"),
-        Versions::New => Err(SqlError::SelectVersionsNew),
+        Versions::New { .. } => Err(SqlError::SelectVersionsNew),
     }
 }
 
@@ -404,16 +404,36 @@ where
     }
 }
 
+/// Lower bounds on `(version_order, pk)` for [`DataVersion::fetch_since`]:
+/// rows strictly after `after` and at or after `from`.
+pub struct Since<'a, O, K> {
+    pub after: Option<(&'a O, &'a K)>,
+    pub from: Option<(&'a O, &'a K)>,
+}
+
+impl<O, K> Since<'_, O, K> {
+    pub const ALL: Self = Since {
+        after: None,
+        from: None,
+    };
+}
+
 fn since_select<D>(
     timeline: &Condition,
-    after: Option<(&D::VersionOrder, &D::Pk)>,
+    since: Since<'_, D::VersionOrder, D::Pk>,
 ) -> SelectStatement
 where
     D: SelectDao + TimelineDao,
 {
+    let key = |(order, pk): (&D::VersionOrder, &D::Pk)| {
+        Expr::tuple([order.as_sea_expr(), pk.as_sea_expr()])
+    };
     let mut cond = timeline.clone();
-    if let Some((order, pk)) = after {
-        cond = cond.add(key_expr::<D>().gt(Expr::tuple([order.as_sea_expr(), pk.as_sea_expr()])));
+    if let Some(after) = since.after {
+        cond = cond.add(key_expr::<D>().gt(key(after)));
+    }
+    if let Some(from) = since.from {
+        cond = cond.add(key_expr::<D>().gte(key(from)));
     }
     let mut query = Query::select();
     query.columns(D::columns()).from(D::TABLE).cond_where(cond);
@@ -444,7 +464,7 @@ where
     E: Serves<D>,
 {
     match versions {
-        Versions::New => Err(SqlError::SelectVersionsNew),
+        Versions::New { .. } => Err(SqlError::SelectVersionsNew),
         Versions::Range(from, to) => {
             let scan = range_scan::<D, E>(executor, timeline, from, to).await?;
             Ok(scan_select::<D>(timeline, &scan))
@@ -523,11 +543,10 @@ impl<E, V, P, X> DataVersion<'_, E, V, P, X> {
         Ok(r)
     }
 
-    /// All rows in the timeline, or strictly after `(version_order, pk)`,
-    /// oldest first.
+    /// The rows in the timeline within `since`, oldest first.
     pub async fn fetch_since<D>(
         self,
-        after: Option<(&D::VersionOrder, &D::Pk)>,
+        since: Since<'_, D::VersionOrder, D::Pk>,
     ) -> Result<Vec<D>, SqlError>
     where
         E: Serves<D>,
@@ -537,7 +556,7 @@ impl<E, V, P, X> DataVersion<'_, E, V, P, X> {
     {
         let timeline = self.timeline::<D>();
         let mut executor = self.executor;
-        let mut query = since_select::<D>(&timeline, after);
+        let mut query = since_select::<D>(&timeline, since);
         query
             .build_query_as()
             .fetch_all(&mut executor)
@@ -980,7 +999,7 @@ mod tests {
         let r = db
             .timeline()
             .at(ON.deref(), P0.deref())
-            .fetch_one::<TestDvDao>(&Versions::New)
+            .fetch_one::<TestDvDao>(&Versions::New { from: None })
             .await;
         assert!(r.is_err());
     }
@@ -1068,7 +1087,7 @@ mod tests {
         let all: Vec<TestDvDao> = db
             .timeline()
             .at(ON.deref(), P0.deref())
-            .fetch_since(None)
+            .fetch_since(Since::ALL)
             .await?;
         assert_eq!(
             all.iter().map(|r| &r.id).collect::<Vec<_>>(),
@@ -1078,7 +1097,10 @@ mod tests {
         let after_first: Vec<TestDvDao> = db
             .timeline()
             .at(ON.deref(), P0.deref())
-            .fetch_since(Some((&all[0].defined_on, &all[0].id)))
+            .fetch_since(Since {
+                after: Some((&all[0].defined_on, &all[0].id)),
+                from: None,
+            })
             .await?;
         assert_eq!(
             after_first.iter().map(|r| &r.id).collect::<Vec<_>>(),
@@ -1088,9 +1110,30 @@ mod tests {
         let after_last: Vec<TestDvDao> = db
             .timeline()
             .at(ON.deref(), P0.deref())
-            .fetch_since(Some((&all[2].defined_on, &all[2].id)))
+            .fetch_since(Since {
+                after: Some((&all[2].defined_on, &all[2].id)),
+                from: None,
+            })
             .await?;
         assert!(after_last.is_empty());
+
+        let since = |after: Option<usize>, from: Option<usize>| Since {
+            after: after.map(|i| (&all[i].defined_on, &all[i].id)),
+            from: from.map(|i| (&all[i].defined_on, &all[i].id)),
+        };
+        for (after, from, expected) in [
+            (None, Some(1), vec![DV_2.deref(), DV_3.deref()]),
+            (Some(1), Some(1), vec![DV_3.deref()]),
+            (Some(0), Some(2), vec![DV_3.deref()]),
+            (Some(2), Some(0), vec![]),
+        ] {
+            let rows: Vec<TestDvDao> = db
+                .timeline()
+                .at(ON.deref(), P0.deref())
+                .fetch_since(since(after, from))
+                .await?;
+            assert_eq!(rows.iter().map(|r| &r.id).collect::<Vec<_>>(), expected);
+        }
         Ok(())
     }
 
@@ -1208,7 +1251,7 @@ mod tests {
 
         #[test]
         fn test_version_condition_new_errors() {
-            let result = version_condition::<TestDvDao>(&p0(), &Versions::New);
+            let result = version_condition::<TestDvDao>(&p0(), &Versions::New { from: None });
             assert!(matches!(result, Err(SqlError::SelectVersionsNew)));
         }
 
@@ -1262,17 +1305,35 @@ mod tests {
 
         #[test]
         fn test_since_select_sql() {
-            let all = since_select::<TestDvDao>(&p0(), None).to_string(PostgresQueryBuilder);
+            let all = since_select::<TestDvDao>(&p0(), Since::ALL).to_string(PostgresQueryBuilder);
             assert_eq!(
                 all,
                 r#"SELECT "id", "partition_id", "status", "defined_on" FROM "test_dv_table" WHERE "partition_id" = 'p0' AND "defined_on" <= '2026-01-01 00:00:10.000000 +00:00' ORDER BY "defined_on" ASC, "id" ASC"#
             );
             let after_on = Scd2ValidFrom::asserted(**ON_T2);
-            let after = since_select::<TestDvDao>(&p0(), Some((&after_on, DV_1.deref())))
-                .to_string(PostgresQueryBuilder);
+            let after = since_select::<TestDvDao>(
+                &p0(),
+                Since {
+                    after: Some((&after_on, DV_1.deref())),
+                    from: None,
+                },
+            )
+            .to_string(PostgresQueryBuilder);
             assert_eq!(
                 after,
                 r#"SELECT "id", "partition_id", "status", "defined_on" FROM "test_dv_table" WHERE "partition_id" = 'p0' AND "defined_on" <= '2026-01-01 00:00:10.000000 +00:00' AND ("defined_on", "id") > ('2026-01-01 00:00:02.500000 +00:00', 202601010000000001) ORDER BY "defined_on" ASC, "id" ASC"#
+            );
+            let from = since_select::<TestDvDao>(
+                &p0(),
+                Since {
+                    after: None,
+                    from: Some((&after_on, DV_1.deref())),
+                },
+            )
+            .to_string(PostgresQueryBuilder);
+            assert_eq!(
+                from,
+                r#"SELECT "id", "partition_id", "status", "defined_on" FROM "test_dv_table" WHERE "partition_id" = 'p0' AND "defined_on" <= '2026-01-01 00:00:10.000000 +00:00' AND ("defined_on", "id") >= ('2026-01-01 00:00:02.500000 +00:00', 202601010000000001) ORDER BY "defined_on" ASC, "id" ASC"#
             );
         }
     }

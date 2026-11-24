@@ -1080,63 +1080,37 @@ mod tests {
             .collection(&collection_name_1, &UserId::admin())
             .await?;
 
-        let bundle_id = BundleId::default();
-        let create = FunctionRegister {
-            bundle_id,
-            dependencies: Some(vec![TableDependencyDto::try_from(
-                "table_0@dv20260101-9999999999",
-            )?]),
-            triggers: Some(vec![]),
-            ..FunctionRegister::transformer("function", &["table_0"])
-        };
+        for dependency in [
+            "table_0@dv20260101-9999999999",
+            "table_0@dv20260101-9999999999..dv20260101-9999999999",
+            "table_0@dv20260101-9999999999..NEW",
+        ] {
+            let create = FunctionRegister {
+                bundle_id: BundleId::default(),
+                dependencies: Some(vec![TableDependencyDto::try_from(dependency)?]),
+                triggers: Some(vec![]),
+                ..FunctionRegister::transformer("function", &["table_0"])
+            };
 
-        let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
-            .create(
-                CollectionParam {
-                    collection: CollectionIdName::from_str(collection_name_1.as_str())?,
-                },
-                create,
-            )
-            .in_project(p.project_id);
+            let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
+                .create(
+                    CollectionParam {
+                        collection: CollectionIdName::from_str(collection_name_1.as_str())?,
+                    },
+                    create,
+                )
+                .in_project(p.project_id);
 
-        let service = Services::with_defaults(db.clone());
-        let res = service.register_function(request).await;
-        assert!(res.is_err());
-        let err = res.err().unwrap();
-        let err = err.domain_err::<VersionResolverError>();
-        assert!(matches!(
-            err,
-            VersionResolverError::FixedTableDataVersionsNotFound(_)
-        ));
-
-        let bundle_id = BundleId::default();
-        let create = FunctionRegister {
-            bundle_id,
-            dependencies: Some(vec![TableDependencyDto::try_from(
-                "table_0@dv20260101-9999999999..dv20260101-9999999999",
-            )?]),
-            triggers: Some(vec![]),
-            ..FunctionRegister::transformer("function", &["table_0"])
-        };
-
-        let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
-            .create(
-                CollectionParam {
-                    collection: CollectionIdName::from_str(collection_name_1.as_str())?,
-                },
-                create,
-            )
-            .in_project(p.project_id);
-
-        let service = Services::with_defaults(db.clone());
-        let res = service.register_function(request).await;
-        assert!(res.is_err());
-        let err = res.err().unwrap();
-        let err = err.domain_err::<VersionResolverError>();
-        assert!(matches!(
-            err,
-            VersionResolverError::FixedTableDataVersionsNotFound(_)
-        ));
+            let service = Services::with_defaults(db.clone());
+            let err = service.register_function(request).await.unwrap_err();
+            assert!(
+                matches!(
+                    err.domain_err::<VersionResolverError>(),
+                    VersionResolverError::FixedTableDataVersionsNotFound(_)
+                ),
+                "{dependency}"
+            );
+        }
 
         Ok(())
     }

@@ -58,7 +58,7 @@ pub async fn resolve_execution_plan_versions<S: SeesProjectRows, M: AccessMode>(
                 newest_tables.insert(table.table_id);
             }
         } else {
-            let reader = matches!(versions, Versions::New).then_some(function.function_id);
+            let reader = matches!(versions, Versions::New { .. }).then_some(function.function_id);
             if let Some(reader) = reader {
                 new_readers.insert(reader);
             }
@@ -135,7 +135,8 @@ pub async fn resolve_execution_plan_versions<S: SeesProjectRows, M: AccessMode>(
                 let key = ResolveKey {
                     table: table.table_id,
                     versions,
-                    reader: matches!(versions, Versions::New).then_some(function.function_id),
+                    reader: matches!(versions, Versions::New { .. })
+                        .then_some(function.function_id),
                     before_written,
                 };
                 ltdv_cache

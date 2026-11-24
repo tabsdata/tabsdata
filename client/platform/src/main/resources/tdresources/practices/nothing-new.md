@@ -101,7 +101,8 @@ The version a subscriber reads matches how it writes:
 - A destination appended to reads `@NEW`, so each version is written once,
   even when several commit between two runs. With no new version the input
   is `[]`, and `concat([])` is `None`. Its first run writes every version
-  the table has.
+  the table has; reading `@<id>..NEW` instead, with `<id>` a version of
+  `tdk table versions`, leaves out the versions older than that one.
 - A destination replaced every run reads `@HEAD`.
 
 `None` for a slot leaves its destination table as it is; `None` in every

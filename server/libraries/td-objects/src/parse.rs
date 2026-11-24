@@ -165,12 +165,11 @@ const UNNAMED_VERSION_PATTERN: &str = concat!(
     LOGICAL_ID_PATTERN,
     ")"
 );
-const NEW_VERSION_PATTERN: &str = "NEW";
+const NEW_VERSION_PATTERN: &str = concat!("((?<new_from>", LOGICAL_ID_PATTERN, ")\\.\\.)?NEW");
 const VERSIONS_PATTERN: &str = concat!(
-    "(?<new>",
+    "^((?<new>",
     NEW_VERSION_PATTERN,
-    ")|",
-    "^((?<single>",
+    ")|(?<single>",
     UNNAMED_VERSION_PATTERN,
     ")|(?<list>(",
     UNNAMED_VERSION_PATTERN,
@@ -178,7 +177,7 @@ const VERSIONS_PATTERN: &str = concat!(
     UNNAMED_VERSION_PATTERN,
     ")+))|(?<range>(",
     UNNAMED_VERSION_PATTERN,
-    "..",
+    "\\.\\.",
     UNNAMED_VERSION_PATTERN,
     ")))$"
 );
@@ -202,7 +201,11 @@ pub fn parse_versions(s: impl Into<String>) -> Result<Versions, TdError> {
     })?;
 
     if captures.name("new").is_some() {
-        Ok(Versions::New)
+        let from = captures
+            .name("new_from")
+            .map(|id| IdL::parse(id.as_str()).map(LogicalTableDataVersionId::from))
+            .transpose()?;
+        Ok(Versions::New { from })
     } else if let Some(version) = captures.name("single") {
         Ok(Versions::Single(parse_version(version.as_str())?))
     } else if let Some(list) = captures.name("list") {
@@ -522,6 +525,43 @@ mod tests {
 
         assert!(parse_versions("HEAD~a").is_err());
         assert!(parse_version("A".repeat(26)).is_err());
+    }
+
+    #[test]
+    fn test_parse_new_versions() {
+        let versions = parse_versions("NEW").unwrap();
+        assert_eq!(versions, Versions::New { from: None });
+        assert_eq!(versions.to_string(), "NEW");
+
+        let versions = parse_versions(format!("{DV}..NEW")).unwrap();
+        assert_eq!(versions, Versions::New { from: Some(dv()) });
+        assert_eq!(versions.to_string(), format!("{}..NEW", dv()));
+        assert_eq!(parse_versions(versions.to_string()).unwrap(), versions);
+    }
+
+    #[test]
+    fn test_parse_invalid_versions() {
+        for versions in [
+            "xNEWy".to_string(),
+            "NEWS".to_string(),
+            "NEW..HEAD".to_string(),
+            "HEAD..NEW".to_string(),
+            "HEAD~2..NEW".to_string(),
+            "INITIAL..NEW".to_string(),
+            "NEW,HEAD".to_string(),
+            format!("NEW..{DV}"),
+            format!("{DV}..NEW..HEAD"),
+            format!("{DV}.NEW"),
+            "xx20240101-1..NEW".to_string(),
+            "dv20249999-1..NEW".to_string(),
+            "HEADxxHEAD".to_string(),
+            "INITIALabHEAD".to_string(),
+        ] {
+            assert!(
+                parse_versions(&versions).is_err(),
+                "{versions} must not parse"
+            );
+        }
     }
 
     #[test]

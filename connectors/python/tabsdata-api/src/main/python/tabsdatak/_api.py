@@ -503,32 +503,35 @@ _COLL_IDENTIFIER_RE = re.compile(_COLL_IDENTIFIER_RE_STR)
 
 # --- Version specs: a TableVersionSpec is a single point in a table's
 # --- version history (VERSION_PATTERN); a TableVersionRangeSpec is a
-# --- <version>..<version> range or the special range NEW, and the
+# --- <version>..<version> range or the special range [<id>..]NEW, and the
 # --- versions suffix also admits a comma-separated list
 # --- (VERSIONS_PATTERN). Constant names, definitions and structure
 # --- mirror server/libraries/td-objects/src/parse.rs (captures
 # --- dropped); keep both sides in sync.
+LOGICAL_ID_PATTERN = "[A-Za-z]{1,3}[0-9]{8}-[0-9]{1,10}"
+
 VERSION_PATTERN = (
     "^("
     "HEAD(\\^{0,10})"
     "|HEAD~([0-9]{1,7})"
     "|INITIAL(\\^{0,10})"
     "|INITIAL~([0-9]{1,7})"
-    "|(([A-Z0-9]{26}|[0-9]{8}[A-Z]{1,3}[0-9]{1,10}))"
+    "|(" + LOGICAL_ID_PATTERN + ")"
     ")$"
 )
 VERSION_REGEX = re.compile(VERSION_PATTERN)
 
 UNNAMED_VERSION_PATTERN = (
     "(HEAD(\\^{0,10})|HEAD(~[0-9]{1,7})"
-    "|INITIAL(\\^{0,10})|INITIAL(\\~[0-9]{1,7})|[A-Z0-9]{26})"
+    "|INITIAL(\\^{0,10})|INITIAL(\\~[0-9]{1,7})|" + LOGICAL_ID_PATTERN + ")"
 )
-NEW_VERSION_PATTERN = "NEW"
+NEW_VERSION = "NEW"
+NEW_VERSION_PATTERN = "((" + LOGICAL_ID_PATTERN + ")\\.\\.)?" + NEW_VERSION
 VERSIONS_PATTERN = (
-    "(" + NEW_VERSION_PATTERN + ")|"
-    "^((" + UNNAMED_VERSION_PATTERN + ")"
+    "^((?P<new>" + NEW_VERSION_PATTERN + ")"
+    "|(" + UNNAMED_VERSION_PATTERN + ")"
     "|((" + UNNAMED_VERSION_PATTERN + "(," + UNNAMED_VERSION_PATTERN + ")+))"
-    "|((" + UNNAMED_VERSION_PATTERN + ".." + UNNAMED_VERSION_PATTERN + ")))$"
+    "|((" + UNNAMED_VERSION_PATTERN + "\\.\\." + UNNAMED_VERSION_PATTERN + ")))$"
 )
 VERSIONS_REGEX = re.compile(VERSIONS_PATTERN)
 
@@ -557,8 +560,8 @@ def _is_coll_table_versions_name(value: str) -> bool:
         if not versions_match:
             return False
         # Mirror parse_versions' second phase: unless the NEW branch
-        # (group 1) matched, every member must parse as a version.
-        if versions_match.group(1) is None:
+        # matched, every member must parse as a version.
+        if versions_match.group("new") is None:
             if ".." in versions:
                 members = versions.split("..")
             elif "," in versions:
@@ -576,14 +579,15 @@ def reads_several_versions(reference: str) -> bool:
     its function more than one version of the table: ``NEW`` (every version
     since the function's previous run; on its first run, every version; each
     version goes to one run, and a cancelled run's versions go to the next
-    one), a ``v..v`` range or a ``v,v`` list.
+    one), ``<id>..NEW`` (the same, leaving out the versions older than
+    ``<id>``), a ``v..v`` range or a ``v,v`` list.
     Such an input fills a list slot (``TableFramesSpec``); a single slot
     cannot hold more than one."""
     match = VERSIONED_TABLE_REGEX.match(reference)
     versions = match.group("versions") if match else None
     if versions is None:
         return False
-    return versions == NEW_VERSION_PATTERN or ".." in versions or "," in versions
+    return versions == NEW_VERSION or ".." in versions or "," in versions
 
 
 def input_slot_modes(
