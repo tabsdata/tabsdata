@@ -10,8 +10,8 @@ they introspect the connectors registered through the SPI registry
 (``avail_srcs`` / ``avail_stream_srcs`` / ``avail_dests``) and speak the
 connectors' own envelope dialect (``{kind, apiVersion, type, spec}``). The
 other commands read the server's catalog of a source/destination collection's
-connection and run probes (``check``, ``metadata``, ``sample``) against it as
-server-side jobs.
+connection, check it, re-read its schema and read sample rows of its entities,
+each through the server.
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from tabsdatak.cli._internal import internal_option
 from tabsdatak.cli._prompted import pinned, prompted
 from tabsdatak.cli._registry import cli_command
 from tabsdatak.cli.cli_utils import (
-    IdType,
     all_projects_option,
     ancestry,
     command_failure,
@@ -55,7 +54,7 @@ from tabsdatak.cli.cli_utils import (
 from tabsdatak.cli.td._wait import (
     require_wait,
     timeout_option,
-    wait_connection_probe,
+    wait_connection_refresh,
     wait_option,
 )
 from tabsdatak.common._tabular import Column, Kind, RecordView, TableView
@@ -226,8 +225,8 @@ def validate(ctx, file):
 _MODES = {"src": "S", "dest": "D"}
 _MODE_OF = {code: mode for mode, code in _MODES.items()}
 _CHECK_STATUSES = ("ok", "error", "unknown", "timeout", "unsupported")
-PROBE_TIMEOUT_SECONDS = 60.0
-MAX_PROBE_TIMEOUT_SECONDS = 300.0
+REFRESH_TIMEOUT_SECONDS = 60.0
+MAX_REFRESH_TIMEOUT_SECONDS = 300.0
 DEFAULT_SAMPLE_ROWS = 20
 MAX_SAMPLE_ROWS = 100
 LOCAL_ENTITIES_SHOWN = 20
@@ -272,21 +271,6 @@ def mode_option(fn):
         type=click.Choice(tuple(_MODES)),
         help="Only source (src) or destination (dest) connections.",
     )(fn)
-
-
-def _wait_options(default: bool):
-    def decorate(fn):
-        fn = timeout_option(PROBE_TIMEOUT_SECONDS, MAX_PROBE_TIMEOUT_SECONDS)(fn)
-        return wait_option("the probe", "the probe", default)(fn)
-
-    return decorate
-
-
-_PROBE_ID_HINT = (
-    "'tdk connection check|refresh|sample --name NAME' starts a probe and prints "
-    "its id; the collection NAME goes to those commands, not to '--probe'."
-)
-_PROBE_ID = IdType(_PROBE_ID_HINT)
 
 
 def _collection_name(ctx: click.Context, name: str | None) -> str:
@@ -342,45 +326,6 @@ def _fields_view(title: str, rows: list[tuple[str, object]]) -> RecordView:
             value = serialize(value, "yaml").rstrip("\n")
         fields.append((label, present(value)))
     return RecordView(title=title, fields=fields)
-
-
-def _probe_rows(probe: dict) -> list[tuple[str, object]]:
-    return [
-        ("Probe ID", probe.get("probe_id")),
-        ("Collection", probe.get("collection")),
-        ("Kind", probe.get("kind")),
-        ("Status", probe.get("status")),
-        ("Requested on", probe.get("requested_on")),
-        ("Ended on", probe.get("ended_on")),
-        ("Result", probe.get("result")),
-        ("Error", (probe.get("error") or {}).get("message")),
-    ]
-
-
-def _render_probe(ctx: click.Context, probe: dict) -> None:
-    render(
-        ctx,
-        data=probe,
-        view=lambda: _fields_view("Connection probe", _probe_rows(probe)),
-    )
-
-
-def _run_probe(
-    ctx: click.Context,
-    kind: str,
-    name: str | None,
-    wait: bool,
-    timeout: float | None,
-    **params,
-) -> dict:
-    server: TabsdataServer = ctx.obj["tabsdataserver"]
-    probe = server.submit_connection_probe(name, kind, **params)
-    progress(ctx, f"The {kind} probe of '{name}' is {probe.get('status')}.")
-    if not wait:
-        return probe
-    return wait_connection_probe(
-        ctx, server, probe, PROBE_TIMEOUT_SECONDS if timeout is None else timeout
-    )
 
 
 @capability("analytics", "read")
@@ -453,6 +398,29 @@ def list_(ctx: click.Context, all_projects: bool, type_, mode, status):
         raise command_failure(ctx, "list connections", e)
 
 
+def _catalog_rows(catalog: dict) -> list[tuple[str, object]]:
+    compatible = catalog.get("compatible") or {}
+    return [
+        ("Collection", catalog.get("collection")),
+        ("Project", catalog.get("project")),
+        ("Kind", catalog.get("kind")),
+        ("Types", ", ".join(compatible.get("types") or [])),
+        ("Publishers", ", ".join(compatible.get("publishers") or [])),
+        ("Subscribers", ", ".join(compatible.get("subscribers") or [])),
+        ("Mode", _MODE_OF.get(catalog.get("collection_type"))),
+        ("Check", catalog.get("check_status")),
+        ("Check error", catalog.get("check_error")),
+        ("Checked on", catalog.get("checked_on")),
+        ("Metadata", catalog.get("metadata_status")),
+        ("Metadata error", catalog.get("metadata_error")),
+        ("Metadata on", catalog.get("metadata_on")),
+        ("Refreshing", catalog.get("refreshing")),
+        ("Entities", catalog.get("entity_count")),
+        ("Truncated", catalog.get("truncated")),
+        ("Schema hash", catalog.get("schema_hash")),
+    ]
+
+
 @capability("analytics", "read", escalate={"--definition": {"credential": "session"}})
 @connection.command()
 @proj_option
@@ -465,43 +433,42 @@ def list_(ctx: click.Context, all_projects: bool, type_, mode, status):
         "Needs a user session with manage_project."
     ),
 )
+@wait_option("a pending schema read", "the read")
+@timeout_option(REFRESH_TIMEOUT_SECONDS, MAX_REFRESH_TIMEOUT_SECONDS)
 @format_option
 @view_options()
 @record_fields_option
 @click.pass_context
-def get(ctx: click.Context, name: str, definition: bool):
-    """Display the catalog of a collection's connection: probe status, schema
-    fingerprint and the compatible local connectors"""
+def get(
+    ctx: click.Context,
+    name: str,
+    definition: bool,
+    wait: bool,
+    timeout: float | None,
+):
+    """Display the catalog of a collection's connection: check and metadata
+    status, schema fingerprint and the compatible local connectors"""
     from tabsdatak.cli.td.collection_group import _public_connection
 
+    require_wait(wait, timeout)
     try:
         server: TabsdataServer = ctx.obj["tabsdataserver"]
         catalog = server.get_connection_catalog(name)
+        if wait:
+            catalog = wait_connection_refresh(
+                ctx,
+                server,
+                name,
+                catalog,
+                REFRESH_TIMEOUT_SECONDS if timeout is None else timeout,
+            )
         if definition:
             catalog["definition"] = _public_connection(
                 server.get_collection_connection(name)
             )
 
         def _view():
-            compatible = catalog.get("compatible") or {}
-            rows = [
-                ("Collection", catalog.get("collection")),
-                ("Project", catalog.get("project")),
-                ("Kind", catalog.get("kind")),
-                ("Types", ", ".join(compatible.get("types") or [])),
-                ("Publishers", ", ".join(compatible.get("publishers") or [])),
-                ("Subscribers", ", ".join(compatible.get("subscribers") or [])),
-                ("Mode", _MODE_OF.get(catalog.get("collection_type"))),
-                ("Check", catalog.get("check_status")),
-                ("Check error", catalog.get("check_error")),
-                ("Checked on", catalog.get("checked_on")),
-                ("Metadata", catalog.get("metadata_status")),
-                ("Metadata error", catalog.get("metadata_error")),
-                ("Metadata on", catalog.get("metadata_on")),
-                ("Entities", catalog.get("entity_count")),
-                ("Truncated", catalog.get("truncated")),
-                ("Schema hash", catalog.get("schema_hash")),
-            ]
+            rows = _catalog_rows(catalog)
             if definition:
                 rows.append(("Definition", catalog["definition"]))
             return _fields_view("Connection", rows)
@@ -595,7 +562,6 @@ def _sample_rows(entity, columns: list[str], rows: list, truncated: bool) -> dic
 @connection.command(login=False)
 @proj_option
 @_name_option
-@_wait_options(default=True)
 @click.option(
     "--conn-file",
     help=(
@@ -621,11 +587,10 @@ def _sample_rows(entity, columns: list[str], rows: list, truncated: bool) -> dic
 @format_option
 @view_options()
 @click.pass_context
-def check(ctx: click.Context, name, wait, timeout, conn_file, metadata, sample, limit):
-    """Check that a collection's connection connects, as a server-side probe.
-    A check that ran and could not connect exits 0 with 'ok: false' in its
-    result"""
-    require_wait(wait, timeout)
+def check(ctx: click.Context, name, conn_file, metadata, sample, limit):
+    """Check that a collection's connection connects, now, through the server.
+    A check that ran and could not connect, ran out of time or is not
+    supported exits 0 with its 'check_status'"""
     if conn_file is None:
         if metadata or sample or limit is not None:
             raise click.UsageError(
@@ -646,7 +611,22 @@ def check(ctx: click.Context, name, wait, timeout, conn_file, metadata, sample, 
             return
         verify_login_or_prompt(ctx)
         name = _collection_name(ctx, name)
-        _render_probe(ctx, _run_probe(ctx, "check", name, wait, timeout))
+        server: TabsdataServer = ctx.obj["tabsdataserver"]
+        progress(ctx, f"Checking the connection of '{name}'...")
+        checked = server.check_connection(name)
+        render(
+            ctx,
+            data=checked,
+            view=lambda: _fields_view(
+                "Connection check",
+                [
+                    ("Collection", checked.get("collection")),
+                    ("Check", checked.get("check_status")),
+                    ("Check error", checked.get("check_error")),
+                    ("Checked on", checked.get("checked_on")),
+                ],
+            ),
+        )
     except Exception as e:
         raise command_failure(ctx, "check the connection", e)
 
@@ -655,38 +635,46 @@ def check(ctx: click.Context, name, wait, timeout, conn_file, metadata, sample, 
 @connection.command()
 @proj_option
 @_collection_option
-@_wait_options(default=True)
+@wait_option("the refresh", "the refresh", default=True)
+@timeout_option(REFRESH_TIMEOUT_SECONDS, MAX_REFRESH_TIMEOUT_SECONDS)
 @format_option
 @view_options()
 @click.pass_context
 def refresh(ctx: click.Context, name, wait, timeout):
-    """Explore a collection's connection again, as a server-side probe, and
-    replace its catalog of entities"""
+    """Re-read the schema of a collection's connection, through the server,
+    and replace its catalog of entities"""
     require_wait(wait, timeout)
     try:
-        _render_probe(ctx, _run_probe(ctx, "metadata", name, wait, timeout))
+        server: TabsdataServer = ctx.obj["tabsdataserver"]
+        catalog = server.refresh_connection(name)
+        state = "running" if catalog.get("refreshing") else "done"
+        progress(ctx, f"The refresh of '{name}' is {state}.")
+        if wait:
+            catalog = wait_connection_refresh(
+                ctx,
+                server,
+                name,
+                catalog,
+                REFRESH_TIMEOUT_SECONDS if timeout is None else timeout,
+            )
+        render(
+            ctx,
+            data=catalog,
+            view=lambda: _fields_view("Connection", _catalog_rows(catalog)),
+        )
     except Exception as e:
         raise command_failure(ctx, "refresh the connection", e)
 
 
-def _sample_document(probe: dict) -> dict:
-    result = probe.get("result") or {}
-    base = {
-        "probe_id": probe.get("probe_id"),
-        "expires_on": probe.get("expires_on"),
-        "waited_ms": probe.get("waited_ms"),
-    }
+def _sample_document(entity: str, result: dict) -> dict:
     if result.get("supported") is False:
-        return {**base, "supported": False}
-    return {
-        **base,
-        **_sample_rows(
-            result.get("entity"),
-            result.get("columns") or [],
-            result.get("rows") or [],
-            truncated=bool(result.get("truncated")),
-        ),
-    }
+        return {"supported": False}
+    return _sample_rows(
+        result.get("entity") or entity,
+        result.get("columns") or [],
+        result.get("rows") or [],
+        truncated=bool(result.get("truncated")),
+    )
 
 
 @capability("development", "read")
@@ -707,22 +695,19 @@ def _sample_document(probe: dict) -> dict:
     show_default=True,
     help="Rows to read.",
 )
-@_wait_options(default=True)
 @format_option
 @view_options()
 @click.pass_context
-def sample(ctx: click.Context, name, entity, limit, wait, timeout):
-    """Read sample rows of a catalog entity, as a server-side probe. The rows
-    are kept on the server for ten minutes and the read is audit-logged"""
-    require_wait(wait, timeout)
+def sample(ctx: click.Context, name, entity, limit):
+    """Read sample rows of a catalog entity. The server reads them from the
+    external system and returns them, never stores them, and audit-logs each
+    read"""
     try:
-        probe = _run_probe(
-            ctx, "sample", name, wait, timeout, entity=entity, limit=limit
+        server: TabsdataServer = ctx.obj["tabsdataserver"]
+        progress(ctx, f"Reading sample rows of '{entity}' from '{name}'...")
+        document = _sample_document(
+            entity, server.sample_connection(name, entity=entity, limit=limit)
         )
-        if not wait:
-            _render_probe(ctx, probe)
-            return
-        document = _sample_document(probe)
 
         if document.get("supported") is False:
             if output_format(ctx) == "table":
@@ -790,37 +775,3 @@ def entities(ctx: click.Context, name, schema):
         render_list(ctx, items=rows, truncated=truncated, view=_view)
     except Exception as e:
         raise command_failure(ctx, "list the connection entities", e)
-
-
-@capability("operations", "read")
-@connection.command()
-@proj_option
-@click.option(
-    "--probe",
-    "probe_id",
-    type=_PROBE_ID,
-    required=True,
-    help=(
-        "ID of the probe to display, as 'tdk connection check|refresh|sample' print it."
-    ),
-)
-@_wait_options(default=False)
-@format_option
-@view_options()
-@click.pass_context
-def probe(ctx: click.Context, probe_id, wait, timeout):
-    """Display a connection probe"""
-    require_wait(wait, timeout)
-    try:
-        server: TabsdataServer = ctx.obj["tabsdataserver"]
-        found = server.get_connection_probe(probe_id)
-        if wait:
-            found = wait_connection_probe(
-                ctx,
-                server,
-                found,
-                PROBE_TIMEOUT_SECONDS if timeout is None else timeout,
-            )
-        _render_probe(ctx, found)
-    except Exception as e:
-        raise command_failure(ctx, "display the probe", e)

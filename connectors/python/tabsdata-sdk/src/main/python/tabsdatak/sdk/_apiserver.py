@@ -467,11 +467,14 @@ class APIServer:
         path: str,
         refresh_if_needed: bool,
         content_type=None,
+        retry_busy: bool = True,
         **kwargs,
     ):
         if refresh_if_needed:
             self._refresh_token_if_needed()
-        response = self.request_once(method, path, content_type, **kwargs)
+        response = self.request_once(
+            method, path, content_type, retry_busy=retry_busy, **kwargs
+        )
         deadline = None
         while (
             refresh_if_needed
@@ -483,10 +486,19 @@ class APIServer:
             if not self.await_new_token(self.bearer_token, deadline):
                 break
             logger.debug("Retrying with the session another process refreshed")
-            response = self.request_once(method, path, content_type, **kwargs)
+            response = self.request_once(
+                method, path, content_type, retry_busy=retry_busy, **kwargs
+            )
         return response
 
-    def request_once(self, method: str, path: str, content_type=None, **kwargs):
+    def request_once(
+        self,
+        method: str,
+        path: str,
+        content_type=None,
+        retry_busy: bool = True,
+        **kwargs,
+    ):
         headers = dict(self.authentication_header)
         version = client_version()
         if version:
@@ -495,7 +507,7 @@ class APIServer:
         if content_type:
             headers["Content-Type"] = content_type
         default_session, get_session = _http_sessions(
-            self.connect_attempts, self.retry_attempts
+            self.connect_attempts, self.retry_attempts if retry_busy else 0
         )
         session = get_session if method == "get" else default_session
         return getattr(session, method)(
@@ -778,12 +790,14 @@ class APIServer:
         return self.raise_for_status_or_return(raise_for_status, response)
 
     def connection_catalog_get(
-        self, collection_name: str, raise_for_status: bool = True
+        self, collection_name: str, wait: int = None, raise_for_status: bool = True
     ):
+        """Read the catalog; ``wait`` (at most 55 seconds) holds the request
+        until the schema read asked for is stored."""
         endpoint = self._scoped(
             f"/collections/{_path_segment(collection_name)}/connection/catalog"
         )
-        response = self.get(endpoint)
+        response = self.get(endpoint, self.get_params_dict(["wait"], [wait]))
         return self.raise_for_status_or_return(raise_for_status, response)
 
     def connection_entity_list(
@@ -814,38 +828,55 @@ class APIServer:
         response = self.get(endpoint, params)
         return self.raise_for_status_or_return(raise_for_status, response)
 
-    def connection_probe_submit(
+    def connection_check(self, collection_name: str, raise_for_status: bool = True):
+        """Check the connection now; ``200`` with the check's outcome. A
+        ``503`` is the check's own answer (no explorer, busy, unreachable or
+        out of time), so it is not retried: retrying would reach the external
+        system again."""
+        endpoint = self._scoped(
+            f"/collections/{_path_segment(collection_name)}/connection/check"
+        )
+        response = self.send_request("post", endpoint, True, retry_busy=False)
+        return self.raise_for_status_or_return(raise_for_status, response)
+
+    def connection_refresh(
+        self, collection_name: str, wait: int = None, raise_for_status: bool = True
+    ):
+        """Ask for, or join, a schema read; ``200`` with the catalog, held up
+        to ``wait`` seconds (at most 55) until the read is stored. A ``503``
+        (no explorer configured) is not retried."""
+        endpoint = self._scoped(
+            f"/collections/{_path_segment(collection_name)}/connection/refresh"
+        )
+        response = self.send_request(
+            "post",
+            endpoint,
+            True,
+            retry_busy=False,
+            params=self.get_params_dict(["wait"], [wait]),
+        )
+        return self.raise_for_status_or_return(raise_for_status, response)
+
+    def connection_sample(
         self,
         collection_name: str,
-        kind: str,
         entity: str = None,
+        entities: list[str] = None,
         limit: int = None,
         raise_for_status: bool = True,
-        entities: list[str] = None,
     ):
-        """Submit a probe; ``202`` with the probe, or with the active probe an
-        identical submission already started."""
+        """Sample catalog entities; ``200`` with their rows. A ``503`` is the
+        sample's own answer (no explorer, busy, unreachable or out of time),
+        so it is not retried: retrying would read the external system again."""
         endpoint = self._scoped(
-            f"/collections/{_path_segment(collection_name)}/connection/probes"
+            f"/collections/{_path_segment(collection_name)}/connection/sample"
         )
         data = self.get_params_dict(
-            ["kind", "entity", "entities", "limit"], [kind, entity, entities, limit]
+            ["entity", "entities", "limit"], [entity, entities, limit]
         )
-        response = self.post(endpoint, json=data)
-        return self.raise_for_status_or_return(raise_for_status, response)
-
-    def connection_probe_get(
-        self, probe_id: str, wait: int = None, raise_for_status: bool = True
-    ):
-        """Read a probe; ``wait`` (at most 55 seconds) holds the request until
-        the probe ends."""
-        endpoint = self._scoped(f"/connection-probes/{_path_segment(probe_id)}")
-        response = self.get(endpoint, self.get_params_dict(["wait"], [wait]))
-        return self.raise_for_status_or_return(raise_for_status, response)
-
-    def connection_probe_cancel(self, probe_id: str, raise_for_status: bool = True):
-        endpoint = self._scoped(f"/connection-probes/{_path_segment(probe_id)}/cancel")
-        response = self.post(endpoint)
+        response = self.send_request(
+            "post", endpoint, True, retry_busy=False, json=data
+        )
         return self.raise_for_status_or_return(raise_for_status, response)
 
     def collection_get_by_name(

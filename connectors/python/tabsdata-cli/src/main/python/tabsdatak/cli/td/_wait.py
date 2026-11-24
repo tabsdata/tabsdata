@@ -2,13 +2,14 @@
 # Copyright 2026 Tabsdata Inc.
 #
 
-"""Bounded waits for plans, transactions, function runs and connection probes.
+"""Bounded waits for plans, transactions, function runs and connection
+refreshes.
 
 A wait runs for ``--timeout`` seconds, else the machine run's
 ``wait_seconds``, or without limit for humans; the machine run's ``max_wait``
 and the expiry of a ``TDK_BEARER`` session cap it. Running out of time exits 7
 (``wait_timeout``) with the argv that resumes the wait, which never triggers
-anything again; a wait that ends with runs (or a probe) that did not succeed
+anything again; a wait that ends with runs (or a refresh) that did not succeed
 exits 8 (``run_failed``)."""
 
 from __future__ import annotations
@@ -563,42 +564,45 @@ def wait_listing(
     return items
 
 
-def wait_connection_probe(
-    ctx: click.Context, server: TabsdataServer, probe: dict, timeout: float | None
-) -> dict:
-    """Wait for a connection probe; returns it, with ``waited_ms``, once it
-    succeeded."""
-    from tabsdatak.sdk.tabsdata_server import PROBE_FINAL_STATUSES, WaitTimeout
+_REFRESH_FAILED = frozenset({"error", "timeout"})
 
-    probe_id = probe["probe_id"]
-    named = f"{probe.get('kind', 'connection')} probe '{probe_id}'"
-    subject = f"The {named}"
-    argv = ["tdk", "connection", "probe", "--probe", probe_id, "--wait"]
-    if server.connection.project:
-        argv += ["--proj", server.connection.project]
-    resume = _resume(ctx, argv)
+
+def wait_connection_refresh(
+    ctx: click.Context,
+    server: TabsdataServer,
+    name: str,
+    catalog: dict,
+    timeout: float | None,
+) -> dict:
+    """Wait for the schema re-read of a collection's connection that
+    ``catalog`` shows; returns the catalog, with ``waited_ms``, once the
+    re-read succeeded."""
+    from tabsdatak.sdk.tabsdata_server import WaitTimeout
+
+    subject = f"The refresh of '{name}'"
     started = time.monotonic()
-    if probe.get("status") not in PROBE_FINAL_STATUSES:
+    if catalog.get("refreshing"):
         wait = budget(ctx, timeout)
-        seen = [probe]
-        progress(ctx, f"Waiting for the {named} to finish...")
+        seen = [catalog]
+        progress(ctx, f"Waiting for the refresh of '{name}' to finish...")
         try:
-            probe = server.wait_connection_probe(
-                probe_id,
+            catalog = server.wait_connection_refresh(
+                name,
                 timeout=wait.seconds,
                 on_update=lambda current: seen.__setitem__(0, current),
             )
         except WaitTimeout:
-            raise _timeout(
-                wait, subject, seen[0].get("status", "running"), resume, seen[0]
-            )
-    status = probe.get("status")
-    if status != "succeeded":
-        error = probe.get("error") or {}
+            argv = ["tdk", "connection", "get", "--name", name]
+            if server.connection.project:
+                argv += ["--proj", server.connection.project]
+            resume = _resume(ctx, [*argv, "--wait"])
+            raise _timeout(wait, subject, "running", resume, seen[0])
+    status = catalog.get("metadata_status")
+    if status in _REFRESH_FAILED:
+        error = catalog.get("metadata_error")
         raise TdkException(
             "run_failed",
-            f"{subject} ended {status}"
-            + (f": {error['message']}" if error.get("message") else "."),
-            state=probe,
+            f"{subject} ended with {status}" + (f": {error}" if error else "."),
+            state=catalog,
         )
-    return {**probe, "waited_ms": _elapsed_ms(started)}
+    return {**catalog, "waited_ms": _elapsed_ms(started)}

@@ -47,57 +47,57 @@ def _server(read_timeout: float = 60) -> ts.TabsdataServer:
     return server
 
 
-def _probes(server, clock, statuses, hold=0.0):
+def _catalogs(server, clock, refreshing, hold=0.0):
     waits = []
-    statuses = iter(statuses)
+    refreshing = iter(refreshing)
 
-    def _get(probe_id, wait=None):
+    def _get(name, wait=None):
         waits.append(wait)
         clock.now += wait if hold is None else min(wait, hold)
-        return _response({"probe_id": probe_id, "status": next(statuses)})
+        return _response({"collection": name, "refreshing": next(refreshing)})
 
-    server.connection.connection_probe_get.side_effect = _get
+    server.connection.connection_catalog_get.side_effect = _get
     return waits
 
 
-def test_wait_long_polls_until_the_probe_ends(clock):
+def test_wait_long_polls_the_catalog_until_the_refresh_ends(clock):
     server = _server()
-    waits = _probes(server, clock, ["running", "succeeded"], hold=None)
+    waits = _catalogs(server, clock, [True, False], hold=None)
     seen = []
-    probe = server.wait_connection_probe("PR1", timeout=100, on_update=seen.append)
-    assert probe["status"] == "succeeded"
+    catalog = server.wait_connection_refresh("crm", timeout=100, on_update=seen.append)
+    assert catalog["refreshing"] is False
     assert waits == [55, 45]
-    assert [p["status"] for p in seen] == ["running", "succeeded"]
+    assert [c["refreshing"] for c in seen] == [True, False]
     assert clock.sleeps == []
 
 
 def test_wait_stays_under_the_read_timeout(clock):
     server = _server(read_timeout=30)
-    waits = _probes(server, clock, ["queued", "failed"], hold=None)
-    assert server.wait_connection_probe("PR1")["status"] == "failed"
+    waits = _catalogs(server, clock, [True, False], hold=None)
+    assert server.wait_connection_refresh("crm")["refreshing"] is False
     assert waits == [25, 25]
 
 
-def test_wait_raises_with_the_last_probe_when_the_budget_runs_out(clock):
+def test_wait_raises_with_the_last_catalog_when_the_budget_runs_out(clock):
     server = _server()
-    _probes(server, clock, ["queued", "running", "running"], hold=None)
+    _catalogs(server, clock, [True, True, True], hold=None)
     with pytest.raises(ts.WaitTimeout) as raised:
-        server.wait_connection_probe("PR1", timeout=70)
-    assert raised.value.last["status"] == "running"
+        server.wait_connection_refresh("crm", timeout=70)
+    assert raised.value.last["refreshing"] is True
     assert raised.value.timeout == 70
 
 
-def test_a_probe_ended_on_submission_needs_no_long_poll(clock):
+def test_a_catalog_not_refreshing_needs_no_long_poll(clock):
     server = _server()
-    waits = _probes(server, clock, ["cancelled"])
-    assert server.wait_connection_probe("PR1", timeout=10)["status"] == "cancelled"
+    waits = _catalogs(server, clock, [False])
+    assert server.wait_connection_refresh("crm", timeout=10)["refreshing"] is False
     assert waits == [10]
 
 
 def test_a_zero_wait_sleeps_between_reads(clock):
     server = _server(read_timeout=3)
-    waits = _probes(server, clock, ["running", "succeeded"])
-    server.wait_connection_probe("PR1")
+    waits = _catalogs(server, clock, [True, False])
+    server.wait_connection_refresh("crm")
     assert waits == [0, 0]
     assert clock.sleeps == [ts.WAIT_FIRST_INTERVAL]
 
@@ -183,6 +183,16 @@ def test_listed_connections_and_the_catalog_carry_their_compatibility(registry):
         "check_status:eq:ok"
     ]
     assert server.get_connection_catalog("crm")["compatible"]["types"] == []
+    server.connection.connection_catalog_get.assert_called_once_with("crm", wait=None)
+    server.connection.connection_refresh.return_value = _response({
+        "collection": "crm",
+        "kind": registry,
+        "refreshing": True,
+    })
+    refreshed = server.refresh_connection("crm", wait=5)
+    assert refreshed["compatible"]["types"] == ["pg-in", "pg-cdc", "pg-out"]
+    assert refreshed["refreshing"] is True
+    server.connection.connection_refresh.assert_called_once_with("crm", wait=5)
 
 
 def _api(project: str | None = "p1") -> a.APIServer:
@@ -213,43 +223,152 @@ def test_the_catalog_routes_are_scoped_to_the_project():
     api.connection_catalog_get("crm", raise_for_status=False)
     assert api.get.call_args.args == (
         "/projects/p1/collections/crm/connection/catalog",
+        {},
+    )
+    api.connection_catalog_get("crm", wait=55, raise_for_status=False)
+    assert api.get.call_args.args == (
+        "/projects/p1/collections/crm/connection/catalog",
+        {"wait": 55},
     )
     api.connection_entity_list("crm", fields=True, request_len=5, raise_for_status=False)
     assert api.get.call_args.args == (
         "/projects/p1/collections/crm/connection/entities",
         {"len": 5, "fields": "true"},
     )
-    api.connection_probe_get("PR1", wait=55, raise_for_status=False)
-    assert api.get.call_args.args == (
-        "/projects/p1/connection-probes/PR1",
-        {"wait": 55},
-    )
     with pytest.raises(a.NoProjectSelectedError):
-        _api(project=None).connection_probe_get("PR1")
+        _api(project=None).connection_catalog_get("crm")
 
 
-def test_probe_submissions_send_only_the_given_params():
+def test_a_check_posts_nothing_and_retries_no_busy_answer():
     api = _api()
-    api.connection_probe_submit("crm", "check", raise_for_status=False)
-    assert api.post.call_args.args == ("/projects/p1/collections/crm/connection/probes",)
-    assert api.post.call_args.kwargs == {"json": {"kind": "check"}}
-    api.connection_probe_submit(
-        "crm", "sample", entity="db.t", limit=5, raise_for_status=False
+    api.send_request = MagicMock(return_value=MagicMock(status_code=200))
+    api.connection_check("crm", raise_for_status=False)
+    assert api.send_request.call_args.args == (
+        "post",
+        "/projects/p1/collections/crm/connection/check",
+        True,
     )
-    assert api.post.call_args.kwargs == {
-        "json": {"kind": "sample", "entity": "db.t", "limit": 5}
+    assert api.send_request.call_args.kwargs == {"retry_busy": False}
+    with pytest.raises(a.NoProjectSelectedError):
+        _api(project=None).connection_check("crm")
+
+
+def test_a_refresh_posts_its_wait_and_retries_no_busy_answer():
+    api = _api()
+    api.send_request = MagicMock(return_value=MagicMock(status_code=200))
+    api.connection_refresh("crm", wait=55, raise_for_status=False)
+    assert api.send_request.call_args.args == (
+        "post",
+        "/projects/p1/collections/crm/connection/refresh",
+        True,
+    )
+    assert api.send_request.call_args.kwargs == {
+        "retry_busy": False,
+        "params": {"wait": 55},
     }
-    api.connection_probe_cancel("PR1", raise_for_status=False)
-    assert api.post.call_args.args == ("/projects/p1/connection-probes/PR1/cancel",)
+    api.connection_refresh("crm", raise_for_status=False)
+    assert api.send_request.call_args.kwargs["params"] == {}
 
 
-def test_a_rate_limited_submission_raises_with_its_status():
+def test_a_check_returns_its_outcome():
+    server = _server()
+    outcome = {
+        "connection_id": "C1",
+        "collection": "crm",
+        "check_status": "error",
+        "check_error": "refused",
+        "checked_on": 1,
+    }
+    server.connection.connection_check.return_value = _response(outcome)
+    assert server.check_connection("crm") == outcome
+    server.connection.connection_check.assert_called_once_with("crm")
+
+
+def test_a_sample_posts_only_the_given_params_and_retries_no_busy_answer():
+    api = _api()
+    api.send_request = MagicMock(return_value=MagicMock(status_code=200))
+    api.connection_sample("crm", entity="db.t", limit=5, raise_for_status=False)
+    assert api.send_request.call_args.args == (
+        "post",
+        "/projects/p1/collections/crm/connection/sample",
+        True,
+    )
+    assert api.send_request.call_args.kwargs == {
+        "retry_busy": False,
+        "json": {"entity": "db.t", "limit": 5},
+    }
+    api.connection_sample("crm", entities=["a", "b"], raise_for_status=False)
+    assert api.send_request.call_args.kwargs["json"] == {"entities": ["a", "b"]}
+    with pytest.raises(a.NoProjectSelectedError):
+        _api(project=None).connection_sample("crm", entity="db.t")
+
+
+def test_a_sample_returns_its_rows():
+    server = _server()
+    rows = {"entity": "db.t", "columns": ["id"], "rows": [[1]], "truncated": False}
+    server.connection.connection_sample.return_value = _response(rows)
+    assert server.sample_connection("crm", entity="db.t", limit=1) == rows
+    server.connection.connection_sample.assert_called_once_with(
+        "crm", entity="db.t", entities=None, limit=1
+    )
+
+
+@pytest.fixture
+def busy_server():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    hits = []
+
+    class Busy(BaseHTTPRequestHandler):
+        def do_POST(self):
+            hits.append(self.path)
+            body = b'{"error_description": "explorer_busy: retry after 7s"}'
+            self.send_response(503)
+            self.send_header("Retry-After", "7")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Busy)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}", hits
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda api: api.connection_sample("crm", entity="db.t"),
+        lambda api: api.connection_check("crm"),
+    ],
+    ids=["sample", "check"],
+)
+def test_a_busy_explorer_is_answered_once_with_its_retry_after(busy_server, call):
+    url, hits = busy_server
+    api = a.APIServer(url)
+    api.project = "p1"
+    with pytest.raises(a.APIServerError) as raised:
+        call(api)
+    assert (raised.value.status, raised.value.retry_after) == (503, 7.0)
+    assert len(hits) == 1
+
+
+def test_a_rate_limited_check_raises_with_its_status():
     server = _server()
     response = MagicMock(status_code=429, headers={})
     response.json.return_value = {"error_description": "rate_limited: retry after 9s"}
-    server.connection.connection_probe_submit.side_effect = (
-        a.APIServerError.from_response(response)
+    server.connection.connection_check.side_effect = a.APIServerError.from_response(
+        response
     )
     with pytest.raises(a.APIServerError) as raised:
-        server.submit_connection_probe("crm", "check")
+        server.check_connection("crm")
     assert raised.value.status == 429

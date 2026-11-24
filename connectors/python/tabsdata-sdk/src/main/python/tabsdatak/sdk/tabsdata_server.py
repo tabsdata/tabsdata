@@ -82,9 +82,8 @@ WAIT_POLL_INTERVAL = 5.0
 WAIT_MIN_READ_TIMEOUT = 1.0
 WAIT_OUTAGE_GRACE = 120.0
 DOWNLOAD_CHUNK_BYTES = 1024 * 1024
-PROBE_MAX_WAIT_SECONDS = 55
-PROBE_WAIT_MARGIN_SECONDS = 5
-PROBE_FINAL_STATUSES = frozenset({"succeeded", "failed", "timeout", "cancelled"})
+CATALOG_MAX_WAIT_SECONDS = 55
+CATALOG_WAIT_MARGIN_SECONDS = 5
 
 
 class WaitTimeout(TimeoutError):
@@ -4579,15 +4578,23 @@ class TabsdataServer:
             cursor,
         )
 
-    def get_connection_catalog(self, name: str) -> dict:
+    def get_connection_catalog(self, name: str, wait: int = None) -> dict:
         """
-        Read the catalog of a collection's connection: its probe status and
-        schema fingerprint, with its ``compatible`` connectors.
+        Read the catalog of a collection's connection: its check and metadata
+        status, its schema fingerprint and whether a schema read asked for is
+        not stored yet (``refreshing``), with its ``compatible`` connectors.
+        Reading starts no read: the server's explorer reads each schema again
+        on its own about every hour (``catalog.refresh_interval``), and within
+        seconds of the connection being created, changed or refreshed; when
+        its last read failed or is still running, about three minutes after
+        that read started. With
+        ``wait``, the server holds the request up to that many seconds (at
+        most 55) until the read asked for is stored.
 
         Raises:
             APIServerError: If the catalog could not be read.
         """
-        response = self.connection.connection_catalog_get(name)
+        response = self.connection.connection_catalog_get(name, wait=wait)
         return _with_compatibility(response.json()["data"])
 
     def list_connection_entities_generator(
@@ -4599,7 +4606,7 @@ class TabsdataServer:
         cursor: ListCursor | None = None,
     ) -> Listing[dict]:
         """
-        Yield the entities the last metadata probe of a collection's
+        Yield the entities the last schema read of a collection's
         connection found; ``fields`` adds each entity's document.
 
         Raises:
@@ -4618,90 +4625,116 @@ class TabsdataServer:
             cursor,
         )
 
-    def submit_connection_probe(
-        self,
-        name: str,
-        kind: str,
-        entity: str = None,
-        limit: int = None,
-        entities: list[str] = None,
-    ) -> dict:
+    def check_connection(self, name: str) -> dict:
         """
-        Submit a ``check``, ``metadata`` or ``sample`` probe of a collection's
-        connection. An identical probe still active is joined instead: its
-        ``probe_id`` comes back.
+        Check now that a collection's connection connects, and return the
+        outcome the catalog keeps: ``{"connection_id", "collection",
+        "check_status", "check_error", "checked_on"}``. A check that could
+        not connect, ran out of time or is not supported returns its
+        ``check_status``.
 
         Args:
             name (str): The name of the collection.
-            kind (str): ``check``, ``metadata`` or ``sample``.
-            entity (str, optional): The catalog entity a sample reads.
-            limit (int, optional): The rows a sample reads (1 to 100), per
-                entity.
-            entities (list[str], optional): The catalog entities (1 to 10) one
-                sample reads, in place of ``entity``; its result is
-                ``{"samples": [...]}``, one per entity.
 
         Raises:
-            APIServerError: If the probe was refused (``429`` past the
-                submission limits, ``404`` for an entity not in the catalog).
+            APIServerError: If the check could not run: ``429`` past the
+                per-user limit, ``503`` with no explorer, a busy one
+                (``explorer_busy``, worth retrying after its ``retry_after``),
+                an unreachable one or a check the explorer did not answer in
+                time.
         """
-        response = self.connection.connection_probe_submit(
-            name, kind, entity=entity, limit=limit, entities=entities
-        )
+        response = self.connection.connection_check(name)
         return response.json()["data"]
 
-    def get_connection_probe(self, probe_id: str, wait: int = None) -> dict:
+    def refresh_connection(self, name: str, wait: int = None) -> dict:
         """
-        Read a probe; with ``wait``, the server holds the request up to that
-        many seconds (at most 55) for it to end.
+        Ask for the schema of a collection's connection to be read again, or
+        join the read already asked for, and return the catalog as
+        :meth:`get_connection_catalog` does; ``refreshing`` is true until the
+        server's explorer has read the schema and stored it. With ``wait``,
+        the server holds the request up to that many seconds (at most 55)
+        until then.
+
+        Args:
+            name (str): The name of the collection.
+            wait (int, optional): Seconds to hold the answer until the read is
+                stored.
 
         Raises:
-            APIServerError: If the probe could not be read.
+            APIServerError: If the read could not be asked for: ``429`` past
+                the per-user limit, ``503`` with no explorer configured.
         """
-        response = self.connection.connection_probe_get(probe_id, wait=wait)
-        return response.json()["data"]
+        response = self.connection.connection_refresh(name, wait=wait)
+        return _with_compatibility(response.json()["data"])
 
-    def wait_connection_probe(
+    def wait_connection_refresh(
         self,
-        probe_id: str,
+        name: str,
         timeout: float | None = None,
         on_update: Callable[[dict], None] | None = None,
     ) -> dict:
         """
-        Long-poll a probe until it reaches a final status and return it. Each
-        poll holds for the time left, at most 55 seconds and always under the
+        Long-poll the catalog of a collection's connection until no schema
+        read asked for is pending (``refreshing``), and return it. Each poll
+        holds for the time left, at most 55 seconds and always under the
         connection's read timeout.
 
         Raises:
             WaitTimeout: ``timeout`` seconds passed first; ``last`` is the
-                probe as last read.
-            APIServerError: If the probe could not be read.
+                catalog as last read.
+            APIServerError: If the catalog could not be read.
         """
         deadline = None if timeout is None else time.monotonic() + timeout
         read_timeout = self.connection.timeout[1]
         while True:
-            wait = PROBE_MAX_WAIT_SECONDS
+            wait = CATALOG_MAX_WAIT_SECONDS
             if deadline is not None:
                 wait = min(wait, max(deadline - time.monotonic(), 0))
-            wait = int(min(wait, max(read_timeout - PROBE_WAIT_MARGIN_SECONDS, 0)))
-            last = self.get_connection_probe(probe_id, wait=wait)
+            wait = int(min(wait, max(read_timeout - CATALOG_WAIT_MARGIN_SECONDS, 0)))
+            last = self.get_connection_catalog(name, wait=wait)
             if on_update is not None:
                 on_update(last)
-            if last.get("status") in PROBE_FINAL_STATUSES:
+            if not last.get("refreshing"):
                 return last
             if deadline is not None and time.monotonic() >= deadline:
                 raise WaitTimeout(last, timeout)
             if wait == 0:
                 time.sleep(WAIT_FIRST_INTERVAL)
 
-    def cancel_connection_probe(self, probe_id: str) -> dict:
+    def sample_connection(
+        self,
+        name: str,
+        entity: str = None,
+        entities: list[str] = None,
+        limit: int = None,
+    ) -> dict:
         """
-        Cancel an active probe: your own, or any with ``manage_project``.
+        Read sample rows of catalog entities of a collection's connection, in
+        one call that returns them. Nothing is kept on the server.
+
+        Args:
+            name (str): The name of the collection.
+            entity (str, optional): The catalog entity to read; the result is
+                its sample, ``{"entity", "columns", "rows", "truncated"}``.
+            entities (list[str], optional): The catalog entities (1 to 10) to
+                read, in place of ``entity``; the result is
+                ``{"samples": [...]}``, one per entity.
+            limit (int, optional): The rows to read (1 to 100), per entity.
+
+        Returns:
+            dict: The sample, or ``{"supported": False}`` for a connector that
+                cannot read rows.
 
         Raises:
-            APIServerError: If the probe could not be cancelled.
+            APIServerError: If the sample failed: ``404`` for an entity not in
+                the catalog, ``400`` when the external system refused it,
+                ``429`` past the per-user limit, ``503`` with no explorer, a
+                busy one (``explorer_busy``, worth retrying after its
+                ``retry_after``), an unreachable one or a sample out of time.
         """
-        response = self.connection.connection_probe_cancel(probe_id)
+        response = self.connection.connection_sample(
+            name, entity=entity, entities=entities, limit=limit
+        )
         return response.json()["data"]
 
     def list_dataversions(

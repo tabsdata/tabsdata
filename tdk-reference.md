@@ -47,8 +47,8 @@ Ops & access
   metrics                Operational metrics
   user                   Manage users
   permission             Grant/revoke user permissions
-  connection             Connector types, connection docs, the connection catalog
-                         and probes
+  connection             Connector types, connection docs and the connection
+                         catalog
   set / unset            Persistent CLI settings (pins, server, hints, prompting,
                          default profile)
   settings               Show the persistent CLI settings
@@ -592,12 +592,16 @@ form); anything else is a usage error (exit 2) with a hint on where attempts
 come from.
 `fnrun replay --wait` gives the run with the replay result under `replay`.
 
-`connection check|refresh|sample` wait unless `--no-wait`, and `connection probe
---wait` waits; these waits last `--timeout` seconds, at most 300, 60 when it is
-not given, capped the same way. Each request holds for up to 55 seconds on the
-server until the probe ends. Out of time exits 7, with a hint naming `tdk
-connection probe --probe <id> --wait --proj <project>`; a probe that ended
-`failed`, `timeout` or `cancelled` exits 8.
+`connection refresh` waits for the schema read it asked for or joined unless
+`--no-wait`, and `connection get --wait` for the read pending, if any; the wait
+lasts `--timeout` seconds, at most 300, 60 when it is not given, capped the
+same way. Each request holds for up to 55 seconds on the server while the
+catalog is `refreshing`. Out of time exits 7, with the catalog as last seen in
+`state` and `tdk connection get --name <collection> --proj <project> --wait`
+as `resume`: the read stays asked for on the server, and the resume waits for
+it again without asking for another. A waited read that ended with
+`metadata_status` `error` or `timeout` exits 8, so `get --wait` exits 8 too
+when no read is pending and the last one ended so.
 
 ---
 
@@ -634,15 +638,13 @@ connection template --type TYPE [--file FILE]         # print/write a fill-in te
 connection validate --file FILE                       # validate a connection document (offline)
 connection list     [--proj PROJECT | --all-projects] [--type TYPE] [--mode src|dest]
                     [--status STATUS] [--max-result N] [--filter F] [--order-by F] [--cursor C] [-o]
-connection get      --name COLLECTION [--proj PROJECT] [--definition] [-o]
+connection get      --name COLLECTION [--proj PROJECT] [--definition] [--wait [--timeout S]] [-o]
 connection entities --name COLLECTION [--proj PROJECT] [--schema]
                     [--max-result N] [--filter F] [--order-by F] [--cursor C] [-o]
-connection check    --name COLLECTION [--proj PROJECT] [--no-wait] [--timeout S] [-o]
+connection check    --name COLLECTION [--proj PROJECT] [-o]
 connection check    --conn-file FILE [--metadata] [--sample FQN [--len N]] [-o]   # offline
 connection refresh  --name COLLECTION [--proj PROJECT] [--no-wait] [--timeout S] [-o]
-connection sample   --name COLLECTION --entity FQN [--proj PROJECT] [--len N]
-                    [--no-wait] [--timeout S] [-o]
-connection probe    --probe PROBE [--proj PROJECT] [--wait [--timeout S]] [-o]
+connection sample   --name COLLECTION --entity FQN [--proj PROJECT] [--len N] [-o]
 ```
 
 A connection belongs to one source or destination collection and is named by
@@ -657,9 +659,18 @@ refresh found and their schema fingerprint.
   `--type` takes a connector type and filters on its class. It narrows to the
   pinned or `--proj` project like the other listings.
 - `get` gives that document plus `check_error`, `metadata_error` and
-  `last_probe_id`. `--definition` adds the dehydrated
+  `refreshing`, true from when a schema read is asked for (by `refresh`, or by
+  creating or changing the connection) until the server has read it and
+  stored it. Reading a catalog starts no read: the server's connection
+  explorer reads every schema again on its own about every hour
+  (`catalog.refresh_interval` in the apiserver configuration), and reads a
+  connection within seconds of its being created, changed or refreshed; when
+  its last read failed or is still running, about three minutes after that
+  read started. `--definition`
+  adds the dehydrated
   connection document under `definition` (no secret values or names); it needs
-  a user session with `manage_project`.
+  a user session with `manage_project`. `--wait` waits for the pending read
+  and adds `waited_ms` (see [Waiting](#waiting)).
 - `compatible` is computed by tdk from the installed connectors, never by the
   server: `{"types", "publishers", "subscribers"}` that take the connection's
   class.
@@ -672,29 +683,40 @@ refresh found and their schema fingerprint.
   own, and `doc.schema_from` names the file it was read from. Match
   names with `--filter fqn:lk:GLOB` (`*` is any text).
   Listing entities, checking, refreshing and sampling need `develop_project`.
-- `check`, `refresh` and `sample` run a probe as a server-side job: a `check`,
-  a `metadata` probe that replaces the entity catalog, or a `sample` of an
-  entity already in the catalog (404 `entity_not_in_catalog` otherwise; at
-  most 100 rows and 1 MiB, kept ten minutes, audit-logged). A submission equal
-  to one still queued or running joins it. Too many submissions are refused
-  with `rate_limited` (exit 1). They wait for the probe (see
-  [Waiting](#waiting)) and give it as `{"probe_id", "connection_id",
-  "collection", "kind", "status", "requested_by_id", "requested_on",
-  "started_on", "ended_on", "error", "result", "expires_on", "waited_ms"}`;
-  `--no-wait` gives it as submitted. A check that ran and could not connect is
-  a success with `result: {"ok": false, "error"}`. A waited `sample` gives
-  `{"probe_id", "expires_on", "waited_ms", "entity", "columns": [{"name"}],
-  "rows", "row_count", "truncated"}`, or `{"probe_id", "expires_on",
-  "waited_ms", "supported": false}` for a connector that cannot read rows.
+- `check` checks the connection now, in one call the server answers when the
+  check ends (about 20 seconds at most), and gives `{"connection_id",
+  "collection", "check_status", "check_error", "checked_on"}`. A check that
+  ran is a success whatever its `check_status`: `ok`, `error` (it could not
+  connect; `check_error` says why), `timeout` or `unsupported`.
+- `refresh` asks the server to read the connection's schema again, which
+  replaces the entity catalog once stored, or joins the read already asked
+  for; it gives the catalog as `get` does, with `waited_ms` once it waited
+  (see [Waiting](#waiting)). `--no-wait` gives the catalog at once,
+  `refreshing` true until the read is stored.
+- `check` fails with `unavailable` (exit 1), its message prefixed by a code:
+  `explorer_busy` (a busy connection explorer, worth retrying after the
+  error's `retry_after`), or `explorer_unavailable` (no connection explorer),
+  `explorer_unreachable`, `explorer_misconfigured` or `check_timeout`, which
+  are not worth retrying, whatever the `retry_after` every `unavailable`
+  carries. `refresh` fails with `unavailable` only with no connection
+  explorer (`explorer_unavailable`), and is never busy. tdk does not retry
+  them. Too many calls are refused with `rate_limited` (exit 1).
+- `sample` reads up to `--len` rows of an entity already in the catalog
+  (`not_found`, exit 5, otherwise) in one call that returns them: at most 100
+  rows and 1 MiB, never stored on the server, audit-logged. It gives
+  `{"entity", "columns": [{"name"}], "rows", "row_count", "truncated"}`, or
+  `{"supported": false}` for a connector that cannot read rows. The server
+  gives a sample about 30 seconds. It fails with `unavailable` (exit 1) as
+  `check` does, `sample_timeout` in place of `check_timeout`: only
+  `explorer_busy` is worth retrying; when the external system refuses the
+  read, with `invalid_request` (exit 1) and a `sample_failed: <code>:
+  <message>` message. Too many samples are refused with `rate_limited` (exit
+  1).
 - `check --conn-file` runs the installed connector's explorer here against a
   connection document, `$secret:` references resolved from the environment,
   with no server: `{"ok", "error"}`, plus `entity_count` and the first 20
-  `entities` with `--metadata` and a `sample` (as above, without the probe
-  fields) with `--sample`. A connector that is not installed exits 2.
-- `probe` reads a probe, and with `--wait` waits for it; it is the command a
-  timed-out probe wait resumes with. `--probe` takes the id `check|refresh|sample`
-  print; a collection name there is a usage error (exit 2) before any request,
-  with a hint that the name goes to `--name` of those commands.
+  `entities` with `--metadata` and a `sample` (as `sample` gives it) with
+  `--sample`. A connector that is not installed exits 2.
 
 ## `tdk permission`
 
@@ -1045,7 +1067,7 @@ Every command exits with one of these codes, whatever the output format.
 | 5 | Not found |
 | 6 | Conflict: the object already exists or its state does not allow the operation |
 | 7 | A wait ran out of time (see [Waiting](#waiting)) |
-| 8 | A waited plan, transaction or function run finished with runs that did not succeed, or a waited connection probe did not succeed |
+| 8 | A waited plan, transaction or function run finished with runs that did not succeed, or a waited connection refresh did not succeed |
 
 ## Environment
 

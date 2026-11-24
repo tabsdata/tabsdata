@@ -382,11 +382,9 @@
    "--max-width",
    "--metadata",
    "--name",
-   "--no-wait",
    "--profile",
    "--proj",
    "--sample",
-   "--timeout",
    "--wrap",
    "-o"
   ]
@@ -440,6 +438,8 @@
    "--name",
    "--profile",
    "--proj",
+   "--timeout",
+   "--wait",
    "--wrap",
    "--x:fields",
    "-o"
@@ -470,29 +470,6 @@
    "--proj",
    "--status",
    "--type",
-   "--wrap",
-   "-o"
-  ]
- },
- "tdk connection probe": {
-  "capability": {
-   "credential": "any",
-   "domain": "operations",
-   "effect": "read",
-   "escalate": {},
-   "fs": "none",
-   "interactive": false,
-   "lower": {},
-   "paths": {}
-  },
-  "parameters": [
-   "--browse",
-   "--max-width",
-   "--probe",
-   "--profile",
-   "--proj",
-   "--timeout",
-   "--wait",
    "--wrap",
    "-o"
   ]
@@ -537,10 +514,8 @@
    "--len",
    "--max-width",
    "--name",
-   "--no-wait",
    "--profile",
    "--proj",
-   "--timeout",
    "--wrap",
    "-o"
   ]
