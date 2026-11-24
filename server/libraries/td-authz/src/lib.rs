@@ -16,6 +16,7 @@
 
 use crate::rbac::SqlRbacSource;
 
+pub mod identity;
 pub mod rbac;
 pub mod security;
 pub mod session_provider;
