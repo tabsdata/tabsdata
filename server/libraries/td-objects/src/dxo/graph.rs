@@ -4,9 +4,9 @@
 
 use crate::dxo::execution::{FunctionNodeResponse, TableNodeResponse};
 use crate::types::basic::{
-    AtTime, CollectionId, CollectionLabel, DependencyPos, Enabled, FunctionId, FunctionName,
-    FunctionVersionId, GroupId, GroupLabel, LogicalTableDataVersionId, Parent, Private,
-    SelfDependency, System, TableFunctionParamPos, TableId, TableName, TableVersionId,
+    AtTime, CollectionId, CollectionLabel, Decorator, DependencyPos, Enabled, FunctionId,
+    FunctionName, FunctionVersionId, GroupId, GroupLabel, LogicalTableDataVersionId, Parent,
+    Private, SelfDependency, System, TableFunctionParamPos, TableId, TableName, TableVersionId,
     TopologyTags, TopologyVersionId,
 };
 use crate::types::composed::TableVersions;
@@ -24,6 +24,7 @@ pub struct FunctionNode {
     pub function_id: FunctionId,
     pub function_version_id: FunctionVersionId,
     pub name: FunctionName,
+    pub decorator: Decorator,
     pub enabled: Enabled,
     pub group_id: GroupId,
     #[serde(default)]

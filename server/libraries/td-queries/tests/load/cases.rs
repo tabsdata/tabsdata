@@ -346,14 +346,8 @@ pub const LOAD_CASES: &[LoadCase] = &[
         status: Status::Implemented,
     },
     LoadCase {
-        name: "lfr::blocking_producers",
-        covers: &["LogicalRuns::blocking_producers"],
-        family: Family::Chain,
-        status: Status::Implemented,
-    },
-    LoadCase {
-        name: "lfr::awaited_transactions",
-        covers: &["LogicalRuns::awaited_transactions"],
+        name: "lfr::upstream_of",
+        covers: &["LogicalRuns::upstream_of"],
         family: Family::Chain,
         status: Status::Implemented,
     },
@@ -370,8 +364,8 @@ pub const LOAD_CASES: &[LoadCase] = &[
         status: Status::Implemented,
     },
     LoadCase {
-        name: "lfr::waiting_subscribers",
-        covers: &["LogicalRuns::waiting_subscribers"],
+        name: "lfr::commit_waiters",
+        covers: &["LogicalRuns::commit_waiters"],
         family: Family::Chain,
         status: Status::Implemented,
     },

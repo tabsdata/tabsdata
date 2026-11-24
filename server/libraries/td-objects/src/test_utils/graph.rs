@@ -10,10 +10,10 @@ use crate::dxo::topology::{
     TopologyTable, TopologyTrigger,
 };
 use crate::types::basic::{
-    CollectionId, CollectionName, DependencyId, DependencyPos, DependencyVersionId, Description,
-    Enabled, FunctionId, FunctionName, FunctionStatus, FunctionVersionId, GroupId, Private,
-    ProjectId, System, TableId, TableName, TableStatus, TableVersionId, TriggerId, TriggerStatus,
-    TriggerVersionId, UserId,
+    CollectionId, CollectionName, Decorator, DependencyId, DependencyPos, DependencyVersionId,
+    Description, Enabled, FunctionId, FunctionName, FunctionStatus, FunctionVersionId, GroupId,
+    Private, ProjectId, System, TableId, TableName, TableStatus, TableVersionId, TriggerId,
+    TriggerStatus, TriggerVersionId, UserId,
 };
 use crate::types::basic::{
     CollectionLabel, CollectionType, CollectionVersionId, Scd2ValidFrom, TopologyTags,
@@ -104,6 +104,7 @@ pub fn function_node(function: &FunctionName) -> FunctionNode {
         function_id: *FUNCTION_IDS.get(function).unwrap(),
         function_version_id: FUNCTION_VERSION_IDS.get(function).unwrap().clone(),
         name: function.clone(),
+        decorator: Decorator::Transformer,
         enabled: Enabled::TRUE,
         group_id: *GROUP_ID,
         parent_function_id: None,
@@ -188,6 +189,7 @@ pub fn function(function: &FunctionName) -> TopologyFunction {
         function_id: *FUNCTION_IDS.get(function).unwrap(),
         collection_id: *COLLECTION_ID,
         name: function.clone(),
+        decorator: Decorator::Transformer,
         status: FunctionStatus::Active,
         enabled: Enabled::TRUE,
         interval: interval(),

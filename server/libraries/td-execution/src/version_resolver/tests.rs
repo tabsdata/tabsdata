@@ -18,8 +18,9 @@ use td_objects::dxo::table::TableDB;
 use td_objects::types::basic::LogicalFunctionRunStatus;
 use td_objects::types::basic::Trigger;
 use td_objects::types::basic::{
-    CollectionName, DependencyPos, InputIdx, LogicalFunctionRunId, LogicalFunctionRunInputId,
-    Private, ProjectId, TableName, TableNameDto, TransactionKey, UserId, VersionPos,
+    CollectionName, DependencyPos, GateType, InputIdx, LogicalFunctionRunId,
+    LogicalFunctionRunInputId, Private, ProjectId, TableName, TableNameDto, TransactionKey, UserId,
+    VersionPos,
 };
 use td_queries::Queries;
 use td_queries::test_utils::SeedEntry;
@@ -563,6 +564,7 @@ async fn seed_given(
         requirement_dependency_pos: Some(DependencyPos::try_from(0)?),
         requirement_version_pos: VersionPos::try_from(0)?,
         requirement_table_version_id: None,
+        gate: GateType::FunctionDone,
     };
     db.scoped(collection.project_id).insert(&input).await?;
     Ok(())

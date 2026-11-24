@@ -86,6 +86,7 @@ impl ProjectTopology {
             function_id: function.function_id,
             function_version_id: function.id.clone(),
             name: function.name.clone(),
+            decorator: function.decorator.clone(),
             enabled: function.enabled,
             group_id: self.group_of(&function.collection_id)?,
             parent_function_id: self

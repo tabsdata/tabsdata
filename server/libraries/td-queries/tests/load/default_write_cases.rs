@@ -13,7 +13,7 @@ use td_objects::dxo::execution::ExecutionDB;
 use td_objects::dxo::logical::{LogicalFunctionRunInputInsertDB, LogicalFunctionRunStatusUpdateDB};
 use td_objects::dxo::physical_function_run::PhysicalFunctionRunUpdateDB;
 use td_objects::types::basic::{
-    DependencyPos, InputIdx, LogicalFunctionRunInputId, LogicalFunctionRunStatus,
+    DependencyPos, GateType, InputIdx, LogicalFunctionRunInputId, LogicalFunctionRunStatus,
     PhysicalFunctionRunStatus, VersionPos,
 };
 use td_queries::Queries;
@@ -35,6 +35,7 @@ pub(crate) fn build_lfri(h: &ChainHandle) -> Result<LogicalFunctionRunInputInser
         requirement_dependency_pos: Some(DependencyPos::try_from(0)?),
         requirement_version_pos: VersionPos::try_from(0)?,
         requirement_table_version_id: None,
+        gate: GateType::FunctionDone,
     })
 }
 

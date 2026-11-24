@@ -44,7 +44,7 @@ use td_objects::dxo::tag::TagFacetParams;
 use td_objects::dxo::topology::ProjectTopologyDB;
 use td_objects::dxo::worker::WorkerExecutionUpdate;
 use td_objects::types::basic::{
-    AtTime, DependencyPos, EpochMs, FactSide, IncludePrivate, IncludeReplaced, InputIdx,
+    AtTime, DependencyPos, EpochMs, FactSide, GateType, IncludePrivate, IncludeReplaced, InputIdx,
     LogicalFunctionRunInputId, LogicalFunctionRunStatus, PhysicalFunctionRunStatus, TagKey,
     VersionPos,
 };
@@ -199,17 +199,8 @@ async fn time_chain_queries(
     );
     let _ = timed!(
         out,
-        "lfr::blocking_producers",
-        (db).logical_runs()
-            .blocking_producers(&h.producer_lfrs)
-            .await?
-    );
-    let _ = timed!(
-        out,
-        "lfr::awaited_transactions",
-        (db).logical_runs()
-            .awaited_transactions(&h.producer_lfrs)
-            .await?
+        "lfr::upstream_of",
+        (db).logical_runs().upstream_of(&h.producer_lfrs).await?
     );
     let _ = timed!(
         out,
@@ -225,8 +216,8 @@ async fn time_chain_queries(
     );
     let _ = timed!(
         out,
-        "lfr::waiting_subscribers",
-        (db).logical_runs().waiting_subscribers().await?
+        "lfr::commit_waiters",
+        (db).logical_runs().commit_waiters().await?
     );
     let _ = timed!(
         out,
@@ -489,6 +480,7 @@ async fn time_chain_queries(
         requirement_dependency_pos: Some(DependencyPos::try_from(0)?),
         requirement_version_pos: VersionPos::try_from(0)?,
         requirement_table_version_id: None,
+        gate: GateType::FunctionDone,
     };
     // The field-less LFRI sources `project_id` from the scoped connection.
     let scoped = db.scoped(h.project_id);

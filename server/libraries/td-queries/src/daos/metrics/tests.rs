@@ -32,10 +32,11 @@ use td_objects::dxo::table::TableDB;
 use td_objects::test_utils::transitions::path;
 use td_objects::types::basic::{
     AtTime, BasePath, ByteCount, CollectionId, CollectionLabel, CollectionName, Decorator,
-    DependencyPos, Description, EdgeKind, EpochMs, FactSide, GroupName, HasData, IncludePrivate,
-    IncludeReplaced, InputIdx, LogicalFunctionRunInputId, LogicalFunctionRunStatus, MetricsFactId,
-    PhysicalFunctionRunId, PhysicalFunctionRunStatus, PhysicalTableDataVersionId, ProjectId,
-    RowCount, TableFunctionParamPos, TableId, TableNameDto, TransactionKey, UserId, VersionPos,
+    DependencyPos, Description, EdgeKind, EpochMs, FactSide, GateType, GroupName, HasData,
+    IncludePrivate, IncludeReplaced, InputIdx, LogicalFunctionRunInputId, LogicalFunctionRunStatus,
+    MetricsFactId, PhysicalFunctionRunId, PhysicalFunctionRunStatus, PhysicalTableDataVersionId,
+    ProjectId, RowCount, TableFunctionParamPos, TableId, TableNameDto, TransactionKey, UserId,
+    VersionPos,
 };
 use td_objects::types::label::Label;
 use td_objects::types::visible_projects::VisibleProjects;
@@ -228,6 +229,7 @@ async fn link_input(
         requirement_dependency_pos: Some(DependencyPos::try_from(0)?),
         requirement_version_pos: VersionPos::try_from(0)?,
         requirement_table_version_id: None,
+        gate: GateType::FunctionDone,
     };
     db.scoped(consumer_coll.project_id).insert(&input).await?;
     Ok(())

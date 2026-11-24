@@ -8,13 +8,14 @@ use td_error::TdError;
 use td_objects::and;
 use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::execution::ExecutionDB;
+use td_objects::dxo::function::FunctionDB;
 use td_objects::dxo::logical::{
     LogicalFunctionRunDB, LogicalFunctionRunInputDB, LogicalFunctionRunInputInsertDB,
 };
 use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDB;
 use td_objects::dxo::transaction::TransactionDB;
-use td_objects::types::basic::{DependencyPos, LogicalFunctionRunInputId, VersionPos};
+use td_objects::types::basic::{DependencyPos, GateType, LogicalFunctionRunInputId, VersionPos};
 
 /// Seed an LFR_input row mirroring a `(consumer FR, upstream TDV)`
 /// dependency edge into the logical layer. The requirement is the logical
@@ -40,6 +41,10 @@ pub(crate) async fn seed_logical_input(
         ))
         .await?;
     let consumer_lfr_id = consumer_lfr.id.clone();
+    let consumer_function: FunctionDB = (&mut executor)
+        .timeline()
+        .fetch_one(&consumer_lfr.function_version_id)
+        .await?;
     // The requirement is the logical version the given materialization is
     // of — it names it, so there is nothing to mint or bind here.
     let requirement_ltdv_id =
@@ -57,6 +62,7 @@ pub(crate) async fn seed_logical_input(
         requirement_version_pos: *requirement_version_pos,
         requirement_table_version_id: requirement_table_data_version
             .map(|tdv| tdv.table_version_id),
+        gate: GateType::of(&consumer_function.decorator),
     };
     (&mut executor).insert(&ffr_input).await?;
     Ok((&mut executor).fetch_one(&ffr_input.id).await?)

@@ -6,11 +6,11 @@
 
 use crate::dxo::scd2_interval::Scd2Interval;
 use crate::types::basic::{
-    AtTime, CollectionId, DependencyId, DependencyPos, DependencyVersionId, Enabled, FunctionId,
-    FunctionName, FunctionStatus, FunctionVersionId, OfTable, Private, ProjectId, Scd2ValidFrom,
-    Scd2ValidTo, System, TableFunctionParamPos, TableId, TableName, TableStatus, TableVersionId,
-    TagEntityId, TagEntityType, TagId, TagKind, TagValue, TagVersionId, TopologyTagKey,
-    TopologyVersionId, TriggerBy, TriggerId, TriggerStatus, TriggerVersionId,
+    AtTime, CollectionId, Decorator, DependencyId, DependencyPos, DependencyVersionId, Enabled,
+    FunctionId, FunctionName, FunctionStatus, FunctionVersionId, OfTable, Private, ProjectId,
+    Scd2ValidFrom, Scd2ValidTo, System, TableFunctionParamPos, TableId, TableName, TableStatus,
+    TableVersionId, TagEntityId, TagEntityType, TagId, TagKind, TagValue, TagVersionId,
+    TopologyTagKey, TopologyVersionId, TriggerBy, TriggerId, TriggerStatus, TriggerVersionId,
 };
 use crate::types::composed::TableVersions;
 use ta_objects::FromDao;
@@ -50,6 +50,7 @@ pub struct TopologyFunction {
     pub function_id: FunctionId,
     pub collection_id: CollectionId,
     pub name: FunctionName,
+    pub decorator: Decorator,
     pub status: FunctionStatus,
     pub enabled: Enabled,
     #[dao(flatten)]

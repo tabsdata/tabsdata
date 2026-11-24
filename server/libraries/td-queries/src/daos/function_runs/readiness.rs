@@ -7,10 +7,8 @@
 
 use crate::Serves;
 use crate::daos::function_runs::LogicalRuns;
-use crate::daos::function_runs::chain::{
-    ProducerLfr, Visibility, build_chain, producer_status_not_in, unmaterialized,
-};
-use crate::daos::function_runs::gates::is_subscriber;
+use crate::daos::function_runs::chain::{Visibility, build_chain, unmaterialized};
+use crate::daos::function_runs::gates::{closed, gate_closed};
 use crate::primitives::chunked::MAX_QUERY_CONDITIONS;
 use crate::primitives::scd2::open_interval_at;
 use crate::primitives::table::claim;
@@ -23,14 +21,13 @@ use ta_objects::Dao;
 use ta_objects::SeaValue;
 use ta_objects::errors::SqlError;
 use td_database::sea_query::builder::SeaQueryExt;
-use td_objects::dxo::function::FunctionDBIden;
 use td_objects::dxo::logical::{
     LogicalFunctionRunDB, LogicalFunctionRunDBIden, LogicalFunctionRunInputDBIden,
     LogicalTableDataVersionDBIden,
 };
 use td_objects::dxo::physical_function_run::PhysicalFunctionRunDBIden;
 use td_objects::types::basic::{
-    AtTime, ExecutionId, FunctionId, LogicalFunctionRunId, LogicalFunctionRunStatus,
+    AtTime, ExecutionId, FunctionId, GateType, LogicalFunctionRunId, LogicalFunctionRunStatus,
     PhysicalFunctionRunStatus,
 };
 
@@ -40,9 +37,9 @@ where
 {
     /// Scheduled / ReScheduled LFRs whose inputs all have a materialization
     /// visible at `at` from a Done or Committed producer, oldest-triggered
-    /// first. A subscriber is held to the commit rule instead: it starts once
-    /// every other transaction it reads from has committed. A result of
-    /// exactly `limit` rows means there may be more.
+    /// first. A `FunctionCommitted` input also waits for every other
+    /// transaction it reads from to commit. A result of exactly `limit` rows
+    /// means there may be more.
     pub async fn to_execute(
         self,
         at: &AtTime,
@@ -271,38 +268,10 @@ struct TransactionsWithDoneRuns;
 #[derive(Iden, Clone, Copy)]
 struct TransactionsWithPendingReqs;
 
-fn not_done_or_committed() -> sea_query::SimpleExpr {
-    producer_status_not_in(&[
-        LogicalFunctionRunStatus::Done,
-        LogicalFunctionRunStatus::Committed,
-    ])
-}
-
-/// An input a transaction cannot commit on: its producer is neither
-/// Committed nor a Done run of the same transaction, which commits with it.
-/// So a committed run never has an uncommitted ancestor, and no cancel or
-/// discard can take back what it read.
-fn blocks_commit() -> sea_query::SimpleExpr {
-    let producer = |col| Expr::col((ProducerLfr, col));
-    producer(LogicalFunctionRunDBIden::Id)
-        .is_not_null()
-        .and(
-            producer(LogicalFunctionRunDBIden::Status)
-                .ne(LogicalFunctionRunStatus::Committed.as_sea_expr()),
-        )
-        .and(
-            producer(LogicalFunctionRunDBIden::Status)
-                .eq(LogicalFunctionRunStatus::Done.as_sea_expr())
-                .and(producer(LogicalFunctionRunDBIden::TransactionId).equals((
-                    LogicalFunctionRunDBIden::Table,
-                    LogicalFunctionRunDBIden::TransactionId,
-                )))
-                .not(),
-        )
-}
-
-/// Commit sees whatever is materialized right now, so the chain is unbounded
-/// in time, unlike readiness.
+/// Commit holds every input to `FunctionCommitted`, whatever its gate, so a
+/// committed run never has an uncommitted ancestor, and no cancel or discard
+/// can take back what it read. Commit sees whatever is materialized right
+/// now, so the chain is unbounded in time, unlike readiness.
 pub(crate) fn fetch_ids_to_commit_query(execution_ids: &[ExecutionId]) -> WithQuery {
     let exec_values: Vec<_> = execution_ids.iter().map(SeaValue::as_sea_expr).collect();
 
@@ -350,7 +319,7 @@ pub(crate) fn fetch_ids_to_commit_query(execution_ids: &[ExecutionId]) -> WithQu
             ))
             .is_in(exec_values),
         )
-        .and_where(unmaterialized().or(blocks_commit()));
+        .and_where(unmaterialized().or(closed(GateType::FunctionCommitted)));
 
     let with_clause = WithClause::new()
         .cte(
@@ -410,24 +379,6 @@ pub(crate) fn fetch_ids_to_commit_query(execution_ids: &[ExecutionId]) -> WithQu
         .with(with_clause)
 }
 
-/// The run's function is a subscriber. What a subscriber writes leaves
-/// Tabsdata and no failure takes it back, so it starts only on inputs its
-/// transaction can commit on: every other transaction it reads from has
-/// committed.
-fn is_subscriber_run() -> SelectStatement {
-    Query::select()
-        .expr(Expr::val(1))
-        .from(FunctionDBIden::Table)
-        .and_where(
-            Expr::col((FunctionDBIden::Table, FunctionDBIden::Id)).equals((
-                LogicalFunctionRunDBIden::Table,
-                LogicalFunctionRunDBIden::FunctionVersionId,
-            )),
-        )
-        .and_where(is_subscriber(FunctionDBIden::Table))
-        .take()
-}
-
 /// Patch-agnostic: patch resolution happens at mint time, not here.
 /// The run's current attempt is still in flight. The database refuses to
 /// open a new attempt over it, so such a run is left for its attempt to end
@@ -467,9 +418,7 @@ fn attempt_in_flight() -> SelectStatement {
 pub(crate) fn fetch_lfrs_to_execute_query(at: &AtTime, limit: u64) -> SelectStatement {
     let pending_input = correlated_chain(
         build_chain(Visibility::At(at)),
-        unmaterialized()
-            .or(not_done_or_committed())
-            .or(blocks_commit().and(Expr::exists(is_subscriber_run()))),
+        unmaterialized().or(gate_closed()),
     );
     let mut query = Query::select()
         .expr(Expr::col((LogicalFunctionRunDBIden::Table, Asterisk)))
@@ -526,9 +475,7 @@ mod tests {
     /// before anything has materialized. That is not a block; the producer
     /// failing is.
     #[td_test::test(db)]
-    async fn test_blocking_producers_same_plan_unmaterialized_input(
-        db: TdPool,
-    ) -> Result<(), TdError> {
+    async fn test_upstream_of_same_plan_unmaterialized_input(db: TdPool) -> Result<(), TdError> {
         let p = db.seed().test_project().await?;
         let collection = db
             .scoped(p.project_id)
@@ -618,12 +565,13 @@ mod tests {
             requirement_dependency_pos: Some(DependencyPos::try_from(0)?),
             requirement_version_pos: VersionPos::try_from(0)?,
             requirement_table_version_id: None,
+            gate: GateType::FunctionDone,
         };
         db.scoped(p.project_id).insert(&input).await?;
 
         let blocked = db
             .logical_runs()
-            .blocking_producers(std::slice::from_ref(&consumer_lfr.id))
+            .upstream_of(std::slice::from_ref(&consumer_lfr.id))
             .await?;
         assert!(
             blocked.is_empty(),
@@ -645,9 +593,12 @@ mod tests {
         }
         let blocked = db
             .logical_runs()
-            .blocking_producers(std::slice::from_ref(&consumer_lfr.id))
+            .upstream_of(std::slice::from_ref(&consumer_lfr.id))
             .await?;
-        assert_eq!(blocked, vec![(consumer_lfr.base.id, producer_lfr.base.id)]);
+        assert_eq!(
+            blocked,
+            vec![(consumer_lfr.base.id, Some(producer_lfr.base.id), None)]
+        );
         Ok(())
     }
 
@@ -664,7 +615,7 @@ mod tests {
         let sql = fetch_ids_to_commit_query(&ids).to_string(PostgresQueryBuilder);
         assert_eq!(
             sql,
-            r#"WITH "transactions_with_done_runs" AS (SELECT "transaction_id" FROM "logical_function_runs" WHERE "execution_id" IN (202601010000000001, 202601010000000002) GROUP BY "transaction_id" HAVING SUM((CASE WHEN ("status" <> 'D') THEN 1 ELSE 0 END)) = 0) , "transactions_with_pending_reqs" AS (SELECT DISTINCT "logical_function_runs"."transaction_id" FROM "logical_function_run_inputs" INNER JOIN "logical_table_data_versions" ON "logical_table_data_versions"."id" = "logical_function_run_inputs"."requirement_logical_table_data_version_id" LEFT JOIN LATERAL (SELECT "id" FROM "physical_table_data_versions" WHERE "physical_table_data_versions"."logical_table_data_version_id" = "logical_table_data_versions"."id" AND "physical_table_data_versions"."valid_to" = ('infinity'::timestamptz) LIMIT 1 OFFSET 0) AS "current_ptdv" ON TRUE LEFT JOIN "logical_function_runs" AS "producer_lfr" ON "logical_table_data_versions"."producer_logical_function_run_id" = "producer_lfr"."id" INNER JOIN "logical_function_runs" ON "logical_function_runs"."id" = "logical_function_run_inputs"."logical_function_run_id" WHERE ("logical_table_data_versions"."producer_logical_function_run_id" IS NULL OR "logical_table_data_versions"."producer_logical_function_run_id" <> "logical_function_run_inputs"."logical_function_run_id") AND "logical_function_runs"."execution_id" IN (202601010000000001, 202601010000000002) AND ("current_ptdv"."id" IS NULL OR ("producer_lfr"."id" IS NOT NULL AND "producer_lfr"."status" <> 'C' AND (NOT ("producer_lfr"."status" = 'D' AND "producer_lfr"."transaction_id" = "logical_function_runs"."transaction_id"))))) SELECT "logical_function_runs"."id" FROM "logical_function_runs" JOIN "transactions_with_done_runs" AS "transactions_with_done_runs" ON "logical_function_runs"."transaction_id" = "transactions_with_done_runs"."transaction_id" LEFT JOIN "transactions_with_pending_reqs" AS "transactions_with_pending_reqs" ON "logical_function_runs"."transaction_id" = "transactions_with_pending_reqs"."transaction_id" WHERE "transactions_with_pending_reqs"."transaction_id" IS NULL"#
+            r#"WITH "transactions_with_done_runs" AS (SELECT "transaction_id" FROM "logical_function_runs" WHERE "execution_id" IN (202601010000000001, 202601010000000002) GROUP BY "transaction_id" HAVING SUM((CASE WHEN ("status" <> 'D') THEN 1 ELSE 0 END)) = 0) , "transactions_with_pending_reqs" AS (SELECT DISTINCT "logical_function_runs"."transaction_id" FROM "logical_function_run_inputs" INNER JOIN "logical_table_data_versions" ON "logical_table_data_versions"."id" = "logical_function_run_inputs"."requirement_logical_table_data_version_id" LEFT JOIN LATERAL (SELECT "id" FROM "physical_table_data_versions" WHERE "physical_table_data_versions"."logical_table_data_version_id" = "logical_table_data_versions"."id" AND "physical_table_data_versions"."valid_to" = ('infinity'::timestamptz) LIMIT 1 OFFSET 0) AS "current_ptdv" ON TRUE LEFT JOIN "logical_function_runs" AS "producer_lfr" ON "logical_table_data_versions"."producer_logical_function_run_id" = "producer_lfr"."id" INNER JOIN "logical_function_runs" ON "logical_function_runs"."id" = "logical_function_run_inputs"."logical_function_run_id" WHERE ("logical_table_data_versions"."producer_logical_function_run_id" IS NULL OR "logical_table_data_versions"."producer_logical_function_run_id" <> "logical_function_run_inputs"."logical_function_run_id") AND "logical_function_runs"."execution_id" IN (202601010000000001, 202601010000000002) AND ("current_ptdv"."id" IS NULL OR (("producer_lfr"."id" IS NOT NULL AND "producer_lfr"."status" NOT IN ('D', 'C')) OR ("producer_lfr"."id" IS NOT NULL AND "producer_lfr"."status" <> 'C' AND "producer_lfr"."transaction_id" <> "logical_function_runs"."transaction_id")))) SELECT "logical_function_runs"."id" FROM "logical_function_runs" JOIN "transactions_with_done_runs" AS "transactions_with_done_runs" ON "logical_function_runs"."transaction_id" = "transactions_with_done_runs"."transaction_id" LEFT JOIN "transactions_with_pending_reqs" AS "transactions_with_pending_reqs" ON "logical_function_runs"."transaction_id" = "transactions_with_pending_reqs"."transaction_id" WHERE "transactions_with_pending_reqs"."transaction_id" IS NULL"#
         );
     }
 
@@ -673,7 +624,7 @@ mod tests {
         let sql = fetch_lfrs_to_execute_query(&at(), 50).to_string(PostgresQueryBuilder);
         assert_eq!(
             sql,
-            r#"SELECT "logical_function_runs".* FROM "logical_function_runs" WHERE "logical_function_runs"."status" IN ('S', 'RS') AND (NOT EXISTS(SELECT "logical_function_run_inputs"."id" FROM "logical_function_run_inputs" INNER JOIN "logical_table_data_versions" ON "logical_table_data_versions"."id" = "logical_function_run_inputs"."requirement_logical_table_data_version_id" LEFT JOIN LATERAL (SELECT "id" FROM "physical_table_data_versions" WHERE "physical_table_data_versions"."logical_table_data_version_id" = "logical_table_data_versions"."id" AND ("physical_table_data_versions"."valid_from" <= '2023-11-14 22:13:20.000000 +00:00' AND "physical_table_data_versions"."valid_to" > '2023-11-14 22:13:20.000000 +00:00') LIMIT 1 OFFSET 0) AS "current_ptdv" ON TRUE LEFT JOIN "logical_function_runs" AS "producer_lfr" ON "logical_table_data_versions"."producer_logical_function_run_id" = "producer_lfr"."id" WHERE ("logical_table_data_versions"."producer_logical_function_run_id" IS NULL OR "logical_table_data_versions"."producer_logical_function_run_id" <> "logical_function_run_inputs"."logical_function_run_id") AND "logical_function_run_inputs"."logical_function_run_id" = "logical_function_runs"."id" AND ("current_ptdv"."id" IS NULL OR ("producer_lfr"."id" IS NOT NULL AND "producer_lfr"."status" NOT IN ('D', 'C')) OR ("producer_lfr"."id" IS NOT NULL AND "producer_lfr"."status" <> 'C' AND (NOT ("producer_lfr"."status" = 'D' AND "producer_lfr"."transaction_id" = "logical_function_runs"."transaction_id")) AND EXISTS(SELECT 1 FROM "functions" WHERE "functions"."id" = "logical_function_runs"."function_version_id" AND "functions"."decorator" = 'S'))))) AND (NOT EXISTS(SELECT 1 FROM "physical_function_runs" WHERE "physical_function_runs"."logical_function_run_id" = "logical_function_runs"."id" AND "physical_function_runs"."valid_to" = ('infinity'::timestamptz) AND "physical_function_runs"."status" IN ('RR', 'DP', 'R'))) ORDER BY "logical_function_runs"."triggered_on" ASC LIMIT 50 FOR UPDATE OF "logical_function_runs" SKIP LOCKED"#
+            r#"SELECT "logical_function_runs".* FROM "logical_function_runs" WHERE "logical_function_runs"."status" IN ('S', 'RS') AND (NOT EXISTS(SELECT "logical_function_run_inputs"."id" FROM "logical_function_run_inputs" INNER JOIN "logical_table_data_versions" ON "logical_table_data_versions"."id" = "logical_function_run_inputs"."requirement_logical_table_data_version_id" LEFT JOIN LATERAL (SELECT "id" FROM "physical_table_data_versions" WHERE "physical_table_data_versions"."logical_table_data_version_id" = "logical_table_data_versions"."id" AND ("physical_table_data_versions"."valid_from" <= '2023-11-14 22:13:20.000000 +00:00' AND "physical_table_data_versions"."valid_to" > '2023-11-14 22:13:20.000000 +00:00') LIMIT 1 OFFSET 0) AS "current_ptdv" ON TRUE LEFT JOIN "logical_function_runs" AS "producer_lfr" ON "logical_table_data_versions"."producer_logical_function_run_id" = "producer_lfr"."id" WHERE ("logical_table_data_versions"."producer_logical_function_run_id" IS NULL OR "logical_table_data_versions"."producer_logical_function_run_id" <> "logical_function_run_inputs"."logical_function_run_id") AND "logical_function_run_inputs"."logical_function_run_id" = "logical_function_runs"."id" AND ("current_ptdv"."id" IS NULL OR (("producer_lfr"."id" IS NOT NULL AND "producer_lfr"."status" NOT IN ('D', 'C')) OR ("logical_function_run_inputs"."gate" = 'FC' AND ("producer_lfr"."id" IS NOT NULL AND "producer_lfr"."status" <> 'C' AND "producer_lfr"."transaction_id" <> "logical_function_runs"."transaction_id")))))) AND (NOT EXISTS(SELECT 1 FROM "physical_function_runs" WHERE "physical_function_runs"."logical_function_run_id" = "logical_function_runs"."id" AND "physical_function_runs"."valid_to" = ('infinity'::timestamptz) AND "physical_function_runs"."status" IN ('RR', 'DP', 'R'))) ORDER BY "logical_function_runs"."triggered_on" ASC LIMIT 50 FOR UPDATE OF "logical_function_runs" SKIP LOCKED"#
         );
     }
 

@@ -27,6 +27,7 @@ pub enum LogicalFunctionRunInputs {
     RequirementDependencyPos,
     RequirementVersionPos,
     RequirementTableVersionId,
+    Gate,
 }
 
 pub(super) struct Defs;
@@ -57,6 +58,7 @@ impl Entity for Defs {
                 // request is built from it, never from the table as of a later
                 // instant. NULL on trigger-edge rows.
                 .col(id_column(LogicalFunctionRunInputs::RequirementTableVersionId).null())
+                .col(ColumnDef::new(LogicalFunctionRunInputs::Gate).text().not_null())
                 .foreign_key(
                     ForeignKey::create()
                         .name("lfri___execution_id___fkey")

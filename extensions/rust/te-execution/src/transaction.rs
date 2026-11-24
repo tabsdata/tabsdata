@@ -34,8 +34,8 @@ mod tests {
     use ta_execution::TransactionMapperError;
     use td_objects::dxo::graph::FunctionNode;
     use td_objects::types::basic::{
-        CollectionId, CollectionLabel, Enabled, FunctionId, FunctionName, FunctionVersionId,
-        GroupId, TopologyTags, TransactionKey,
+        CollectionId, CollectionLabel, Decorator, Enabled, FunctionId, FunctionName,
+        FunctionVersionId, GroupId, TopologyTags, TransactionKey,
     };
 
     #[test]
@@ -54,6 +54,7 @@ mod tests {
             function_id: FunctionId::default(),
             function_version_id: key.clone(),
             name: FunctionName::try_from("name")?,
+            decorator: Decorator::Transformer,
             enabled: Enabled::TRUE,
             group_id: GroupId::default(),
             parent_function_id: None,

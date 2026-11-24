@@ -33,7 +33,7 @@ use td_objects::dxo::table::TableDB;
 use td_objects::dxo::transaction::{TransactionDB, TransactionParam};
 use td_objects::types::basic::{
     AccessTokenId, AtTime, CollectionIdName, CollectionName, DependencyPos, ExecutionId,
-    FunctionIdName, InputIdx, LogicalFunctionRunId, LogicalFunctionRunInputId,
+    FunctionIdName, GateType, InputIdx, LogicalFunctionRunId, LogicalFunctionRunInputId,
     LogicalFunctionRunStatus, LogicalTableDataVersionId, OverrideDisabledTrigger, ProjectId,
     SelfDependency, SkipIfRunning, TableName, Trigger, UserId, VersionPos,
 };
@@ -59,6 +59,7 @@ async fn test_new_versions_resolve_per_reading_function(db: TdPool) -> Result<()
         .seed()
         .function(&collection, &register("first", None))
         .await?;
+    let first_gate = GateType::of(&first.decorator);
     let second = db
         .scoped(p.project_id)
         .seed()
@@ -131,6 +132,7 @@ async fn test_new_versions_resolve_per_reading_function(db: TdPool) -> Result<()
                 requirement_dependency_pos: Some(DependencyPos::try_from(0)?),
                 requirement_version_pos: VersionPos::try_from(0)?,
                 requirement_table_version_id: None,
+                gate: first_gate,
             })
             .await?;
     }

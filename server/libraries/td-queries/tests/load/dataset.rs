@@ -21,11 +21,11 @@ use td_objects::dxo::project::ProjectDB;
 use td_objects::dxo::table::TableDB;
 use td_objects::types::basic::{
     AtTime, BasePath, ByteCount, CollectionName, Decorator, DependencyPos, Ended, FunctionId,
-    FunctionVersionId, HasData, InputIdx, LogicalFunctionRunId, LogicalFunctionRunInputId,
-    LogicalFunctionRunStatus, LogicalTableDataVersionId, PhysicalFunctionRunId,
-    PhysicalFunctionRunStatus, PhysicalTableDataVersionId, Private, ProjectId, ProjectName,
-    RowCount, TableFunctionParamPos, TableId, TransactionKey, Trigger, TriggeredOn, UserId,
-    VersionPos,
+    FunctionVersionId, GateType, HasData, InputIdx, LogicalFunctionRunId,
+    LogicalFunctionRunInputId, LogicalFunctionRunStatus, LogicalTableDataVersionId,
+    PhysicalFunctionRunId, PhysicalFunctionRunStatus, PhysicalTableDataVersionId, Private,
+    ProjectId, ProjectName, RowCount, TableFunctionParamPos, TableId, TransactionKey, Trigger,
+    TriggeredOn, UserId, VersionPos,
 };
 use td_objects::types::composed::TableDependencyDto;
 use td_queries::Queries;
@@ -223,6 +223,7 @@ struct Unit {
     pfr_id: PhysicalFunctionRunId,
     lfr_id: LogicalFunctionRunId,
     ltdv: LogicalTableDataVersionInsertDB,
+    gate: GateType,
 }
 
 /// Build a chain graph: `units` collections, each with a producer
@@ -447,6 +448,7 @@ async fn build_unit(
         Some(status) => (Decorator::Subscriber, status),
         None => (Decorator::Transformer, LogicalFunctionRunStatus::Done),
     };
+    let gate = GateType::of(&decorator);
     let func = make_function(db, collection, fn_name, out_table, dep_refs, decorator).await?;
     let pid = collection.project_id;
     let exec = db.scoped(pid).seed().execution(&func).await?;
@@ -547,6 +549,7 @@ async fn build_unit(
         pfr_id: pfr.id.clone(),
         lfr_id: lfr.id.clone(),
         ltdv: ltdv.clone(),
+        gate,
     };
     graph.lfrs.push(lfr);
     let at = LockInstant::asserted(*trx.triggered_on);
@@ -573,5 +576,6 @@ fn build_lfri(
         requirement_dependency_pos: Some(DependencyPos::try_from(0)?),
         requirement_version_pos: VersionPos::try_from(0)?,
         requirement_table_version_id: None,
+        gate: consumer.gate,
     })
 }

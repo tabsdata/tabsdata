@@ -239,6 +239,7 @@ const INDEX_CASES: &[IndexCase] = &[
             "LogicalRuns::for_dispatch",
             "LogicalRuns::to_execute",
             "LogicalRuns::transactions_read_by",
+            "LogicalRuns::upstream_of",
         ]),
     },
     IndexCase {
@@ -290,7 +291,7 @@ const INDEX_CASES: &[IndexCase] = &[
             "LogicalRuns::to_execute",
             "LogicalRuns::awaiting_commit",
             "LogicalRuns::done_beside_canceled",
-            "LogicalRuns::waiting_subscribers",
+            "LogicalRuns::commit_waiters",
         ]),
     },
     IndexCase {

@@ -380,6 +380,68 @@ async fn test_a_subscriber_does_not_read_a_transaction_that_has_not_committed(
 
 /// The transaction `subscriber` reads commits once both its runs are Done;
 /// only then may `subscriber` start.
+/// A subscriber whose own producer is Failed waits on that producer's
+/// transaction too: recovering or releasing that one producer leaves it held
+/// while another run of the transaction is still Failed.
+#[td_test::test(db)]
+async fn test_a_subscriber_stays_held_while_the_transaction_of_its_recovered_producer_is_stuck(
+    db: TdPool,
+) -> Result<(), TdError> {
+    let p = db.seed().test_project().await?;
+    let test_executions = delivery(LogicalFunctionRunStatus::Scheduled)?;
+    run_status_scenario_with(
+        db.clone(),
+        p.project_id,
+        &test_executions,
+        SUBSCRIBERS,
+        |_, _, _, f, w| {
+            let db = db.clone();
+            let project = p.project_id;
+            let [checked, beside] = &test_executions[0].transactions[0].functions[..] else {
+                unreachable!()
+            };
+            let subscriber = &test_executions[0].transactions[1].functions[0];
+            let (checked_run, beside_run) = (
+                f[checked].logical_function_run_id.clone(),
+                f[beside].logical_function_run_id.clone(),
+            );
+            let (checked, checked_worker) = (f[checked].clone(), w[checked].id.clone());
+            let (beside, beside_worker) = (f[beside].clone(), w[beside].id.clone());
+            let subscriber = f[subscriber].logical_function_run_id.clone();
+            async move {
+                for (run, worker) in [(&beside, &beside_worker), (&checked, &checked_worker)] {
+                    post_callback(&db, &run.id, worker, WorkerCallbackStatus::Failed).await?;
+                }
+                let mut conn = DbPool::in_project(&pools(&db), &project).read().await?;
+
+                let recovered = HashSet::from([beside_run.clone()]);
+                let held = HoldEvaluator::default()
+                    .held(conn.get(grant()), from_ref(&subscriber), &recovered)
+                    .await?;
+                assert_eq!(held.get(&subscriber), Some(&vec![checked_run.clone()]));
+
+                let mut evaluator = HoldEvaluator::default();
+                let held = evaluator
+                    .held(conn.get(grant()), from_ref(&subscriber), &HashSet::new())
+                    .await?;
+                assert_eq!(held.get(&subscriber), Some(&vec![beside_run.clone()]));
+                evaluator.mark_released(from_ref(&beside_run));
+                let held = evaluator
+                    .held(conn.get(grant()), from_ref(&subscriber), &HashSet::new())
+                    .await?;
+                assert!(
+                    held.get(&subscriber)
+                        .is_some_and(|blockers| blockers.contains(&checked_run)),
+                    "{held:?}"
+                );
+                Ok(())
+            }
+        },
+    )
+    .await?;
+    Ok(())
+}
+
 #[td_test::test(db)]
 async fn test_a_subscriber_starts_once_the_transaction_it_reads_commits(
     db: TdPool,

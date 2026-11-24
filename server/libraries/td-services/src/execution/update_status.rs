@@ -457,7 +457,7 @@ async fn cascade_downstream_status(
 ) -> Result<(), TdError> {
     cascade_over_data(msgs, conn, starting, status).await?;
     if *status == LogicalFunctionRunStatus::OnHold {
-        hold_waiting_subscribers(msgs, conn).await?;
+        hold_commit_waiters(msgs, conn).await?;
     }
     Ok(())
 }
@@ -506,15 +506,15 @@ async fn cascade_over_data(
     Ok(())
 }
 
-/// Puts on hold the subscribers that have not started and wait for a
-/// transaction that cannot commit, with their readers. One pass finds them
-/// all: a subscriber behind one put on hold here is behind the same stuck
-/// transaction.
-async fn hold_waiting_subscribers(
+/// Puts on hold the runs that have not started and wait, through a
+/// `FunctionCommitted` input, for a transaction that cannot commit, with their
+/// readers. One pass finds them all: a run behind one put on hold here is
+/// behind the same stuck transaction.
+async fn hold_commit_waiters(
     msgs: &mut ReqCtx,
     conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
 ) -> Result<(), TdError> {
-    let waiting = conn.logical_runs().waiting_subscribers().await?;
+    let waiting = conn.logical_runs().commit_waiters().await?;
     let held = HoldEvaluator::default()
         .held(conn, &waiting, &HashSet::new())
         .await?;
@@ -530,7 +530,7 @@ async fn hold_waiting_subscribers(
         .await?;
     debug!(
         held_count = held.len(),
-        "execution.cascade_status: held subscriber(s) waiting for a stuck transaction"
+        "execution.cascade_status: held run(s) waiting for a stuck transaction to commit"
     );
     cascade_over_data(msgs, conn, &held, &LogicalFunctionRunStatus::OnHold).await
 }

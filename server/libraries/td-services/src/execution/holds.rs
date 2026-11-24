@@ -3,10 +3,11 @@
 //
 
 //! Which runs are held on hold. A run is held while a run producing one of its
-//! inputs is Failed or OnHold or, for a subscriber, while a transaction it
-//! waits for is stuck: one with a Failed or OnHold run, or reading from an
-//! uncommitted transaction that is stuck. A plan's transactions never read
-//! each other in a cycle, so the walk never comes back to the run's own.
+//! inputs is Failed or OnHold or, through a `FunctionCommitted` input, while a
+//! transaction it waits for is stuck: one with a Failed or OnHold run, or
+//! reading from an uncommitted transaction that is stuck. A plan's
+//! transactions never read each other in a cycle, so the walk never comes
+//! back to the run's own.
 
 use itertools::Itertools;
 use std::collections::{HashMap, HashSet};
@@ -22,12 +23,19 @@ use td_queries::Queries;
 /// the runs it puts on hold or releases.
 #[derive(Default)]
 pub(crate) struct HoldEvaluator {
-    producers: HashMap<LogicalFunctionRunId, Vec<LogicalFunctionRunId>>,
-    awaited: HashMap<LogicalFunctionRunId, Vec<TransactionId>>,
+    upstream: HashMap<LogicalFunctionRunId, Upstream>,
     reads: HashMap<TransactionId, Vec<TransactionId>>,
     stuck: HashMap<TransactionId, Vec<LogicalFunctionRunId>>,
     /// Transactions with no Failed or OnHold run anywhere upstream.
     clean: HashSet<TransactionId>,
+}
+
+/// What a run's inputs hold it behind: Failed or OnHold producers, and the
+/// uncommitted transactions its `FunctionCommitted` inputs wait for.
+#[derive(Default)]
+struct Upstream {
+    producers: Vec<LogicalFunctionRunId>,
+    awaited: Vec<TransactionId>,
 }
 
 struct Walk<'a> {
@@ -45,11 +53,11 @@ impl HoldEvaluator {
         runs: &[LogicalFunctionRunId],
         recovered: &HashSet<LogicalFunctionRunId>,
     ) -> Result<HashMap<LogicalFunctionRunId, Vec<LogicalFunctionRunId>>, TdError> {
-        self.fetch_producers(conn, runs).await?;
+        self.fetch_upstream(conn, runs).await?;
         let mut held = HashMap::new();
         let mut rest = Vec::new();
         for run in runs {
-            let blocking = unrecovered(&self.producers[run], recovered);
+            let blocking = unrecovered(&self.upstream[run].producers, recovered);
             if blocking.is_empty() {
                 rest.push(run);
             } else {
@@ -57,11 +65,11 @@ impl HoldEvaluator {
             }
         }
 
-        self.fetch_awaited(conn, &rest).await?;
         let mut walks: Vec<Walk> = rest
             .into_iter()
             .filter_map(|run| {
-                let seen: HashSet<TransactionId> = self.awaited[run]
+                let seen: HashSet<TransactionId> = self.upstream[run]
+                    .awaited
                     .iter()
                     .filter(|transaction| !self.clean.contains(*transaction))
                     .cloned()
@@ -115,68 +123,46 @@ impl HoldEvaluator {
 
     /// Forgets what a run put on hold since may have changed.
     pub(crate) fn mark_held(&mut self) {
-        self.producers.clear();
+        self.upstream.clear();
         self.stuck.clear();
         self.clean.clear();
     }
 
     pub(crate) fn mark_released(&mut self, runs: &[LogicalFunctionRunId]) {
         let released: HashSet<&LogicalFunctionRunId> = runs.iter().collect();
-        for producers in self.producers.values_mut() {
-            producers.retain(|producer| !released.contains(producer));
+        for upstream in self.upstream.values_mut() {
+            upstream
+                .producers
+                .retain(|producer| !released.contains(producer));
         }
         for stuck in self.stuck.values_mut() {
             stuck.retain(|run| !released.contains(run));
         }
     }
 
-    async fn fetch_producers<S: SeesProjectRows, M: AccessMode>(
+    async fn fetch_upstream<S: SeesProjectRows, M: AccessMode>(
         &mut self,
         conn: &mut DomainConnection<Apiserver, S, M>,
         runs: &[LogicalFunctionRunId],
     ) -> Result<(), TdError> {
         let missing: Vec<LogicalFunctionRunId> = runs
             .iter()
-            .filter(|run| !self.producers.contains_key(*run))
+            .filter(|run| !self.upstream.contains_key(*run))
             .unique()
             .cloned()
             .collect();
         if missing.is_empty() {
             return Ok(());
         }
-        let found = conn.logical_runs().blocking_producers(&missing).await?;
-        record(Step::Producers, found.len());
+        let found = conn.logical_runs().upstream_of(&missing).await?;
+        record(Step::Upstream, found.len());
         for run in missing {
-            self.producers.entry(run).or_default();
+            self.upstream.entry(run).or_default();
         }
-        for (run, producer) in found {
-            self.producers.entry(run).or_default().push(producer);
-        }
-        Ok(())
-    }
-
-    async fn fetch_awaited<S: SeesProjectRows, M: AccessMode>(
-        &mut self,
-        conn: &mut DomainConnection<Apiserver, S, M>,
-        runs: &[&LogicalFunctionRunId],
-    ) -> Result<(), TdError> {
-        let missing: Vec<LogicalFunctionRunId> = runs
-            .iter()
-            .copied()
-            .filter(|run| !self.awaited.contains_key(*run))
-            .unique()
-            .cloned()
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        let found = conn.logical_runs().awaited_transactions(&missing).await?;
-        record(Step::Awaited, found.len());
-        for run in missing {
-            self.awaited.entry(run).or_default();
-        }
-        for (run, transaction) in found {
-            self.awaited.entry(run).or_default().push(transaction);
+        for (run, producer, awaited) in found {
+            let upstream = self.upstream.entry(run).or_default();
+            upstream.producers.extend(producer);
+            upstream.awaited.extend(awaited);
         }
         Ok(())
     }
@@ -244,8 +230,7 @@ fn unfetched<V>(walks: &[Walk], known: &HashMap<TransactionId, V>) -> Vec<Transa
 }
 
 enum Step {
-    Producers,
-    Awaited,
+    Upstream,
     Stuck,
     Reads,
 }
@@ -267,8 +252,7 @@ pub(crate) mod tests {
     /// a [`STATEMENTS`] scope, and the rows they returned.
     #[derive(Clone, Copy, Debug, Default)]
     pub(crate) struct Statements {
-        pub(crate) producers: usize,
-        pub(crate) awaited: usize,
+        pub(crate) upstream: usize,
         pub(crate) stuck: usize,
         pub(crate) reads: usize,
         pub(crate) rows: usize,
@@ -277,8 +261,7 @@ pub(crate) mod tests {
     impl Statements {
         pub(super) fn record(&mut self, step: Step, rows: usize) {
             let count = match step {
-                Step::Producers => &mut self.producers,
-                Step::Awaited => &mut self.awaited,
+                Step::Upstream => &mut self.upstream,
                 Step::Stuck => &mut self.stuck,
                 Step::Reads => &mut self.reads,
             };
@@ -287,7 +270,7 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn total(&self) -> usize {
-            self.producers + self.awaited + self.stuck + self.reads
+            self.upstream + self.stuck + self.reads
         }
     }
 

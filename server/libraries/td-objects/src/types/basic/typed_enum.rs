@@ -15,7 +15,7 @@ pub enum FunctionType {
     DQSummaryTrends,
 }
 
-#[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq)]
+#[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Hash)]
 pub enum Decorator {
     #[typed_enum(rename = "P")]
     Publisher,
@@ -34,6 +34,27 @@ impl Decorator {
             Decorator::Publisher => td_common::worker::Decorator::Publisher,
             Decorator::Transformer => td_common::worker::Decorator::Transformer,
             Decorator::Subscriber => td_common::worker::Decorator::Subscriber,
+        }
+    }
+}
+
+/// What a run waits for from the producer of an input's table version.
+/// `FunctionDone`: the producer is Done or Committed. `FunctionCommitted`: the
+/// producer is Committed, or Done in the run's own transaction, which commits
+/// with it.
+#[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Copy)]
+pub enum GateType {
+    #[typed_enum(rename = "FD")]
+    FunctionDone,
+    #[typed_enum(rename = "FC")]
+    FunctionCommitted,
+}
+
+impl GateType {
+    pub fn of(decorator: &Decorator) -> Self {
+        match decorator {
+            Decorator::Publisher | Decorator::Transformer => GateType::FunctionDone,
+            Decorator::Subscriber => GateType::FunctionCommitted,
         }
     }
 }

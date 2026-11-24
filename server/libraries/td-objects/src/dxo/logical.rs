@@ -12,7 +12,7 @@
 use crate::types::basic::{
     AtTime, ByteCount, CollectionId, CollectionLabel, CollectionWhenDeleted, ColumnCount,
     DataChanged, DependencyPos, Ended, ExecutionId, ExecutionName, FunctionId, FunctionName,
-    FunctionVersionId, GroupId, GroupLabel, HasData, InputIdx, LogicalFunctionRunId,
+    FunctionVersionId, GateType, GroupId, GroupLabel, HasData, InputIdx, LogicalFunctionRunId,
     LogicalFunctionRunInputId, LogicalFunctionRunStatus, LogicalTableDataVersionId, Patch,
     PhysicalFunctionRunId, PhysicalFunctionRunStatus, PhysicalTableDataVersionId, Private,
     ProjectId, ProjectLabel, RecoveryCount, RowCount, SchemaChanged, SchemaDataChanged, SchemaHash,
@@ -518,6 +518,7 @@ pub struct LogicalFunctionRunInputInsertDB {
     pub requirement_version_pos: VersionPos,
     // The input table's version the plan read; NULL on trigger-edge rows.
     pub requirement_table_version_id: Option<TableVersionId>,
+    pub gate: GateType,
 }
 
 /// The row as the database holds it: `project_id` is the `project_isolation` policy's, defaulted from the connection the insert ran on.

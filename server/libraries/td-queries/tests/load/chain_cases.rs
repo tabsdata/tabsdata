@@ -110,21 +110,12 @@ async fn load_lfr_for_dispatch(db: TdPool) -> Result<(), TdError> {
 }
 
 #[td_test::test(db)]
-async fn load_lfr_blocking_producers(db: TdPool) -> Result<(), TdError> {
+async fn load_lfr_upstream_of(db: TdPool) -> Result<(), TdError> {
     let (h, profile, _) = seed(&db).await?;
     let seeded = h.fr_ids.len();
     let t = Instant::now();
-    let rows = db
-        .logical_runs()
-        .blocking_producers(&h.producer_lfrs)
-        .await?;
-    record("lfr::blocking_producers", profile, t, rows.len(), seeded);
-    let t = Instant::now();
-    let rows = db
-        .logical_runs()
-        .awaited_transactions(&h.producer_lfrs)
-        .await?;
-    record("lfr::awaited_transactions", profile, t, rows.len(), seeded);
+    let rows = db.logical_runs().upstream_of(&h.producer_lfrs).await?;
+    record("lfr::upstream_of", profile, t, rows.len(), seeded);
     let t = Instant::now();
     let rows = db.logical_runs().of_deleted_functions().await?;
     record("lfr::of_deleted_functions", profile, t, rows.len(), seeded);
@@ -167,8 +158,8 @@ async fn load_lfr_transaction_steps(db: TdPool) -> Result<(), TdError> {
     record("lfr::stuck_runs", profile, t, rows.len(), seeded);
     assert!(!rows.is_empty(), "a held run keeps its transaction");
     let t = Instant::now();
-    let rows = db.logical_runs().waiting_subscribers().await?;
-    record("lfr::waiting_subscribers", profile, t, rows.len(), seeded);
+    let rows = db.logical_runs().commit_waiters().await?;
+    record("lfr::commit_waiters", profile, t, rows.len(), seeded);
     assert!(
         !rows.is_empty(),
         "subscribers wait on uncommitted transactions"

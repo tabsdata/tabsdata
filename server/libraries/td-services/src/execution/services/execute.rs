@@ -118,12 +118,12 @@ pub(crate) mod tests {
     use td_objects::types::basic::FunctionType;
     use td_objects::types::basic::TableType;
     use td_objects::types::basic::{
-        AccessTokenId, BundleId, CollectionName, Description, Enabled, ExecutionName,
-        ExecutionStatus, FunctionName, FunctionOnly, GroupName, InputIdx, LogicalFunctionRunId,
-        LogicalFunctionRunStatus, LogicalTableDataVersionId, OverrideDisabledTrigger,
-        PhysicalFunctionRunId, PhysicalTableDataVersionId, ProjectId, ProjectName, SkipIfRunning,
-        TableName, TableNameDto, TransactionId, TransactionKey, TransactionStatus, TriggeredOn,
-        UserId, VersionPos, WorkerConfig, WorkerTypeDto,
+        AccessTokenId, BundleId, CollectionName, Decorator, Description, Enabled, ExecutionName,
+        ExecutionStatus, FunctionName, FunctionOnly, GateType, GroupName, InputIdx,
+        LogicalFunctionRunId, LogicalFunctionRunStatus, LogicalTableDataVersionId,
+        OverrideDisabledTrigger, PhysicalFunctionRunId, PhysicalTableDataVersionId, ProjectId,
+        ProjectName, SkipIfRunning, TableName, TableNameDto, TransactionId, TransactionKey,
+        TransactionStatus, TriggeredOn, UserId, VersionPos, WorkerConfig, WorkerTypeDto,
     };
     use td_objects::types::basic::{CollectionIdName, ExternalUid, FunctionIdName, TableIdName};
     use td_objects::types::composed::{TableDependencyDto, TableTriggerDto};
@@ -795,6 +795,45 @@ pub(crate) mod tests {
 
         assert_eq!(idxs(dep_edge(&response, 0)), vec![-1, -1, 0]);
         assert_eq!(idxs(dep_edge(&response, 1)), vec![-1]);
+
+        Ok(())
+    }
+
+    #[td_test::test(db)]
+    async fn test_execute_stamps_the_gate_of_the_consumer(db: TdPool) -> Result<(), TdError> {
+        let p = db.seed().test_project().await?.project_id;
+        let (collection, _, _) = seed_producer_with_versions(&db, p, &["table_p"], 1).await?;
+        let reads = || -> Result<Option<Vec<TableDependencyDto>>, TdError> {
+            Ok(Some(vec![TableDependencyDto::try_from("table_p")?]))
+        };
+        let transformer = FunctionRegister {
+            dependencies: reads()?,
+            ..FunctionRegister::transformer("transformer", &["table_t"])
+        };
+        let subscriber = FunctionRegister {
+            decorator: Decorator::Subscriber,
+            dependencies: reads()?,
+            ..FunctionRegister::transformer("subscriber", &[])
+        };
+        db.scoped(p)
+            .seed()
+            .function(&collection, &transformer)
+            .await?;
+        db.scoped(p)
+            .seed()
+            .function(&collection, &subscriber)
+            .await?;
+
+        for (function, gate) in [
+            ("transformer", GateType::FunctionDone),
+            ("subscriber", GateType::FunctionCommitted),
+        ] {
+            let response = execute_named(&db, p, &collection, function).await?;
+            let rows: Vec<LogicalFunctionRunInputDB> = db.scoped(p).fetch_all(&response.id).await?;
+            let gates: Vec<_> = rows.iter().map(|r| r.gate).collect();
+            assert!(!gates.is_empty(), "{function} has inputs");
+            assert!(gates.iter().all(|g| *g == gate), "{function}: {gates:?}");
+        }
 
         Ok(())
     }

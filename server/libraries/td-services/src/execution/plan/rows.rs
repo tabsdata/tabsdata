@@ -16,7 +16,7 @@ use td_objects::dxo::logical::{
 use td_objects::dxo::transaction::TransactionInsertDB;
 use td_objects::dxo::transaction::TransactionValue;
 use td_objects::types::basic::{
-    InputIdx, LogicalFunctionRunId, LogicalFunctionRunInputId, LogicalFunctionRunStatus,
+    GateType, InputIdx, LogicalFunctionRunId, LogicalFunctionRunInputId, LogicalFunctionRunStatus,
     LogicalTableDataVersionId, Trigger, VersionPos,
 };
 use td_queries::Queries;
@@ -179,6 +179,7 @@ pub fn build_logical_function_run_inputs(
             ));
         };
         let transaction = transaction_map.get(&roots.key(transaction_by, function)?)?;
+        let gate = GateType::of(&function.decorator);
 
         let dependency_pos = edge.dependency_pos().cloned();
         let resolved = &edge.versions().inner;
@@ -199,6 +200,7 @@ pub fn build_logical_function_run_inputs(
                 requirement_table_version_id: dependency_pos
                     .is_some()
                     .then_some(table.table_version_id),
+                gate,
             });
             continue;
         }
@@ -232,6 +234,7 @@ pub fn build_logical_function_run_inputs(
                 requirement_table_version_id: dependency_pos
                     .is_some()
                     .then_some(table.table_version_id),
+                gate,
             });
         }
     }
