@@ -122,7 +122,7 @@ def pick_base(
 
 @click.command(name="port")
 @click.argument("lock_file", type=click.Path(path_type=Path))
-@click.option("--count", type=int, default=11)
+@click.option("--count", type=int, default=14)
 @click.option("--floor", type=int, default=20000)
 @click.option("--ceiling", type=int, default=60000)
 @click.option("--stride", type=int, default=0)
