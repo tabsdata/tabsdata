@@ -2,8 +2,7 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
-use crate::graph::{Projection, TopologyGraph};
-use petgraph::algo::toposort;
+use crate::graph::{Projection, TopologyGraph, ensure_no_transaction_loop, ensure_no_trigger_loop};
 use petgraph::prelude::{Dfs, Direction, EdgeIndex, EdgeRef, NodeIndex};
 use petgraph::visit::{EdgeFiltered, IntoNodeReferences, VisitMap, Visitable, Walker};
 use std::collections::{HashMap, HashSet};
@@ -13,21 +12,10 @@ use std::ops::{Deref, DerefMut};
 use ta_execution::TransactionMapper;
 use td_error::{TdError, td_error};
 use td_objects::dxo::graph::{FunctionNode, GraphEdge, GraphNode, ResolvedVersion, TableNode};
-use td_objects::types::basic::{FunctionName, TableName, TransactionByStr, TransactionKey};
 use td_objects::types::table_ref::Versions;
 
 #[td_error]
 enum ExecutionPlanError {
-    #[error("Graph is not a Directed Acyclic Graph trigger wise. Cycle found in function: {0}")]
-    CyclicTrigger(FunctionName) = 0,
-    #[error(
-        "Graph is not a Directed Acyclic Graph dependency wise. A dependency cycle is only allowed by its own function. Cycle found in table: {0}"
-    )]
-    CyclicDependency(TableName) = 1,
-    #[error(
-        "Graph is not a transactional Directed Acyclic Graph with transaction mode: {0:?}. Cycle found in transaction: {1}"
-    )]
-    CyclicTransaction(TransactionByStr, TransactionKey) = 2,
     #[error("Trigger function '{0}' not found in execution plan.")]
     InvalidTrigger(String) = 5000,
 }
@@ -99,52 +87,16 @@ impl<F, T, V> DerefMut for ExecutionPlan<F, T, V> {
     }
 }
 
-impl<V> ExecutionPlan<FunctionNode, TableNode, V> {
-    pub fn validate(&self, transaction_mapper: &impl TransactionMapper) -> Result<(), TdError> {
-        self.validate_dag_trigger()?;
-        self.validate_dag_dependency()?;
-        self.validate_dag_transaction(transaction_mapper)?;
-        Ok(())
-    }
-}
-
 impl<T, V> ExecutionPlan<FunctionNode, T, V> {
-    fn validate_dag_trigger(&self) -> Result<(), TdError> {
-        let projection = Projection::triggers(self)?;
-        toposort(&projection.inner, None).map_err(|err| {
-            let function = &projection.inner[err.node_id()];
-            ExecutionPlanError::CyclicTrigger(function.name.clone())
-        })?;
-        Ok(())
-    }
-
-    fn validate_dag_transaction(
-        &self,
-        transaction_mapper: &impl TransactionMapper,
-    ) -> Result<(), TdError> {
-        let projection = Projection::transactions(self, transaction_mapper)?;
-        toposort(&projection.inner, None).map_err(|err| {
-            let key = &projection.inner[err.node_id()];
-            match transaction_mapper.transaction_by() {
-                Ok(transaction_by) => {
-                    ExecutionPlanError::CyclicTransaction(transaction_by, key.clone()).into()
-                }
-                Err(err) => err,
-            }
-        })?;
-        Ok(())
-    }
-}
-
-impl<F, V> ExecutionPlan<F, TableNode, V> {
-    fn validate_dag_dependency(&self) -> Result<(), TdError> {
-        // drop self dependencies as those cycles are allowed, and toposort errors if present
-        let projection = Projection::dependencies(self, true)?;
-        toposort(&projection.inner, None).map_err(|err| {
-            let table = &projection.inner[err.node_id()];
-            ExecutionPlanError::CyclicDependency(table.name.clone())
-        })?;
-        Ok(())
+    pub fn validate(&self, transaction_mapper: &impl TransactionMapper) -> Result<(), TdError> {
+        let triggers = Projection::triggers(self)?;
+        let start = match &self.graph.inner[self.trigger_index] {
+            GraphNode::Function(function) => function,
+            GraphNode::Table(_) => unreachable!("trigger_index must point to a Function node"),
+        };
+        let is_start = |function: &FunctionNode| function == start;
+        ensure_no_trigger_loop(&triggers.inner, is_start)?;
+        ensure_no_transaction_loop(&triggers.inner, transaction_mapper, start, is_start)
     }
 }
 
@@ -310,9 +262,10 @@ mod tests {
     use std::collections::BTreeSet;
     use td_error::TdError;
     use td_objects::test_utils::graph::{
-        FUNCTION_NAMES, TABLE_NAMES, collection, dependency, function, function_node, table,
-        table_node, trigger, version,
+        FUNCTION_IDS, FUNCTION_NAMES, TABLE_NAMES, collection, dependency, function, function_node,
+        table, table_node, trigger, version,
     };
+    use td_objects::types::basic::{FunctionName, TableName};
 
     #[test]
     fn test_execution_plan_map() {
@@ -373,33 +326,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_graph_validate_dag_trigger_ok() {
+    async fn test_graph_validates() {
         let graph = test_graph();
         let graph = ExecutionPlan::new(graph, &function_node(&FUNCTION_NAMES[0])).unwrap();
-        assert!(graph.validate_dag_trigger().is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_graph_validate_dag_dependency_ok() {
-        let graph = test_graph();
-        let graph = ExecutionPlan::new(graph, &function_node(&FUNCTION_NAMES[0])).unwrap();
-        assert!(graph.validate_dag_dependency().is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_graph_validate_dag_transaction_ok() {
-        let graph = test_graph();
-        let graph = ExecutionPlan::new(graph, &function_node(&FUNCTION_NAMES[0])).unwrap();
-        assert!(
-            graph
-                .validate_dag_transaction(&TestTransactionBy::Name)
-                .is_ok()
-        );
-        assert!(
-            graph
-                .validate_dag_transaction(&TestTransactionBy::Single)
-                .is_ok()
-        );
+        assert!(graph.validate(&TestTransactionBy::Name).is_ok());
+        assert!(graph.validate(&TestTransactionBy::Single).is_ok());
     }
 
     #[tokio::test]
@@ -472,6 +403,97 @@ mod tests {
             plan(t1, f1)?,
             edges(&["table_3→function_1"]),
             "not a table the plan does not write"
+        );
+        Ok(())
+    }
+
+    /// function_0 writes table_0, which triggers function_1, and each reads
+    /// the other's table: function_0 runs first, so it reads table_1 as before
+    /// the plan and no read waits in a cycle.
+    #[test]
+    fn test_functions_reading_each_other_validate() -> Result<(), TdError> {
+        let [f0, f1] = [0, 1].map(|i| &FUNCTION_NAMES[i]);
+        let [t0, t1] = [0, 1].map(|i| &TABLE_NAMES[i]);
+        let graph = ProjectTopology::new(
+            version(),
+            vec![collection()],
+            vec![],
+            vec![function(f0), function(f1)],
+            TagIndex::default(),
+            vec![table(f0, t0), table(f1, t1)],
+            vec![trigger(t0, f1)],
+            vec![dependency(t1, f0), dependency(t0, f1)],
+        )
+        .graph()?;
+        let plan = ExecutionPlan::new(graph, &function_node(f0))?;
+        plan.validate(&TestTransactionBy::Name)?;
+        let read_before_written: Vec<_> = plan
+            .dependencies_read_before_written()
+            .into_iter()
+            .map(|edge| plan.inner.edge_endpoints(edge).unwrap())
+            .map(|(table, function)| (&plan.inner[table], &plan.inner[function]))
+            .collect();
+        assert!(matches!(
+            read_before_written.as_slice(),
+            [(GraphNode::Table(t), GraphNode::Function(f))] if t.name == *t1 && f.name == *f0
+        ));
+        Ok(())
+    }
+
+    /// function_0 triggers function_1, which triggers function_0 back.
+    #[test]
+    fn test_a_trigger_loop_names_its_functions() -> Result<(), TdError> {
+        let [f0, f1] = [0, 1].map(|i| &FUNCTION_NAMES[i]);
+        let [t0, t1] = [0, 1].map(|i| &TABLE_NAMES[i]);
+        let graph = ProjectTopology::new(
+            version(),
+            vec![collection()],
+            vec![],
+            vec![function(f0), function(f1)],
+            TagIndex::default(),
+            vec![table(f0, t0), table(f1, t1)],
+            vec![trigger(t0, f1), trigger(t1, f0)],
+            vec![],
+        )
+        .graph()?;
+        let err = ExecutionPlan::new(graph, &function_node(f0))?
+            .validate(&TestTransactionBy::Name)
+            .expect_err("a trigger loop");
+        assert!(
+            err.to_string()
+                .contains("test/function_0 -> test/function_1 -> test/function_0"),
+            "{err}"
+        );
+        Ok(())
+    }
+
+    /// function_2 is function_0's child and shares its transaction, which
+    /// feeds function_1's, which feeds it back.
+    #[test]
+    fn test_a_transaction_loop_names_the_crossing_triggers() -> Result<(), TdError> {
+        let [f0, f1, f2] = [0, 1, 2].map(|i| &FUNCTION_NAMES[i]);
+        let [t0, t1, t3] = [0, 1, 3].map(|i| &TABLE_NAMES[i]);
+        let parent = |f: &FunctionName| FUNCTION_IDS[f];
+        let graph = ProjectTopology::new(
+            version(),
+            vec![collection()],
+            vec![],
+            vec![function(f0), function(f1), function(f2)],
+            TagIndex::with_parents(HashMap::from([(parent(f2), parent(f0))])),
+            vec![table(f0, t0), table(f1, t1), table(f2, t3)],
+            vec![trigger(t0, f1), trigger(t1, f2)],
+            vec![],
+        )
+        .graph()?;
+        let err = ExecutionPlan::new(graph, &function_node(f0))?
+            .validate(&TestTransactionBy::Name)
+            .expect_err("a transaction loop");
+        assert!(
+            err.to_string().contains(
+                "when test/function_0 runs, through test/function_0 -> test/function_1, \
+                 test/function_1 -> test/function_2"
+            ),
+            "{err}"
         );
         Ok(())
     }

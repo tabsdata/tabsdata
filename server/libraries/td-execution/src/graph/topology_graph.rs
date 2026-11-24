@@ -78,26 +78,28 @@ where
 
 impl<T, V> TopologyGraph<FunctionNode, T, V> {
     pub fn transaction_roots(&self) -> TransactionRoots<'_> {
-        TransactionRoots {
-            functions: self
-                .inner
-                .node_weights()
-                .filter_map(|n| match n {
-                    GraphNode::Function(f) => Some((f.function_id, f)),
-                    _ => None,
-                })
-                .collect(),
-        }
+        TransactionRoots::of(self.inner.node_weights().filter_map(|n| match n {
+            GraphNode::Function(f) => Some(f),
+            _ => None,
+        }))
     }
 }
 
-/// A function runs in its parent's transaction when the parent is in the
-/// graph, and in its own otherwise.
+/// A function runs in its parent's transaction when the parent runs too, and
+/// in its own otherwise. Adding functions can only merge transactions, never
+/// split one: the registration check relies on it.
 pub struct TransactionRoots<'a> {
     functions: HashMap<FunctionId, &'a FunctionNode>,
 }
 
-impl TransactionRoots<'_> {
+impl<'a> TransactionRoots<'a> {
+    /// Over the functions that run.
+    pub fn of(functions: impl IntoIterator<Item = &'a FunctionNode>) -> Self {
+        Self {
+            functions: functions.into_iter().map(|f| (f.function_id, f)).collect(),
+        }
+    }
+
     pub fn root<'b>(&'b self, node: &'b FunctionNode) -> &'b FunctionNode {
         node.parent_function_id
             .as_ref()
@@ -171,7 +173,11 @@ impl<F, T, V> TopologyGraph<F, T, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_utils::{expected_function_nodes, expected_table_nodes, test_graph};
+    use crate::test_utils::{
+        TestTransactionBy, expected_function_nodes, expected_table_nodes, test_graph,
+    };
+    use itertools::Itertools;
+    use td_error::TdError;
     use td_objects::test_utils::graph::{FUNCTION_NAMES, TABLE_NAMES, function_node};
     use td_objects::types::basic::{FunctionId, Parent};
 
@@ -363,5 +369,38 @@ mod tests {
 
         let orphan = function_node(&FUNCTION_NAMES[1]);
         assert_eq!(graph.transaction_roots().root(&orphan), &orphan);
+    }
+
+    /// Two functions that share a transaction among some functions still
+    /// share one among any more.
+    #[test]
+    fn test_more_functions_never_split_a_transaction() -> Result<(), TdError> {
+        let parent = function_node(&FUNCTION_NAMES[0]);
+        let mut children = [1, 2].map(|i| function_node(&FUNCTION_NAMES[i]));
+        for child in &mut children {
+            child.parent_function_id = Some(Parent::from(parent.function_id));
+        }
+        let functions = [&parent, &children[0], &children[1]];
+        let subset = |mask: usize| {
+            (0..functions.len())
+                .filter(move |i| mask & (1 << i) != 0)
+                .map(move |i| functions[i])
+        };
+        for mapper in [TestTransactionBy::Name, TestTransactionBy::Collection] {
+            for fewer in 1..8usize {
+                for more in (fewer..8).filter(|more| more & fewer == fewer) {
+                    let (few, many) = (
+                        TransactionRoots::of(subset(fewer)),
+                        TransactionRoots::of(subset(more)),
+                    );
+                    for [a, b] in subset(fewer).array_combinations() {
+                        if few.key(&mapper, a)? == few.key(&mapper, b)? {
+                            assert_eq!(many.key(&mapper, a)?, many.key(&mapper, b)?);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

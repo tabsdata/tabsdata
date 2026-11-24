@@ -42,6 +42,14 @@ impl TagIndex {
         Ok(tags)
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_parents(parents: HashMap<FunctionId, FunctionId>) -> Self {
+        Self {
+            parents,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn function(&self, function: &FunctionId) -> TopologyTags {
         self.functions.get(function).cloned().unwrap_or_default()
     }

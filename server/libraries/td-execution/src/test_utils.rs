@@ -23,6 +23,8 @@ pub enum TestTransactionBy {
     Name,
     #[strum(serialize = "S")]
     Single,
+    #[strum(serialize = "C")]
+    Collection,
 }
 
 impl TransactionMapper for TestTransactionBy {
@@ -30,6 +32,7 @@ impl TransactionMapper for TestTransactionBy {
         match self {
             TestTransactionBy::Name => Ok(node.name.to_string().try_into()?),
             TestTransactionBy::Single => Ok("S".to_string().try_into()?),
+            TestTransactionBy::Collection => Ok(node.collection_id.to_string().try_into()?),
         }
     }
 }

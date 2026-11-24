@@ -29,6 +29,8 @@ pub enum Placement {
     AfterWriter,
     BeforeWriter,
     BeforeAndAfter,
+    EachOtherFirst,
+    EachOtherSecond,
 }
 
 struct Reader {
@@ -131,6 +133,24 @@ async fn build(
                 watched: "writer_t0",
                 writer: Some(("writer", 3)),
                 readers: vec![reader("early", 2, false), reader("late", 4, true)],
+            }
+        }
+        Placement::EachOtherFirst | Placement::EachOtherSecond => {
+            flow.function(db, "first", &["parent_t0"]).await?;
+            flow.function(db, "second", &["first_t0"]).await?;
+            flow.reads("first", &reads("second_t0", spec)).await?;
+            flow.reads("second", &reads("first_t0", spec)).await?;
+            match placement {
+                Placement::EachOtherFirst => Shape {
+                    watched: "second_t0",
+                    writer: Some(("second", 3)),
+                    readers: vec![reader("first", 2, false)],
+                },
+                _ => Shape {
+                    watched: "first_t0",
+                    writer: Some(("first", 2)),
+                    readers: vec![reader("second", 3, true)],
+                },
             }
         }
     })
