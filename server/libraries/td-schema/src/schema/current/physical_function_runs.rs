@@ -19,7 +19,7 @@ use super::users::Users;
 use crate::schema::Entity;
 use crate::schema::render::name_or_id;
 use crate::schema::sql::scd2::{closed_version, label_of, last_version_of, open_interval};
-use crate::schema::sql::{Scd2TriggerDef, SupersedeEndedTriggerDef, Transitions, TransitionsTriggerDef, ViewDef};
+use crate::schema::sql::{Scd2TriggerDef, SupersedeEndedTriggerDef, ViewDef};
 use crate::schema::sql::{id_column, logical_id_column};
 
 #[derive(Iden, Clone, Copy)]
@@ -60,9 +60,6 @@ pub enum PhysicalFunctionRuns {
 /// A run's attempts in progress: a new attempt opens only once its current
 /// one has left these.
 pub const ATTEMPTS_IN_FLIGHT: &[&str] = &["RR", "DP", "R"];
-
-/// Every status change an attempt may make. D and F have no way out.
-pub const ATTEMPT_TRANSITIONS: &[(&str, &str)] = &[("RR", "DP"), ("RR", "F"), ("DP", "R"), ("DP", "F"), ("R", "D"), ("R", "F")];
 
 pub(super) struct Defs;
 
@@ -247,13 +244,6 @@ impl Entity for Defs {
                 valid_to_col: PhysicalFunctionRuns::ValidTo.into_iden(),
                 status_col: PhysicalFunctionRuns::Status.into_iden(),
                 open_statuses: ATTEMPTS_IN_FLIGHT,
-            }
-            .render(),
-            TransitionsTriggerDef {
-                name: format!("{}__transitions", PhysicalFunctionRuns::Table.to_string()),
-                source_table: PhysicalFunctionRuns::Table.into_iden(),
-                status_col: PhysicalFunctionRuns::Status.into_iden(),
-                transitions: Transitions::Any(ATTEMPT_TRANSITIONS),
             }
             .render(),
         ]

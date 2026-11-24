@@ -363,18 +363,6 @@ $$ LANGUAGE plpgsql
 CREATE TRIGGER triggers__scd2_close BEFORE INSERT ON triggers
 FOR EACH ROW EXECUTE FUNCTION triggers__scd2_close_fn()
 
-CREATE OR REPLACE FUNCTION logical_function_runs__transitions_fn() RETURNS TRIGGER AS $$
-BEGIN
-  IF NEW.status IS DISTINCT FROM OLD.status AND (OLD.status, NEW.status) NOT IN (VALUES ('S', 'RR'), ('S', 'H'), ('S', 'RS'), ('S', 'X'), ('RR', 'S'), ('RR', 'R'), ('RR', 'E'), ('RR', 'F'), ('RR', 'H'), ('RR', 'RS'), ('RR', 'X'), ('RS', 'RR'), ('RS', 'H'), ('RS', 'X'), ('R', 'D'), ('R', 'E'), ('R', 'F'), ('R', 'H'), ('R', 'RS'), ('R', 'X'), ('D', 'C'), ('D', 'H'), ('D', 'RS'), ('D', 'X'), ('C', 'Y'), ('E', 'H'), ('E', 'RS'), ('E', 'X'), ('F', 'D'), ('F', 'H'), ('F', 'RS'), ('F', 'X'), ('H', 'RS'), ('H', 'X')) THEN
-    RAISE EXCEPTION 'logical_function_runs.status cannot move from % to %', OLD.status, NEW.status;
-  END IF;
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql
-
-CREATE TRIGGER logical_function_runs__transitions BEFORE UPDATE OF status ON logical_function_runs
-FOR EACH ROW EXECUTE FUNCTION logical_function_runs__transitions_fn()
-
 CREATE OR REPLACE FUNCTION physical_function_runs__scd2_close_fn() RETURNS TRIGGER AS $$
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('physical_function_runs:' || NEW.logical_function_run_id, 0));
@@ -406,18 +394,6 @@ $$ LANGUAGE plpgsql
 CREATE TRIGGER physical_function_runs__open_after_end BEFORE INSERT ON physical_function_runs
 FOR EACH ROW EXECUTE FUNCTION physical_function_runs__open_after_end_fn()
 
-CREATE OR REPLACE FUNCTION physical_function_runs__transitions_fn() RETURNS TRIGGER AS $$
-BEGIN
-  IF NEW.status IS DISTINCT FROM OLD.status AND (OLD.status, NEW.status) NOT IN (VALUES ('RR', 'DP'), ('RR', 'F'), ('DP', 'R'), ('DP', 'F'), ('R', 'D'), ('R', 'F')) THEN
-    RAISE EXCEPTION 'physical_function_runs.status cannot move from % to %', OLD.status, NEW.status;
-  END IF;
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql
-
-CREATE TRIGGER physical_function_runs__transitions BEFORE UPDATE OF status ON physical_function_runs
-FOR EACH ROW EXECUTE FUNCTION physical_function_runs__transitions_fn()
-
 CREATE OR REPLACE FUNCTION physical_table_data_versions__scd2_close_fn() RETURNS TRIGGER AS $$
 BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('physical_table_data_versions:' || NEW.logical_table_data_version_id, 0));
@@ -439,18 +415,6 @@ FOR EACH ROW WHEN (NEW.valid_to IS DISTINCT FROM NEW.valid_from) EXECUTE FUNCTIO
 
 CREATE TRIGGER physical_table_data_versions__scd2_settle BEFORE UPDATE OF valid_from ON physical_table_data_versions
 FOR EACH ROW WHEN (OLD.valid_to = OLD.valid_from AND NEW.valid_from > OLD.valid_from) EXECUTE FUNCTION physical_table_data_versions__scd2_close_fn()
-
-CREATE OR REPLACE FUNCTION workers__transitions_fn() RETURNS TRIGGER AS $$
-BEGIN
-  IF NEW.status IS DISTINCT FROM OLD.status AND (OLD.worker_type, OLD.status, NEW.status) NOT IN (VALUES ('F', 'RR', 'R'), ('F', 'RR', 'F'), ('F', 'R', 'D'), ('F', 'R', 'F'), ('CT', 'S', 'RR'), ('CT', 'RR', 'R'), ('CT', 'RR', 'F'), ('CT', 'R', 'D'), ('CT', 'R', 'F'), ('CT', 'D', 'R'), ('CT', 'D', 'F'), ('CT', 'F', 'R'), ('CT', 'F', 'D'), ('CT', 'S', 'SP'), ('CT', 'S', 'SPS'), ('CT', 'RR', 'SPS'), ('CT', 'R', 'SPS'), ('CT', 'D', 'SPS'), ('CT', 'F', 'SPS'), ('CT', 'SPS', 'SPR'), ('CT', 'SPS', 'SP'), ('CT', 'SPR', 'SP'), ('ST', 'S', 'RR'), ('ST', 'RR', 'R'), ('ST', 'RR', 'F'), ('ST', 'R', 'D'), ('ST', 'R', 'F'), ('ST', 'D', 'F'), ('ST', 'F', 'R'), ('ST', 'S', 'SP'), ('ST', 'S', 'SPS'), ('ST', 'RR', 'SPS'), ('ST', 'R', 'SPS'), ('ST', 'D', 'SPS'), ('ST', 'F', 'SPS'), ('ST', 'SPS', 'SPR'), ('ST', 'SPS', 'SP'), ('ST', 'SPR', 'SP')) THEN
-    RAISE EXCEPTION 'workers.status cannot move from % to %', OLD.status, NEW.status;
-  END IF;
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql
-
-CREATE TRIGGER workers__transitions BEFORE UPDATE OF status ON workers
-FOR EACH ROW EXECUTE FUNCTION workers__transitions_fn()
 
 CREATE VIEW users__with_names WITH (security_invoker = true) AS SELECT "users".*, COALESCE(created_by_user.name, '[' || users.created_by_id || ']') AS "created_by", COALESCE(modified_by_user.name, '[' || users.modified_by_id || ']') AS "modified_by" FROM "users" LEFT JOIN "users" AS "created_by_user" ON "users"."created_by_id" = "created_by_user"."id" LEFT JOIN "users" AS "modified_by_user" ON "users"."modified_by_id" = "modified_by_user"."id"
 

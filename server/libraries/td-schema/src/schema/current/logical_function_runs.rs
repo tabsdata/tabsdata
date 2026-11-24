@@ -25,8 +25,8 @@ use super::transactions::Transactions;
 use super::users::Users;
 use crate::schema::Entity;
 use crate::schema::render::{json_object_agg, name_or_id};
+use crate::schema::sql::ViewDef;
 use crate::schema::sql::scd2::{closed_version, label_of, last_version_of, open_interval};
-use crate::schema::sql::{Transitions, TransitionsTriggerDef, ViewDef};
 use crate::schema::sql::{id_column, logical_id_column};
 
 #[derive(Iden, Clone, Copy)]
@@ -53,45 +53,6 @@ pub const RUN_TERMINALS: &[&str] = &["C", "X", "Y"];
 /// Runs that took no effect: Yanked and Canceled. Their outputs are hidden
 /// from the active-versions view.
 pub const RUN_DISCARDED: &[&str] = &["Y", "X"];
-
-/// Every status change a run may make. X and Y have no way out, and C only
-/// to Y.
-pub const RUN_TRANSITIONS: &[(&str, &str)] = &[
-    ("S", "RR"),
-    ("S", "H"),
-    ("S", "RS"),
-    ("S", "X"),
-    ("RR", "S"),
-    ("RR", "R"),
-    ("RR", "E"),
-    ("RR", "F"),
-    ("RR", "H"),
-    ("RR", "RS"),
-    ("RR", "X"),
-    ("RS", "RR"),
-    ("RS", "H"),
-    ("RS", "X"),
-    ("R", "D"),
-    ("R", "E"),
-    ("R", "F"),
-    ("R", "H"),
-    ("R", "RS"),
-    ("R", "X"),
-    ("D", "C"),
-    ("D", "H"),
-    ("D", "RS"),
-    ("D", "X"),
-    ("C", "Y"),
-    ("E", "H"),
-    ("E", "RS"),
-    ("E", "X"),
-    ("F", "D"),
-    ("F", "H"),
-    ("F", "RS"),
-    ("F", "X"),
-    ("H", "RS"),
-    ("H", "X"),
-];
 
 /// Alias for the per-status count derived table inside the status-count
 /// scalar subquery; the dialect JSON aggregate reads its `status`/`count`
@@ -341,17 +302,6 @@ impl Entity for Defs {
 
         vec![function_runs_with_names]
     }
-
-    fn create_db_triggers(&self) -> Vec<String> {
-        [TransitionsTriggerDef {
-            name: format!("{}__transitions", LogicalFunctionRuns::Table.to_string()),
-            source_table: LogicalFunctionRuns::Table.into_iden(),
-            status_col: LogicalFunctionRuns::Status.into_iden(),
-            transitions: Transitions::Any(RUN_TRANSITIONS),
-        }
-        .render()]
-        .concat()
-    }
 }
 
 /// The per-status run counts of one parent, as a scalar subquery yielding a
@@ -388,12 +338,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
-    fn run_classes_partition_the_statuses() {
+    fn run_classes_are_disjoint() {
         let classes = [RUN_ACTIVE, RUN_BLOCKED, RUN_AWAITING, RUN_TERMINALS];
         let classified: Vec<&str> = classes.iter().flat_map(|c| c.iter().copied()).collect();
         let distinct: BTreeSet<&str> = classified.iter().copied().collect();
         assert_eq!(distinct.len(), classified.len(), "a status is in two classes");
-        let statuses: BTreeSet<&str> = RUN_TRANSITIONS.iter().flat_map(|(from, to)| [*from, *to]).collect();
-        assert_eq!(distinct, statuses, "every status is in exactly one class");
     }
 }

@@ -47,15 +47,14 @@ use sea_query::{Alias, DynIden, IntoIden};
 /// Schema revision within the current major; resets to 1 at each major bump
 /// (cross-major upgrade is refused via `tabsdata_version`). To evolve the
 /// schema, follow the README runbook; `test_schema_ddl_snapshot` gates the DDL.
-pub const VERSION: usize = 30;
+pub const VERSION: usize = 31;
 
 pub use crate::schema::sql::{Children, Instants, Parent, Physical, RollupArm, RollupDef, Spans};
 pub use executions::rollup as execution_rollup;
-pub use logical_function_runs::{RUN_DISCARDED, RUN_TERMINALS, RUN_TRANSITIONS};
-pub use physical_function_runs::{ATTEMPT_TRANSITIONS, ATTEMPTS_IN_FLIGHT};
+pub use logical_function_runs::{RUN_DISCARDED, RUN_TERMINALS};
+pub use physical_function_runs::ATTEMPTS_IN_FLIGHT;
 pub use project_topologies::ProjectTopologies;
 pub use transactions::rollup as transaction_rollup;
-pub use workers::WORKER_TRANSITIONS;
 
 /// FK-safe ordering of every entity in the current schema.
 ///

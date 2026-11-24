@@ -16,10 +16,7 @@ pub(crate) mod view;
 
 pub use rollup::{Children, Instants, Parent, Physical, RollupArm, RollupDef, Spans};
 pub use statistics::StatisticsDef;
-pub(crate) use trigger::{
-    EpochTriggerDef, ImmutableColumnsTriggerDef, Scd2PendingTriggerDef, Scd2TriggerDef, SupersedeEndedTriggerDef, Transitions,
-    TransitionsTriggerDef,
-};
+pub(crate) use trigger::{EpochTriggerDef, ImmutableColumnsTriggerDef, Scd2PendingTriggerDef, Scd2TriggerDef, SupersedeEndedTriggerDef};
 pub use view::ViewDef;
 
 use crate::ID_COLLATION;

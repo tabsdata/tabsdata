@@ -151,60 +151,6 @@ impl SupersedeEndedTriggerDef {
     }
 }
 
-/// The status transitions a [`TransitionsTriggerDef`] admits, as persisted
-/// enum codes. `ByKind` keys them by another column of the row, for tables
-/// whose rows follow different state machines.
-pub(crate) enum Transitions {
-    Any(&'static [(&'static str, &'static str)]),
-    ByKind(DynIden, &'static [(&'static str, &'static [(&'static str, &'static str)])]),
-}
-
-/// A `BEFORE UPDATE OF status` guard that refuses any status change not in
-/// its [`Transitions`]. Writing the status a row already has always passes.
-pub(crate) struct TransitionsTriggerDef {
-    pub name: String,
-    pub source_table: DynIden,
-    pub status_col: DynIden,
-    pub transitions: Transitions,
-}
-
-impl TransitionsTriggerDef {
-    pub(crate) fn render(&self) -> Vec<String> {
-        let name = &self.name;
-        let table = self.source_table.to_string();
-        let col = self.status_col.to_string();
-        let (key, values) = match &self.transitions {
-            Transitions::Any(pairs) => {
-                (format!("(OLD.{col}, NEW.{col})"), pairs.iter().map(|(from, to)| format!("('{from}', '{to}')")).collect::<Vec<_>>())
-            }
-            Transitions::ByKind(kind_col, kinds) => (
-                format!("(OLD.{kind_col}, OLD.{col}, NEW.{col})"),
-                kinds
-                    .iter()
-                    .flat_map(|(kind, pairs)| pairs.iter().map(move |(from, to)| format!("('{kind}', '{from}', '{to}')")))
-                    .collect(),
-            ),
-        };
-        let values = values.join(", ");
-
-        vec![
-            format!(
-                "CREATE OR REPLACE FUNCTION {name}_fn() RETURNS TRIGGER AS $$\n\
-                 BEGIN\n  \
-                   IF NEW.{col} IS DISTINCT FROM OLD.{col} AND {key} NOT IN (VALUES {values}) THEN\n    \
-                     RAISE EXCEPTION '{table}.{col} cannot move from % to %', OLD.{col}, NEW.{col};\n  \
-                   END IF;\n  \
-                   RETURN NEW;\n\
-                 END;\n\
-                 $$ LANGUAGE plpgsql",
-            ),
-            format!(
-                "CREATE TRIGGER {name} BEFORE UPDATE OF {col} ON {table}\n\
-                 FOR EACH ROW EXECUTE FUNCTION {name}_fn()",
-            ),
-        ]
-    }
-}
 /// A `BEFORE UPDATE OF` the `watched` columns that moves `epoch_col` on by
 /// one whenever an update changes any of them, so no writer can change them
 /// and leave the epoch behind.
@@ -295,40 +241,6 @@ mod tests {
 
     fn aliases(strs: &[&'static str]) -> Vec<DynIden> {
         strs.iter().copied().map(alias).collect()
-    }
-
-    fn transitions() -> TransitionsTriggerDef {
-        TransitionsTriggerDef {
-            name: "foos__transitions".to_string(),
-            source_table: alias("foos"),
-            status_col: alias("status"),
-            transitions: Transitions::Any(&[("A", "B"), ("B", "C")]),
-        }
-    }
-
-    #[test]
-    fn transitions_admit_only_the_declared_pairs() {
-        let out = transitions().render();
-        assert_eq!(out.len(), 2);
-        assert!(
-            out[0].contains(
-                "IF NEW.status IS DISTINCT FROM OLD.status AND (OLD.status, NEW.status) NOT IN (VALUES ('A', 'B'), ('B', 'C')) THEN"
-            ),
-            "{}",
-            out[0]
-        );
-        assert!(out[0].contains("RAISE EXCEPTION 'foos.status cannot move from % to %', OLD.status, NEW.status"), "{}", out[0]);
-        assert!(out[1].contains("BEFORE UPDATE OF status ON foos"), "{}", out[1]);
-    }
-
-    #[test]
-    fn transitions_by_kind_key_on_the_kind_column() {
-        let def = TransitionsTriggerDef {
-            transitions: Transitions::ByKind(alias("kind"), &[("K", &[("A", "B")]), ("L", &[("B", "A")])]),
-            ..transitions()
-        };
-        let out = def.render();
-        assert!(out[0].contains("(OLD.kind, OLD.status, NEW.status) NOT IN (VALUES ('K', 'A', 'B'), ('L', 'B', 'A'))"), "{}", out[0]);
     }
 
     #[test]
