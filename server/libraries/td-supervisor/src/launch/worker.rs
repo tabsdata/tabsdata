@@ -17,9 +17,8 @@ use std::sync::RwLock;
 use td_bridge::messaging::OrchestratorMessage;
 use td_bridge::messaging::OrchestratorMessagePayload::{
     OrchestratorCronRequestMessagePayload, OrchestratorExceptionMessagePayload,
-    OrchestratorFunctionRequestMessagePayload, OrchestratorProbeRequestMessagePayload,
-    OrchestratorRequestMessagePayload, OrchestratorResponseMessagePayload,
-    OrchestratorStageTriggerRequestMessagePayload,
+    OrchestratorFunctionRequestMessagePayload, OrchestratorRequestMessagePayload,
+    OrchestratorResponseMessagePayload, OrchestratorStageTriggerRequestMessagePayload,
 };
 use td_common::execution_status::WorkerCallbackStatus;
 use thiserror::Error;
@@ -130,8 +129,7 @@ pub async fn notify(
         | OrchestratorExceptionMessagePayload(_)
         | OrchestratorFunctionRequestMessagePayload(_)
         | OrchestratorStageTriggerRequestMessagePayload(_)
-        | OrchestratorCronRequestMessagePayload(_)
-        | OrchestratorProbeRequestMessagePayload(_) => {
+        | OrchestratorCronRequestMessagePayload(_) => {
             return Err(InvalidMessageType);
         }
     };

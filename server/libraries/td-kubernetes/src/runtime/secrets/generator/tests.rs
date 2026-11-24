@@ -30,6 +30,22 @@ fn each_service_identity_token_is_its_own_non_storable_token_generator() {
     }
 }
 
+/// The explorer's bearer is also its identity's service token, so it is
+/// one, and a held value of another format is generated anew.
+#[test]
+fn the_explorer_token_is_a_non_storable_service_token() {
+    let generator = Generator::from_name("explorer_service_token").unwrap();
+    assert_eq!(generator, Generator::ExplorerServiceToken);
+    assert_eq!(generator.name(), "explorer_service_token");
+    assert!(Generator::supported().contains(&"explorer_service_token"));
+    assert!(!generator.is_storable());
+    let token = generator.generate();
+    assert!(token::parse(&token).is_some());
+    assert_ne!(token, generator.generate());
+    assert!(generator.accepts(&token));
+    assert!(!generator.accepts("held"));
+}
+
 #[cfg(feature = "enterprise")]
 #[test]
 fn the_agent_confirm_key_is_a_storable_32_byte_base64_key() {

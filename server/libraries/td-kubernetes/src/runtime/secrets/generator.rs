@@ -15,9 +15,9 @@ use crate::base::constants::{
     SECRET_GENERATOR_EMBEDDER_SERVICE_TOKEN, SECRET_GENERATOR_POSTGRES_AIAGENT_PASSWORD,
 };
 use crate::base::constants::{
-    SECRET_GENERATOR_JWT_SIGNING_KEY, SECRET_GENERATOR_POSTGRES_APISERVER_PASSWORD,
-    SECRET_GENERATOR_POSTGRES_SYSTEM_PASSWORD, SECRET_GENERATOR_POSTGRES_SYSTEM_USER,
-    SECRET_GENERATOR_SERVICE_TOKEN,
+    SECRET_GENERATOR_EXPLORER_SERVICE_TOKEN, SECRET_GENERATOR_JWT_SIGNING_KEY,
+    SECRET_GENERATOR_POSTGRES_APISERVER_PASSWORD, SECRET_GENERATOR_POSTGRES_SYSTEM_PASSWORD,
+    SECRET_GENERATOR_POSTGRES_SYSTEM_USER, SECRET_GENERATOR_SERVICE_TOKEN,
 };
 use crate::base::error::kubernetes::KubernetesError;
 use crate::kube::context::KubeContext;
@@ -38,6 +38,7 @@ pub enum Generator {
     #[cfg(feature = "enterprise")]
     PostgresAiagentPassword,
     ServiceToken,
+    ExplorerServiceToken,
     #[cfg(feature = "enterprise")]
     ClassifierServiceToken,
     #[cfg(feature = "enterprise")]
@@ -58,6 +59,7 @@ impl Generator {
             #[cfg(feature = "enterprise")]
             SECRET_GENERATOR_POSTGRES_AIAGENT_PASSWORD => Some(Generator::PostgresAiagentPassword),
             SECRET_GENERATOR_SERVICE_TOKEN => Some(Generator::ServiceToken),
+            SECRET_GENERATOR_EXPLORER_SERVICE_TOKEN => Some(Generator::ExplorerServiceToken),
             #[cfg(feature = "enterprise")]
             SECRET_GENERATOR_CLASSIFIER_SERVICE_TOKEN => Some(Generator::ClassifierServiceToken),
             #[cfg(feature = "enterprise")]
@@ -77,6 +79,7 @@ impl Generator {
             #[cfg(feature = "enterprise")]
             SECRET_GENERATOR_POSTGRES_AIAGENT_PASSWORD,
             SECRET_GENERATOR_SERVICE_TOKEN,
+            SECRET_GENERATOR_EXPLORER_SERVICE_TOKEN,
             #[cfg(feature = "enterprise")]
             SECRET_GENERATOR_CLASSIFIER_SERVICE_TOKEN,
             #[cfg(feature = "enterprise")]
@@ -95,6 +98,7 @@ impl Generator {
             #[cfg(feature = "enterprise")]
             Generator::PostgresAiagentPassword => SECRET_GENERATOR_POSTGRES_AIAGENT_PASSWORD,
             Generator::ServiceToken => SECRET_GENERATOR_SERVICE_TOKEN,
+            Generator::ExplorerServiceToken => SECRET_GENERATOR_EXPLORER_SERVICE_TOKEN,
             #[cfg(feature = "enterprise")]
             Generator::ClassifierServiceToken => SECRET_GENERATOR_CLASSIFIER_SERVICE_TOKEN,
             #[cfg(feature = "enterprise")]
@@ -106,7 +110,9 @@ impl Generator {
 
     pub fn is_storable(self) -> bool {
         match self {
-            Generator::JwtSigningKey | Generator::ServiceToken => false,
+            Generator::JwtSigningKey
+            | Generator::ServiceToken
+            | Generator::ExplorerServiceToken => false,
             #[cfg(feature = "enterprise")]
             Generator::ClassifierServiceToken | Generator::EmbedderServiceToken => false,
             _ => true,
@@ -117,7 +123,9 @@ impl Generator {
     /// retired format, is regenerated instead of kept.
     pub fn accepts(self, value: &str) -> bool {
         match self {
-            Generator::ServiceToken => token::parse(value).is_some(),
+            Generator::ServiceToken | Generator::ExplorerServiceToken => {
+                token::parse(value).is_some()
+            }
             #[cfg(feature = "enterprise")]
             Generator::ClassifierServiceToken | Generator::EmbedderServiceToken => {
                 token::parse(value).is_some()
@@ -146,7 +154,7 @@ impl Generator {
             }
             #[cfg(feature = "enterprise")]
             Generator::PostgresAiagentPassword => td_common::random::password(),
-            Generator::ServiceToken => token::generate(),
+            Generator::ServiceToken | Generator::ExplorerServiceToken => token::generate(),
             #[cfg(feature = "enterprise")]
             Generator::ClassifierServiceToken | Generator::EmbedderServiceToken => {
                 token::generate()

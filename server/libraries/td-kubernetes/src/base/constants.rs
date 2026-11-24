@@ -465,6 +465,7 @@ pub const SECRET_GENERATOR_POSTGRES_APISERVER_PASSWORD: &str = "postgres_apiserv
 #[cfg(feature = "enterprise")]
 pub const SECRET_GENERATOR_POSTGRES_AIAGENT_PASSWORD: &str = "postgres_aiagent_password";
 pub const SECRET_GENERATOR_SERVICE_TOKEN: &str = "service_token";
+pub const SECRET_GENERATOR_EXPLORER_SERVICE_TOKEN: &str = "explorer_service_token";
 #[cfg(feature = "enterprise")]
 pub const SECRET_GENERATOR_CLASSIFIER_SERVICE_TOKEN: &str = "classifier_service_token";
 #[cfg(feature = "enterprise")]

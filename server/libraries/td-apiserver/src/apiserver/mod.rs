@@ -19,11 +19,12 @@ use td_execution::{DispatcherConfig, ProjectWakes, RecoveryConfig};
 use td_objects::types::addresses::InternalServerEndpoint;
 use td_objects::types::basic::InstanceId;
 use td_services::Services;
-use td_services::connection_catalog::ConnectionCatalog;
+use td_services::connection_catalog::{ConnectionCatalog, Explorer};
 use td_services::execution::services::runtime_info::RuntimeContext;
 use td_services::internal_api::InternalApi;
 use td_services::table::sample::TableSampler;
 use td_storage::Storage;
+use tracing::warn;
 
 pub mod internal;
 mod public;
@@ -122,7 +123,10 @@ impl ApiServerCtx {
                 max_recoveries_per_tick: config.max_recoveries_per_tick,
             }),
             bridge,
-            connection_catalog: Ctx::new(ConnectionCatalog::default()),
+            connection_catalog: Ctx::new(ConnectionCatalog {
+                explorer: explorer(&config)?,
+                ..ConnectionCatalog::default()
+            }),
             catalog_config: Ctx::new(config.catalog.clone()),
         };
         let extended_services = Ext::state(&services, &pools, &config.extended_config).await?;
@@ -133,6 +137,20 @@ impl ApiServerCtx {
             extended_services,
             routes,
         })
+    }
+}
+
+fn explorer(config: &Config) -> Result<Option<Explorer>, TdError> {
+    match config.explorer() {
+        Some((addresses, token)) => Ok(Some(Explorer::new(addresses.clone(), token.clone())?)),
+        None => {
+            if config.explorer_half_set() {
+                warn!(
+                    "explorer_addresses and explorer_token go together; connections are not explored"
+                );
+            }
+            Ok(None)
+        }
     }
 }
 

@@ -55,6 +55,7 @@ const ARCHIVES: [&str; ARCHIVED] = [
     include_str!("v26.sql"),
     include_str!("v27.sql"),
     include_str!("v28.sql"),
+    include_str!("v29.sql"),
 ];
 
 /// The install of an archived version, in the order it ran its statements.

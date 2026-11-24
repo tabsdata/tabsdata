@@ -86,6 +86,7 @@ http = { workspace = true }
 itertools = { workspace = true }
 petgraph = { workspace = true }
 polars = { workspace = true }
+reqwest = { workspace = true }
 sea-query = { workspace = true }
 serde = { workspace = true }
 sqlx = { workspace = true }

@@ -5,15 +5,17 @@
 //! Update a source/destination collection's connection. ManageProject-gated
 //! ("CRUD sources and destinations" in the permission model). The connection
 //! exists by construction — it was created WITH the collection (1:1) — so
-//! this is a pure store update: validate
+//! this is a store update: validate
 //! against the existing row (kind immutable, name = the collection's), then
-//! write the store. No DB write happens at all, and no DB connection is held
-//! across the store's network call (the resolve phase has its own).
+//! write the store. No DB connection is held across the store's network call
+//! (the resolve phase has its own). Once written, a schema read of the
+//! connection is asked for, which a read already handed out does not serve.
 
 use super::{
     ConnectionResolution, Reconciled, ensure_connectable, reconcile_stored_connection,
     resolve_connection, validate_document, validate_upsert,
 };
+use crate::connection_catalog::refresh_request::request_refresh;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
@@ -26,7 +28,7 @@ use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::collection::CollectionParam;
 use td_objects::dxo::connection::{ConnectionRead, ConnectionUpsert};
 use td_objects::dxo::crudl::{UpdateRequest, WithinProject};
-use td_objects::types::basic::ProjectId;
+use td_objects::types::basic::{AtTime, ProjectId};
 use td_queries::Queries;
 
 #[service_factory]
@@ -40,7 +42,7 @@ async fn connection_upsert(
     let (ctx, param, payload) = request.into_parts();
 
     // Resolve on a short connection of its own.
-    let resolution = {
+    let (resolution, grant) = {
         let mut conn = db.read().await?;
         let grant = authz
             .require::<Project, ManageProject>(&mut conn, &ctx, &project)
@@ -50,7 +52,10 @@ async fn connection_upsert(
         ensure_connectable(&collection)?;
         validate_upsert(&payload)?;
         let document = validate_document(&payload)?;
-        resolve_connection(conn, &collection, &document).await?
+        (
+            resolve_connection(conn, &collection, &document).await?,
+            grant,
+        )
     };
 
     // The store write, with no DB connection held.
@@ -82,6 +87,9 @@ async fn connection_upsert(
             resolution.collection
         ));
     }
+    let mut trx = db.lock_project().begin().await?;
+    request_refresh(trx.get(grant), &resolution.row.id, &AtTime::now()).await?;
+    trx.commit().await?;
     read.id = Some(resolution.row.id);
     Ok(read)
 }

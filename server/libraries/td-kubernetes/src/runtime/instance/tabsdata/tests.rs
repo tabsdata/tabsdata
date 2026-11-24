@@ -170,6 +170,13 @@ fn shipped_configs_parse() {
         );
         assert!(
             !config
+                .component("connection-explorer", Some("regular"))
+                .resources
+                .is_empty(),
+            "{provider} connection explorer"
+        );
+        assert!(
+            !config
                 .component("function-publisher", Some("ephemeral"))
                 .resources
                 .is_empty(),

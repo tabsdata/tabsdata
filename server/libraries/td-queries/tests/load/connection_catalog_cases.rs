@@ -9,6 +9,7 @@
 use crate::harness::{analyze, record, timed};
 use crate::profile::SizeProfile;
 use crate::scaling::assert_subquadratic;
+use chrono::Duration;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use td_database::access::LockInstant;
@@ -25,8 +26,9 @@ use td_objects::types::basic::{
     AtTime, CatalogEntityKind, CatalogSchemaHash, CatalogTruncated, CatalogUpdatedOn, CheckStatus,
     CheckedOn, CollectionId, CollectionName, CollectionType, CollectionVersionId,
     ConnectionCatalogId, ConnectionEntityId, ConnectionId, ConnectionKind, Description,
-    EntityCount, EntityDoc, EntityFqn, FieldCount, FieldNames, GroupName, MetadataOn,
-    MetadataStatus, ProbeId, ProjectName, TextRevision, UserId,
+    EntityCount, EntityDoc, EntityFqn, FieldCount, FieldNames, GroupName, MetadataAttemptedOn,
+    MetadataFailures, MetadataInFlight, MetadataOn, MetadataStatus, ProjectName, TextRevision,
+    UserId,
 };
 use td_objects::types::json::Json;
 use td_objects::types::visible_projects::VisibleProjects;
@@ -35,6 +37,7 @@ use td_queries::test_utils::SeedEntry;
 
 const PROJECTS: usize = 4;
 const ENTITIES_PER_CONNECTION: usize = 25;
+const DUE_PAGE: u64 = 8;
 
 fn next_salt() -> u64 {
     static SALT: AtomicU64 = AtomicU64::new(0);
@@ -131,7 +134,10 @@ async fn seed_catalogs(
                 metadata_on: MetadataOn::try_from(now)?,
                 metadata_status: MetadataStatus::Ok,
                 metadata_error: None,
-                last_probe_id: ProbeId::default(),
+                metadata_attempted_on: MetadataAttemptedOn::try_from(now)?,
+                metadata_failures: MetadataFailures::default(),
+                metadata_in_flight: MetadataInFlight::FALSE,
+                refresh_requested_on: None,
                 updated_on: CatalogUpdatedOn::try_from(now)?,
             })
             .await?;
@@ -145,7 +151,10 @@ async fn seed_catalogs(
                     entity_kind: CatalogEntityKind::try_from("table")?,
                     field_count: FieldCount::try_from(fields.split(' ').count() as i32)?,
                     field_names: FieldNames::try_from(fields.as_str())?,
-                    doc: Json(EntityDoc(serde_json::json!({"name": table}))),
+                    doc: Json(EntityDoc(
+                        serde_json::value::to_raw_value(&serde_json::json!({"name": table}))
+                            .unwrap(),
+                    )),
                 })
             })
             .collect::<Result<Vec<_>, TdError>>()?;
@@ -232,6 +241,42 @@ async fn load_connection_catalog_reads(db: TdPool) -> Result<(), TdError> {
     Ok(())
 }
 
+/// A page of the catalogs due a schema re-read, over every project: none
+/// right after they were read, a full page once their reads are old enough.
+#[td_test::test(db)]
+async fn load_connection_catalog_due(db: TdPool) -> Result<(), TdError> {
+    let profile = SizeProfile::from_env();
+    let connections = connections_at(profile);
+    catalog_dataset(&db, connections).await?;
+    let read = AtTime::now();
+    let (long_ago, later) = (at_offset(&read, -7_200_000), at_offset(&read, 1_000));
+
+    let mut conn = db.begin_ro().await.unwrap();
+    let t = Instant::now();
+    let fresh = conn
+        .connection_catalogs()
+        .due(&later, &[long_ago], &long_ago, Some(&long_ago), DUE_PAGE)
+        .await?;
+    let old = conn
+        .connection_catalogs()
+        .due(&later, &[long_ago], &long_ago, Some(&later), DUE_PAGE)
+        .await?;
+    record(
+        "connection_catalog::due",
+        profile,
+        t,
+        fresh.len() + old.len(),
+        connections,
+    );
+    assert!(fresh.is_empty());
+    assert_eq!(old.len() as u64, DUE_PAGE);
+    Ok(())
+}
+
+fn at_offset(at: &AtTime, millis: i64) -> AtTime {
+    AtTime::from(***at + Duration::milliseconds(millis))
+}
+
 /// Times every catalog query, in a fixed order so two passes zip 1:1.
 pub(crate) async fn time_catalog_queries(db: &TdPool) -> Result<Vec<(&'static str, f64)>, TdError> {
     let mut out = Vec::new();
@@ -245,6 +290,14 @@ pub(crate) async fn time_catalog_queries(db: &TdPool) -> Result<Vec<(&'static st
                 &VisibleProjects::All,
                 &VisibleProjects::All
             )
+            .await?
+    );
+    let now = AtTime::now();
+    let _ = timed!(
+        out,
+        "connection_catalog::due",
+        conn.connection_catalogs()
+            .due(&now, &[now], &now, Some(&now), DUE_PAGE)
             .await?
     );
     let _ = timed!(

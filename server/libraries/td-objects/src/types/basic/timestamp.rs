@@ -113,8 +113,12 @@ pub struct MetadataOn(Timestamp);
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Ord, PartialOrd)]
 #[typed(try_from = AtTime)]
-pub struct CatalogUpdatedOn(Timestamp);
+pub struct MetadataAttemptedOn(Timestamp);
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Ord, PartialOrd)]
 #[typed(try_from = AtTime)]
-pub struct ProbeRequestedOn(Timestamp);
+pub struct RefreshRequestedOn(Timestamp);
+
+#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Ord, PartialOrd)]
+#[typed(try_from = AtTime)]
+pub struct CatalogUpdatedOn(Timestamp);

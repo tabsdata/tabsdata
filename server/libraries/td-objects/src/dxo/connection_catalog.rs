@@ -2,27 +2,26 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! The connection catalog: per-connection probe status and fingerprint
-//! (`connection_catalogs`), the explored entities (`connection_entities`) and
-//! the asynchronous probe jobs (`connection_probes`). The catalog row is
-//! written by the first probe result; `connection_catalogs__with_names` shows
-//! every connected collection, probed or not.
+//! The connection catalog: per-connection check and metadata status and
+//! fingerprint (`connection_catalogs`) and the explored entities
+//! (`connection_entities`). `connection_catalogs__with_names` shows every
+//! connected collection, explored or not.
 
+use crate::dxo::connection::KeyValue;
 use crate::types::basic::{
-    AtTime, CatalogEntityKind, CatalogSchemaHash, CatalogTruncated, CatalogUpdatedOn, CheckError,
-    CheckStatus, CheckedOn, CollectionId, CollectionName, CollectionType, ConnectionCatalogId,
-    ConnectionEntityId, ConnectionId, ConnectionKind, Description, Dispatched, Ended, EntityCount,
-    EntityDoc, EntityFqn, Expires, FieldCount, FieldNames, IncludeFields, MetadataError,
-    MetadataOn, MetadataStatus, ProbeDedupeKey, ProbeError, ProbeId, ProbeKind, ProbeParams,
-    ProbeRequestedOn, ProbeResult, ProbeStatus, ProbeWaitSecs, ProjectId, ProjectName, SampleRows,
-    Started, TagValue, TextRevision, UserId, UserTagKey,
+    AtTime, CatalogEntityKind, CatalogSchemaHash, CatalogTruncated, CatalogUpdatedOn,
+    CatalogWaitSecs, CheckError, CheckStatus, CheckedOn, CollectionId, CollectionName,
+    CollectionType, ConnectionCatalogId, ConnectionEntityId, ConnectionId, ConnectionKind,
+    Description, EntityCount, EntityDoc, EntityFqn, FieldCount, FieldNames, IncludeFields,
+    MetadataAttemptedOn, MetadataError, MetadataFailures, MetadataInFlight, MetadataOn,
+    MetadataStatus, ProjectId, ProjectName, RefreshRequestedOn, SampleRows, TagValue, TextRevision,
+    UserTagKey,
 };
 use crate::types::json::Json;
 use sea_query::{Expr, ExprTrait};
 use std::collections::BTreeMap;
 use ta_objects::sql_condition::SqlCondition;
-use ta_objects::{FromDao, HasColumn, SeaValue, and, or};
-use td_common::execution_status::WorkerCallbackStatus;
+use ta_objects::{FromDao, HasColumn, SeaValue};
 use td_error::TdError;
 
 #[ta_objects::Dao]
@@ -47,12 +46,15 @@ pub struct ConnectionCatalogDB {
     pub metadata_on: Option<MetadataOn>,
     pub metadata_status: MetadataStatus,
     pub metadata_error: Option<MetadataError>,
-    pub last_probe_id: Option<ProbeId>,
+    pub metadata_attempted_on: Option<MetadataAttemptedOn>,
+    pub metadata_failures: MetadataFailures,
+    pub metadata_in_flight: MetadataInFlight,
+    pub refresh_requested_on: Option<RefreshRequestedOn>,
     pub updated_on: CatalogUpdatedOn,
     pub text_revision: TextRevision,
 }
 
-/// A check outcome, creating the catalog row on the first probe.
+/// A check outcome, creating the catalog row when it has none.
 #[ta_objects::Dao]
 #[dao(
     table = "connection_catalogs",
@@ -68,11 +70,10 @@ pub struct CatalogCheckWriteDB {
     pub check_status: CheckStatus,
     pub check_error: Option<CheckError>,
     pub checked_on: CheckedOn,
-    pub last_probe_id: ProbeId,
     pub updated_on: CatalogUpdatedOn,
 }
 
-/// A successful metadata probe: it connected, so it also stamps the check.
+/// A successful metadata read: it connected, so it also stamps the check.
 #[ta_objects::Dao]
 #[dao(
     table = "connection_catalogs",
@@ -94,11 +95,15 @@ pub struct CatalogMetadataWriteDB {
     pub metadata_on: MetadataOn,
     pub metadata_status: MetadataStatus,
     pub metadata_error: Option<MetadataError>,
-    pub last_probe_id: ProbeId,
+    pub metadata_attempted_on: MetadataAttemptedOn,
+    pub metadata_failures: MetadataFailures,
+    pub metadata_in_flight: MetadataInFlight,
+    pub refresh_requested_on: Option<RefreshRequestedOn>,
     pub updated_on: CatalogUpdatedOn,
 }
 
-/// A failed metadata probe keeps the last good entities and fingerprint.
+/// A metadata read that found nothing to keep (failed, timed out,
+/// unsupported) keeps the last good entities and fingerprint.
 #[ta_objects::Dao]
 #[dao(
     table = "connection_catalogs",
@@ -113,8 +118,45 @@ pub struct CatalogMetadataFailureWriteDB {
     pub kind: ConnectionKind,
     pub metadata_status: MetadataStatus,
     pub metadata_error: Option<MetadataError>,
-    pub last_probe_id: ProbeId,
+    pub metadata_attempted_on: MetadataAttemptedOn,
+    pub metadata_failures: MetadataFailures,
+    pub metadata_in_flight: MetadataInFlight,
+    pub refresh_requested_on: Option<RefreshRequestedOn>,
     pub updated_on: CatalogUpdatedOn,
+}
+
+/// A schema read handed to the explorer: it counts as a failure until its
+/// outcome is stored.
+#[ta_objects::Dao]
+#[dao(
+    table = "connection_catalogs",
+    ops(insert, upsert(ConnectionId)),
+    project_scoped
+)]
+pub struct CatalogClaimWriteDB {
+    #[dao(pk)]
+    pub id: ConnectionCatalogId,
+    pub connection_id: ConnectionId,
+    pub collection_id: CollectionId,
+    pub kind: ConnectionKind,
+    pub metadata_attempted_on: MetadataAttemptedOn,
+    pub metadata_failures: MetadataFailures,
+    pub metadata_in_flight: MetadataInFlight,
+}
+
+#[ta_objects::Dao]
+#[dao(
+    table = "connection_catalogs",
+    ops(insert, upsert(ConnectionId)),
+    project_scoped
+)]
+pub struct CatalogRefreshRequestWriteDB {
+    #[dao(pk)]
+    pub id: ConnectionCatalogId,
+    pub connection_id: ConnectionId,
+    pub collection_id: CollectionId,
+    pub kind: ConnectionKind,
+    pub refresh_requested_on: RefreshRequestedOn,
 }
 
 #[ta_objects::Dao]
@@ -134,7 +176,10 @@ pub struct ConnectionCatalogDBWithNames {
     pub metadata_on: Option<MetadataOn>,
     pub metadata_status: MetadataStatus,
     pub metadata_error: Option<MetadataError>,
-    pub last_probe_id: Option<ProbeId>,
+    pub metadata_attempted_on: Option<MetadataAttemptedOn>,
+    pub metadata_failures: MetadataFailures,
+    pub metadata_in_flight: MetadataInFlight,
+    pub refresh_requested_on: Option<RefreshRequestedOn>,
     pub text_revision: TextRevision,
     pub collection: CollectionName,
     pub collection_type: CollectionType,
@@ -190,293 +235,6 @@ impl SqlCondition<ConnectionEntityDB> for EntitiesIn {
             Expr::col(<ConnectionEntityDB as HasColumn<ConnectionEntityId>>::COL)
                 .is_in(self.0.iter().map(|id| id.as_sea_expr())),
         )
-    }
-}
-
-#[ta_objects::Dao]
-#[dao(table = "connection_probes", ops(insert), project_scoped)]
-pub struct ConnectionProbeInsertDB {
-    #[dao(pk)]
-    pub id: ProbeId,
-    pub connection_id: ConnectionId,
-    pub probe_kind: ProbeKind,
-    pub params: Json<ProbeParams>,
-    pub dedupe_key: ProbeDedupeKey,
-    pub status: ProbeStatus,
-    pub requested_by_id: UserId,
-    #[dao(order_by)]
-    pub requested_on: ProbeRequestedOn,
-}
-
-#[ta_objects::Dao]
-#[dao(table = "connection_probes", ops(select, delete), project_scoped)]
-pub struct ConnectionProbeDB {
-    #[dao(flatten)]
-    pub base: ConnectionProbeInsertDB,
-    pub project_id: ProjectId,
-    pub error: Option<Json<ProbeError>>,
-    pub result: Option<Json<ProbeResult>>,
-    pub result_expires: Option<Expires<AtTime>>,
-    pub started_on: Option<Started<AtTime>>,
-    pub dispatched_on: Option<Dispatched<AtTime>>,
-    pub ended_on: Option<Ended<AtTime>>,
-}
-
-impl ConnectionProbeDB {
-    /// The active probe a submission with this key joins.
-    pub fn active(dedupe_key: ProbeDedupeKey) -> impl SqlCondition<Self> {
-        and!(dedupe_key, or!(ProbeStatus::Queued, ProbeStatus::Running))
-    }
-
-    pub fn queued() -> impl SqlCondition<Self> {
-        and!(ProbeStatus::Queued)
-    }
-
-    pub fn running() -> impl SqlCondition<Self> {
-        and!(ProbeStatus::Running)
-    }
-
-    pub fn queued_of(probe_id: ProbeId) -> impl SqlCondition<Self> {
-        and!(probe_id, ProbeStatus::Queued)
-    }
-
-    pub fn running_of(probe_id: ProbeId) -> impl SqlCondition<Self> {
-        and!(probe_id, ProbeStatus::Running)
-    }
-
-    pub fn active_of(probe_id: ProbeId) -> impl SqlCondition<Self> {
-        and!(probe_id, or!(ProbeStatus::Queued, ProbeStatus::Running))
-    }
-}
-
-/// Running probes of a kind started before the cutoff, with no outcome.
-pub struct RunningOverdue {
-    pub kind: ProbeKind,
-    pub started_before: Started<AtTime>,
-}
-
-impl SqlCondition<ConnectionProbeDB> for RunningOverdue {
-    fn resolve(&self) -> sea_query::Condition {
-        sea_query::Condition::all()
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<ProbeStatus>>::COL)
-                    .eq(ProbeStatus::Running.as_sea_expr()),
-            )
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<ProbeKind>>::COL)
-                    .eq(self.kind.as_sea_expr()),
-            )
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<Option<Started<AtTime>>>>::COL)
-                    .lt(self.started_before.as_sea_expr()),
-            )
-    }
-}
-
-/// Probes claimed before the cutoff whose request was never delivered.
-pub struct UndeliveredOverdue {
-    pub started_before: Started<AtTime>,
-}
-
-impl SqlCondition<ConnectionProbeDB> for UndeliveredOverdue {
-    fn resolve(&self) -> sea_query::Condition {
-        sea_query::Condition::all()
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<ProbeStatus>>::COL)
-                    .eq(ProbeStatus::Running.as_sea_expr()),
-            )
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<Option<Dispatched<AtTime>>>>::COL)
-                    .is_null(),
-            )
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<Option<Started<AtTime>>>>::COL)
-                    .lt(self.started_before.as_sea_expr()),
-            )
-    }
-}
-
-/// Ended probes past the retention window.
-pub struct EndedBefore {
-    pub at: Ended<AtTime>,
-}
-
-impl SqlCondition<ConnectionProbeDB> for EndedBefore {
-    fn resolve(&self) -> sea_query::Condition {
-        sea_query::Condition::all().add(
-            Expr::col(<ConnectionProbeDB as HasColumn<Option<Ended<AtTime>>>>::COL)
-                .lt(self.at.as_sea_expr()),
-        )
-    }
-}
-
-/// Probes the caps kept queued since before the cutoff.
-pub struct QueuedOverdue {
-    pub requested_before: ProbeRequestedOn,
-}
-
-impl SqlCondition<ConnectionProbeDB> for QueuedOverdue {
-    fn resolve(&self) -> sea_query::Condition {
-        sea_query::Condition::all()
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<ProbeStatus>>::COL)
-                    .eq(ProbeStatus::Queued.as_sea_expr()),
-            )
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<ProbeRequestedOn>>::COL)
-                    .lt(self.requested_before.as_sea_expr()),
-            )
-    }
-}
-
-/// Metadata probes requested since the cutoff, whatever became of them: a
-/// connection that has one is not due for a scheduled refresh.
-pub struct MetadataRequestedSince {
-    pub since: ProbeRequestedOn,
-}
-
-impl SqlCondition<ConnectionProbeDB> for MetadataRequestedSince {
-    fn resolve(&self) -> sea_query::Condition {
-        sea_query::Condition::all()
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<ProbeKind>>::COL)
-                    .eq(ProbeKind::Metadata.as_sea_expr()),
-            )
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<ProbeRequestedOn>>::COL)
-                    .gte(self.since.as_sea_expr()),
-            )
-    }
-}
-
-/// Metadata probes requested since the cutoff that failed or timed out: a
-/// scheduled refresh backs off from them.
-pub struct MetadataFailedSince {
-    pub since: ProbeRequestedOn,
-}
-
-impl SqlCondition<ConnectionProbeDB> for MetadataFailedSince {
-    fn resolve(&self) -> sea_query::Condition {
-        sea_query::Condition::all()
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<ProbeKind>>::COL)
-                    .eq(ProbeKind::Metadata.as_sea_expr()),
-            )
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<ProbeStatus>>::COL).is_in([
-                    ProbeStatus::Failed.as_sea_expr(),
-                    ProbeStatus::Timeout.as_sea_expr(),
-                ]),
-            )
-            .add(
-                Expr::col(<ConnectionProbeDB as HasColumn<ProbeRequestedOn>>::COL)
-                    .gte(self.since.as_sea_expr()),
-            )
-    }
-}
-
-/// Connections never explored, or last explored successfully before the
-/// cutoff.
-pub struct MetadataDue {
-    pub before: MetadataOn,
-}
-
-impl SqlCondition<ConnectionCatalogDBWithNames> for MetadataDue {
-    fn resolve(&self) -> sea_query::Condition {
-        let metadata_on = <ConnectionCatalogDBWithNames as HasColumn<Option<MetadataOn>>>::COL;
-        sea_query::Condition::any()
-            .add(Expr::col(metadata_on).is_null())
-            .add(Expr::col(metadata_on).lt(self.before.as_sea_expr()))
-    }
-}
-
-/// Sample rows past their time to live.
-pub struct SampleResultsExpired {
-    pub at: Expires<AtTime>,
-}
-
-impl SqlCondition<ConnectionProbeDB> for SampleResultsExpired {
-    fn resolve(&self) -> sea_query::Condition {
-        sea_query::Condition::all().add(
-            Expr::col(<ConnectionProbeDB as HasColumn<Option<Expires<AtTime>>>>::COL)
-                .lt(self.at.as_sea_expr()),
-        )
-    }
-}
-
-#[ta_objects::Dao]
-#[dao(
-    table = "connection_probes",
-    ops(update(ConnectionProbeDB)),
-    project_scoped
-)]
-pub struct ProbeStartUpdateDB {
-    pub status: ProbeStatus,
-    pub started_on: Started<AtTime>,
-}
-
-#[ta_objects::Dao]
-#[dao(
-    table = "connection_probes",
-    ops(update(ConnectionProbeDB)),
-    project_scoped
-)]
-pub struct ProbeDeliveredUpdateDB {
-    pub dispatched_on: Dispatched<AtTime>,
-}
-
-/// A claim whose request never left: back to the queue.
-#[ta_objects::Dao]
-#[dao(
-    table = "connection_probes",
-    ops(update(ConnectionProbeDB)),
-    project_scoped
-)]
-pub struct ProbeRequeueUpdateDB {
-    pub status: ProbeStatus,
-    pub started_on: Option<Option<Started<AtTime>>>,
-}
-
-impl Default for ProbeRequeueUpdateDB {
-    fn default() -> Self {
-        Self {
-            status: ProbeStatus::Queued,
-            started_on: Some(None),
-        }
-    }
-}
-
-#[ta_objects::Dao]
-#[dao(
-    table = "connection_probes",
-    ops(update(ConnectionProbeDB)),
-    project_scoped
-)]
-pub struct ProbeEndUpdateDB {
-    pub status: ProbeStatus,
-    pub error: Option<Json<ProbeError>>,
-    pub result: Option<Json<ProbeResult>>,
-    pub result_expires: Option<Expires<AtTime>>,
-    pub ended_on: Ended<AtTime>,
-}
-
-#[ta_objects::Dao]
-#[dao(
-    table = "connection_probes",
-    ops(update(ConnectionProbeDB)),
-    project_scoped
-)]
-pub struct ProbeResultPurgeDB {
-    pub result: Option<Option<Json<ProbeResult>>>,
-    pub result_expires: Option<Option<Expires<AtTime>>>,
-}
-
-impl Default for ProbeResultPurgeDB {
-    fn default() -> Self {
-        Self {
-            result: Some(None),
-            result_expires: Some(None),
-        }
     }
 }
 
@@ -545,7 +303,7 @@ pub struct ConnectionCatalogRead {
     pub entity_count: EntityCount,
     pub schema_hash: Option<CatalogSchemaHash>,
     pub truncated: CatalogTruncated,
-    pub last_probe_id: Option<ProbeId>,
+    pub refreshing: bool,
 }
 
 impl FromDao for ConnectionCatalogRead {
@@ -568,7 +326,7 @@ impl FromDao for ConnectionCatalogRead {
             entity_count: dao.entity_count,
             schema_hash: dao.schema_hash,
             truncated: dao.truncated,
-            last_probe_id: dao.last_probe_id,
+            refreshing: false,
         })
     }
 }
@@ -608,78 +366,40 @@ pub struct EntityListParams {
     pub fields: IncludeFields,
 }
 
+/// A connection sample: one `entity`, or 1 to 10 `entities`, `limit` rows
+/// each.
 #[ta_objects::Dto]
-pub struct ProbeSubmit {
-    pub kind: ProbeKind,
+pub struct SampleSubmit {
     #[serde(default)]
     pub entity: Option<EntityFqn>,
-    /// A sample of several entities at once, in place of `entity`.
     #[serde(default)]
     pub entities: Option<Vec<EntityFqn>>,
     #[serde(default)]
     pub limit: Option<SampleRows>,
 }
 
+/// The rows a connection sample read: `{entity, columns, rows, truncated}`
+/// for one entity, `{samples: [...]}` for several.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[serde(transparent)]
+#[schema(value_type = Object)]
+pub struct ConnectionSample(pub serde_json::Value);
+
 #[ta_objects::Dto]
-pub struct ProbeRead {
-    pub probe_id: ProbeId,
+pub struct ConnectionCheck {
     pub connection_id: ConnectionId,
     pub collection: CollectionName,
-    pub kind: ProbeKind,
-    pub status: ProbeStatus,
-    pub requested_by_id: UserId,
-    pub requested_on: ProbeRequestedOn,
-    pub started_on: Option<Started<AtTime>>,
-    pub ended_on: Option<Ended<AtTime>>,
-    #[schema(value_type = Option<Object>)]
-    pub error: Option<serde_json::Value>,
-    #[schema(value_type = Option<Object>)]
-    pub result: Option<serde_json::Value>,
-    pub expires_on: Option<Expires<AtTime>>,
+    pub check_status: CheckStatus,
+    pub check_error: Option<CheckError>,
+    pub checked_on: CheckedOn,
 }
 
-impl ProbeRead {
-    /// Sample rows reach only the submitter, and only until they expire;
-    /// anyone else sees the probe without its result.
-    pub fn of(
-        probe: ConnectionProbeDB,
-        collection: CollectionName,
-        viewer: &UserId,
-        now: &AtTime,
-    ) -> Self {
-        let shown = probe.base.probe_kind != ProbeKind::Sample
-            || (probe.base.requested_by_id == *viewer
-                && probe
-                    .result_expires
-                    .is_some_and(|expires| **expires > **now));
-        Self {
-            probe_id: probe.base.id,
-            connection_id: probe.base.connection_id,
-            collection,
-            kind: probe.base.probe_kind,
-            status: probe.base.status,
-            requested_by_id: probe.base.requested_by_id,
-            requested_on: probe.base.requested_on,
-            started_on: probe.started_on,
-            ended_on: probe.ended_on,
-            error: probe
-                .error
-                .map(|error| serde_json::json!({"code": error.0.code, "message": error.0.message})),
-            result: probe.result.filter(|_| shown).map(|result| result.0.0),
-            expires_on: probe.result_expires.filter(|_| shown),
-        }
-    }
-}
-
+/// `wait` (seconds, at most 55) holds the request until a schema re-read
+/// asked for is stored.
 #[ta_objects::QueryParam]
-pub struct ProbeWaitParams {
+pub struct CatalogWaitParams {
     #[serde(default)]
-    pub wait: Option<ProbeWaitSecs>,
-}
-
-#[ta_objects::UrlParam]
-pub struct ProbeParam {
-    pub probe: ProbeId,
+    pub wait: Option<CatalogWaitSecs>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -733,13 +453,59 @@ pub struct CatalogRevisionRow {
     pub schema_hash: Option<CatalogSchemaHash>,
 }
 
-/// The probe pod's status report, as the runner it shares with functions
-/// posts it; a `Done` report carries the probe outcome in `output`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ProbeCallback {
-    pub status: WorkerCallbackStatus,
-    #[serde(default)]
-    pub error_message: Option<String>,
-    #[serde(default)]
-    pub output: Option<serde_json::Value>,
+/// A catalog that may be due a schema re-read, as the due rule reads it.
+#[ta_objects::Dlo]
+#[derive(sqlx::FromRow)]
+pub struct CatalogDueRow {
+    pub connection_id: ConnectionId,
+    pub project_id: ProjectId,
+    pub metadata_on: Option<MetadataOn>,
+    pub metadata_status: MetadataStatus,
+    pub metadata_attempted_on: Option<MetadataAttemptedOn>,
+    pub metadata_failures: MetadataFailures,
+    pub metadata_in_flight: MetadataInFlight,
+    pub refresh_requested_on: Option<RefreshRequestedOn>,
+}
+
+#[ta_objects::UrlParam]
+pub struct ConnectionIdParam {
+    pub connection: ConnectionId,
+}
+
+/// The claim a schema read was handed with, which its outcome is stored
+/// against.
+#[ta_objects::QueryParam]
+pub struct MetadataClaimParams {
+    pub claim: MetadataAttemptedOn,
+}
+
+/// A schema read for the explorer: the connection with its secrets, the
+/// fingerprint it answers `unchanged` for, its caps, timeout and grace, and
+/// the claim to store its outcome against within its store window.
+#[ta_objects::Dto]
+pub struct MetadataDue {
+    pub project_id: ProjectId,
+    pub connection_id: ConnectionId,
+    pub claim: MetadataAttemptedOn,
+    #[schema(value_type = Object)]
+    pub connection: serde_json::Value,
+    pub secrets: Vec<KeyValue>,
+    pub known_schema_hash: Option<CatalogSchemaHash>,
+    pub max_entities: usize,
+    pub max_entities_bytes: usize,
+    pub timeout_seconds: u64,
+    pub grace_seconds: u64,
+    pub store_window_seconds: u64,
+}
+
+/// The outcome of a schema read as the explorer posted it, its text read
+/// only by the ingest. Its `Debug` shows its size alone: it may run to tens
+/// of MiB.
+#[derive(Clone)]
+pub struct MetadataOutcome(pub String);
+
+impl std::fmt::Debug for MetadataOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MetadataOutcome({} bytes)", self.0.len())
+    }
 }

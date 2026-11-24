@@ -14,8 +14,8 @@ use td_objects::types::visible_projects::VisibleProjects;
 use td_queries::Queries;
 
 /// Every connection in the projects the caller can view (in every project for
-/// `maintain_catalog`): name, kind, collection type and probe status, never the
-/// definition.
+/// `maintain_catalog`): name, kind, collection type and check and metadata
+/// status, never the definition.
 #[service_factory]
 async fn list_connections(
     authz: Ctx<AuthzContext>,

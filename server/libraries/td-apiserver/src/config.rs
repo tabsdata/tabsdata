@@ -24,8 +24,9 @@ use td_execution::{
     StuckRequestedTimeout, TransactionBy,
 };
 use td_objects::types::addresses::{
-    ApiServerAddresses, InternalServerAddresses, NonEmptyAddresses,
+    ApiServerAddresses, InternalServerAddresses, NonEmptyAddresses, NonEmptyAuthorities,
 };
+use td_objects::types::basic::ServiceToken;
 use td_objects::types::catalog::CatalogConfig;
 use td_security::config::PasswordHashingConfig;
 use td_security::token::config::ServiceTokenConfig;
@@ -109,6 +110,16 @@ pub struct Config {
     pub storage: Option<StorageConfig>,
     #[serde(default)]
     pub catalog: CatalogConfig,
+    /// Where connections are checked, sampled and have their schemas read;
+    /// unset, none is.
+    #[serde(default)]
+    pub explorer_addresses: Option<NonEmptyAuthorities>,
+    /// The bearer the explorer expects, generated into the deployment's
+    /// secrets; empty is unset. It is also the service token the explorer
+    /// calls back with: a value not in the service-token format seeds none,
+    /// and the explorer's calls back are refused.
+    #[serde(default)]
+    pub explorer_token: Option<ServiceToken>,
     /// Root directory served by `GET /api/v1/resources/{*path}`. A request for
     /// `/resources/a/b.svg` returns `<resources_folder>/a/b.svg`. When unset,
     /// the route returns `404` for every path.
@@ -157,6 +168,23 @@ impl Config {
             (None, Some(mounts)) => Ok(mounts.clone()),
         }
     }
+
+    /// The explorer's addresses and token, when both are set.
+    pub fn explorer(&self) -> Option<(&NonEmptyAuthorities, &ServiceToken)> {
+        Some((self.explorer_addresses.as_ref()?, self.explorer_token()?))
+    }
+
+    /// Whether only one of the explorer's addresses and token is set.
+    pub fn explorer_half_set(&self) -> bool {
+        self.explorer().is_none()
+            && (self.explorer_addresses.is_some() || self.explorer_token().is_some())
+    }
+
+    fn explorer_token(&self) -> Option<&ServiceToken> {
+        self.explorer_token
+            .as_ref()
+            .filter(|token| !token.is_empty())
+    }
 }
 
 impl Default for Config {
@@ -183,6 +211,8 @@ impl Default for Config {
             database: DatabaseComponents::default(),
             storage: Some(StorageConfig::default()),
             catalog: CatalogConfig::default(),
+            explorer_addresses: None,
+            explorer_token: None,
             resources_folder: None,
             transaction_by: TransactionBy::default(),
             orchestrator: Orchestrator::default(),
@@ -407,6 +437,8 @@ impl Params {
             database: config.database,
             storage: resolved_storage,
             catalog: config.catalog,
+            explorer_addresses: config.explorer_addresses,
+            explorer_token: config.explorer_token,
             resources_folder: self.resources_folder.clone().or(config.resources_folder),
             transaction_by: self
                 .transaction_by
@@ -522,6 +554,26 @@ database:
         assert!(!config.catalog.maintenance_samples);
         let config = load("catalog:\n  maintenance_samples: true\n").unwrap();
         assert!(config.catalog.maintenance_samples);
+    }
+
+    #[test]
+    fn the_explorer_is_configured_by_its_addresses_and_token() {
+        assert!(load("").unwrap().explorer().is_none());
+        let config =
+            load("explorer_addresses: [\"net-explorer:2470\"]\nexplorer_token: \"s3cr3t\"\n")
+                .unwrap();
+        let (addresses, token) = config.explorer().unwrap();
+        assert_eq!(addresses.first().as_str(), "net-explorer:2470");
+        assert_eq!(&**token, "s3cr3t");
+        assert!(!format!("{token:?}").contains("s3cr3t"));
+        for yaml in [
+            "explorer_addresses: [\"net-explorer:2470\"]\n",
+            "explorer_addresses: [\"net-explorer:2470\"]\nexplorer_token: \"\"\n",
+            "explorer_token: \"s3cr3t\"\n",
+        ] {
+            assert!(load(yaml).unwrap().explorer().is_none(), "{yaml}");
+        }
+        assert!(load("explorer_addresses: []\n").is_err());
     }
 
     #[test]

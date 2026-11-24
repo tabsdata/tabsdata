@@ -9,7 +9,7 @@ use ta_services::service::Ctx;
 use td_authz::AuthzContext;
 use td_authz::rbac::{DevelopProject, MaintainCatalog, Project};
 use td_database::access::{GatedConnection, InProject, RO};
-use td_error::TdError;
+use td_error::{ApiError, TdError, api_error};
 use td_objects::dxo::collection::CollectionParam;
 use td_objects::dxo::connection_catalog::{
     ConnectionEntityDB, EntitiesIn, EntityListParams, EntityRead,
@@ -32,16 +32,24 @@ async fn list_connection_entities(
         .require::<Project, (DevelopProject, MaintainCatalog)>(gated_conn, &ctx, &project)
         .await?;
     let conn = gated_conn.get(grant);
-    let catalog = resolve_catalog(conn, &param).await?;
-    let mut page: ListResponse<EntityRead> = conn.list(&catalog.connection_id, list_params).await?;
+    let names = resolve_catalog(conn, &param).await?;
+    let mut page: ListResponse<EntityRead> = conn.list(&names.connection_id, list_params).await?;
     let rows = &mut page.data;
     if *entity_params.fields && !rows.is_empty() {
-        let mut docs: HashMap<_, _> = conn
+        let mut docs = HashMap::new();
+        for entity in conn
             .fetch_all::<ConnectionEntityDB>(EntitiesIn(rows.iter().map(|row| row.id).collect()))
             .await?
-            .into_iter()
-            .map(|entity| (entity.base.id, entity.base.doc.0.0))
-            .collect();
+        {
+            let doc: serde_json::Value =
+                serde_json::from_str(entity.base.doc.0.0.get()).map_err(|e| {
+                    api_error!(
+                        ApiError::InternalError,
+                        "an entity document is not JSON: {e}"
+                    )
+                })?;
+            docs.insert(entity.base.id, doc);
+        }
         rows.iter_mut()
             .for_each(|row| row.doc = docs.remove(&row.id));
     }

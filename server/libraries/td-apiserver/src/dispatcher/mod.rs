@@ -14,7 +14,6 @@ use td_database::pool::PoolKind;
 use td_execution::{Concerns, ProjectWakes};
 use td_objects::types::basic::ProjectId;
 use td_services::Services;
-use td_services::connection_catalog::ConnectionCatalog;
 use td_services::dispatcher::services::ProjectPass;
 use td_services::dispatcher::stats;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -91,8 +90,8 @@ impl GroupTask for WorkerDispatcher {
     }
 }
 
-/// Half the system pool's connections: callbacks, recovery and the probe
-/// dispatcher share the rest.
+/// Half the system pool's connections: callbacks, recovery and the
+/// connection explorer's calls share the rest.
 fn pass_slots(services: &Services) -> usize {
     services
         .pools
@@ -241,54 +240,6 @@ impl TickBudget {
             }
             result
         })
-    }
-}
-
-/// Claims queued connection probes and sends their requests; also expires
-/// sample rows and times out probes that never reported.
-pub struct ProbeDispatcher {
-    services: Services,
-    catalog: Ctx<ConnectionCatalog>,
-    check_frequency: Duration,
-    budget: TickBudget,
-}
-
-impl ProbeDispatcher {
-    pub async fn new(services: &Services) -> Self {
-        ProbeDispatcher {
-            services: services.clone(),
-            catalog: services.connection_catalog.clone(),
-            check_frequency: services.dispatcher_config.check_frequency.0,
-            budget: TickBudget::new("probe dispatch", services.dispatcher_config.tick_timeout.0),
-        }
-    }
-
-    async fn dispatch(&mut self) -> Result<(), BoxError> {
-        self.budget
-            .run(self.services.dispatch_connection_probes(()))
-            .await?;
-        Ok(())
-    }
-}
-
-impl GroupTask for ProbeDispatcher {
-    const NAME: &'static str = "probe_dispatcher";
-
-    async fn run(mut self, shutdown: CancellationToken) -> Result<(), BoxError> {
-        loop {
-            tokio::select! {
-                _ = shutdown.cancelled() => {
-                    debug!("Connection probe dispatcher shutting down...");
-                    break;
-                }
-                _ = self.catalog.submitted.notified() => debug!("Probe dispatcher: tick (notify)"),
-                _ = tokio::time::sleep(self.check_frequency) => debug!("Probe dispatcher: tick (timer)"),
-            }
-            if let Err(e) = self.dispatch().await {
-                error!("Error executing the connection probe dispatcher: {e:#?}");
-            }
-        }
-        Ok(())
     }
 }
 

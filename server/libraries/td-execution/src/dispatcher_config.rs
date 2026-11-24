@@ -19,9 +19,9 @@ seconds_knob!(
 );
 
 seconds_knob!(
-    /// Budget for one project's pass (and one connection-probe
-    /// dispatch): a timeout cancels the pass, rolls it back and raises the
-    /// project's budget by this much, up to ten times this.
+    /// Budget for one project's pass: a timeout cancels the pass, rolls it
+    /// back and raises the project's budget by this much, up to ten times
+    /// this.
     DispatcherTickTimeout,
     10
 );

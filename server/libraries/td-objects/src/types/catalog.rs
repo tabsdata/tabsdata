@@ -6,16 +6,29 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// `catalog.*` in the apiserver configuration. `refresh_interval` (`24h`,
-/// `off`) re-explores every connection whose metadata is older, below the
-/// interactive probes; off by default. `maintenance_samples` lets a
-/// `maintain_catalog` holder sample a few rows of a connection; off by
-/// default.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// `off`; one hour by default): a connection whose schema was last read
+/// longer ago is due a re-read; `off` re-reads only connections never read
+/// or asked to be. `maintenance_samples` lets a `maintain_catalog` holder
+/// sample a few rows of a connection; off by default.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CatalogConfig {
     #[serde(with = "refresh_interval")]
     pub refresh_interval: Option<Duration>,
     pub maintenance_samples: bool,
+}
+
+impl CatalogConfig {
+    pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(3600);
+}
+
+impl Default for CatalogConfig {
+    fn default() -> Self {
+        Self {
+            refresh_interval: Some(Self::DEFAULT_REFRESH_INTERVAL),
+            maintenance_samples: false,
+        }
+    }
 }
 
 mod refresh_interval {

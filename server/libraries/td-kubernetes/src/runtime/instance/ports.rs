@@ -37,6 +37,7 @@ enum PortRole {
     AitdkPrivate,
     #[cfg(feature = "enterprise")]
     EmbedderPrivate,
+    ExplorerPrivate,
 }
 
 impl PortRole {
@@ -52,6 +53,7 @@ impl PortRole {
             Self::AitdkPrivate => "aitdk_private_port",
             #[cfg(feature = "enterprise")]
             Self::EmbedderPrivate => "embedder_private_port",
+            Self::ExplorerPrivate => "explorer_private_port",
         }
     }
 
@@ -75,6 +77,7 @@ impl PortRole {
             Self::AitdkPrivate => "aitdk private port",
             #[cfg(feature = "enterprise")]
             Self::EmbedderPrivate => "embedder private port",
+            Self::ExplorerPrivate => "explorer private port",
         }
     }
 }
@@ -94,9 +97,13 @@ const PORT_CATALOG: &[PortRole] = &[
 pub const KMINUS_RESERVED_PORTS: u16 = 7;
 
 #[cfg(feature = "enterprise")]
-const AFTER_KMINUS: &[PortRole] = &[PortRole::AitdkPrivate, PortRole::EmbedderPrivate];
+const AFTER_KMINUS: &[PortRole] = &[
+    PortRole::AitdkPrivate,
+    PortRole::EmbedderPrivate,
+    PortRole::ExplorerPrivate,
+];
 #[cfg(not(feature = "enterprise"))]
-const AFTER_KMINUS: &[PortRole] = &[];
+const AFTER_KMINUS: &[PortRole] = &[PortRole::ExplorerPrivate];
 
 const RENAMED_ROLES: &[(&str, PortRole)] = &[
     #[cfg(feature = "enterprise")]
@@ -550,6 +557,7 @@ pub fn apply_ports(values: &mut SystemValues, assigned: &[AssignedPort]) {
             PortRole::AitdkPrivate => values.aitdk_private_port = Some(port),
             #[cfg(feature = "enterprise")]
             PortRole::EmbedderPrivate => values.embedder_private_port = Some(port),
+            PortRole::ExplorerPrivate => values.explorer_private_port = Some(port),
         }
     }
 }

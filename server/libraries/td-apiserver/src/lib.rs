@@ -8,13 +8,14 @@ use crate::apiserver::internal::InternalServer;
 use crate::apiserver::{ApiServer, ApiServerCtx};
 use crate::bridge::ServerBridgeFactory;
 use crate::config::{Config, Params};
-use crate::dispatcher::{ProbeDispatcher, WorkerDispatcher};
+use crate::dispatcher::WorkerDispatcher;
 use crate::recovery::WorkerRecoverer;
 use std::sync::Arc;
 use std::time::Duration;
 use ta_apiserver::extension::ServerExtension;
 use ta_apiserver::router::Routes;
 use ta_services::service::Ctx;
+use td_authz::identity::EXPLORER;
 use td_bridge::{BridgeProviderFactory, BridgeProviderHandle};
 use td_common::signal::Signals;
 use td_common::status::ExitStatus;
@@ -50,7 +51,6 @@ pub mod tdmanager;
 /// deliberate, test-only cycle), which puts two builds of td-services in that
 /// graph, so one of its types cannot cross back. Plain strings can.
 pub use apiserver::BASE_URL as INTERNAL_BASE_URL;
-pub use router::connection_catalog::CONNECTION_PROBE_RESULT_PATH;
 pub use router::internal::{
     DOWNLOAD_STATE_PATH, FUNCTION_RUN_CALLBACK_PATH, FUNCTION_VERSION_EXECUTE_PATH,
     FUNCTION_VERSION_EXECUTION_STATUS_PATH, WORKER_CALLBACK_PATH, WORKER_MESSAGE_PATH,
@@ -161,6 +161,17 @@ pub fn run() {
                     error!("Error booting the edition: {e:#?}");
                     ExitStatus::GeneralError
                 })?;
+            EXPLORER
+                .seed(
+                    &global,
+                    &config.password,
+                    config.explorer().map(|(_, token)| token),
+                )
+                .await
+                .map_err(|e| {
+                    error!("Error seeding the connection explorer identity: {e:#?}");
+                    ExitStatus::GeneralError
+                })?;
             let authz_registry = authz::enable(&global, config.security_mode.is_simple())
                 .await
                 .map_err(|e| {
@@ -211,14 +222,12 @@ pub fn run() {
 
             let worker_dispatch_server = WorkerDispatcher::new(&server_context.services).await;
             let worker_recovery_server = WorkerRecoverer::new(&server_context.services).await;
-            let probe_dispatch_server = ProbeDispatcher::new(&server_context.services).await;
 
             let tasks = TaskGroup::new(SHUTDOWN_GRACE)
                 .task(api_server)
                 .task(internal_server)
                 .task(worker_dispatch_server)
-                .task(worker_recovery_server)
-                .task(probe_dispatch_server);
+                .task(worker_recovery_server);
             let outcome = Ext::tasks(&server_context.extended_services, tasks)
                 .run_until(signals.wait())
                 .await;

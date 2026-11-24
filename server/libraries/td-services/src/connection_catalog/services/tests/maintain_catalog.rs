@@ -2,7 +2,11 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
+use super::explorer::{Reply, explorer_at, fake_explorer};
+use super::sample::{sample, sample_of, sampling};
 use super::*;
+use serde::de::DeserializeOwned;
+use td_objects::dxo::connection_catalog::SampleSubmit;
 use td_objects::types::basic::{Description, PermissionType, RoleName, UserEnabled, UserName};
 
 /// A user holding `maintain_catalog`, as a catalog service identity does.
@@ -35,45 +39,31 @@ fn identity(user: UserId) -> RequestContext {
     RequestContext::service_token(AccessTokenId::default(), user, TokenScope::Identity)
 }
 
-fn de<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+fn de<T: DeserializeOwned>(value: serde_json::Value) -> T {
     serde_json::from_value(value).unwrap()
 }
 
-fn sample(limit: i32) -> ProbeSubmit {
-    ProbeSubmit {
-        kind: ProbeKind::Sample,
-        entity: Some(EntityFqn::try_from("crm.public.invoices").unwrap()),
-        entities: None,
-        limit: Some(rows(limit)),
-    }
+fn rows_reply() -> Reply {
+    Reply::Outcome(serde_json::json!({
+        "status": "succeeded",
+        "result": {"samples": [{"entity": "crm.public.invoices", "columns": ["id"], "rows": [[1]], "truncated": false}]},
+    }))
 }
 
-fn sampling(db: &TdPool) -> Probing {
-    configured(
-        db,
-        CatalogConfig {
-            maintenance_samples: true,
-            ..CatalogConfig::default()
-        },
-    )
+fn invoices(limit: i32) -> SampleSubmit {
+    sample_of("crm.public.invoices", limit)
 }
 
 /// `catalog.maintenance_samples` is off by default: a maintainer's sample is
 /// refused however small, a developer's is not.
 #[td_test::test(db)]
 async fn maintenance_samples_are_refused_while_the_setting_is_off(db: TdPool) {
-    let project = project_with_source(&db).await;
+    let (address, calls) = fake_explorer(rows_reply()).await;
+    let (services, project) =
+        sampling(&db, Some(explorer_at(address)), CatalogConfig::default()).await;
     let maintainer = seed_maintainer(&db).await;
-    let services = services(&db, Orchestrator::Kubernetes);
-    refresh(
-        &services,
-        project,
-        HASH_A,
-        vec![entity("crm.public.invoices", "id amount")],
-    )
-    .await;
 
-    let error = submit(&services, identity(maintainer), project, sample(1))
+    let error = sample(&services, identity(maintainer), project, invoices(1))
         .await
         .unwrap_err();
     assert_eq!(error.api_error(), ApiError::Forbidden);
@@ -81,27 +71,30 @@ async fn maintenance_samples_are_refused_while_the_setting_is_off(db: TdPool) {
         error.to_string().contains("catalog.maintenance_samples"),
         "{error}"
     );
-    submit(&services, admin(), project, sample(1))
+    assert!(calls.taken().is_empty());
+    sample(&services, admin(), project, invoices(1))
         .await
         .unwrap();
 }
 
 /// `maintain_catalog` reaches every route the classification sweep calls,
 /// in every project, with small samples only once
-/// `catalog.maintenance_samples` is on; a delegated token cannot carry it,
-/// and it opens no collection, execution or table data route.
+/// `catalog.maintenance_samples` is on and no checks or refreshes; a
+/// delegated token cannot carry it, and it opens no collection, execution or
+/// table data route.
 #[td_test::test(db)]
 async fn maintain_catalog_reaches_only_the_sweep_routes(db: TdPool) {
-    let project = project_with_source(&db).await;
-    let maintainer = seed_maintainer(&db).await;
-    let services = sampling(&db);
-    refresh(
-        &services,
-        project,
-        HASH_A,
-        vec![entity("crm.public.invoices", "id amount")],
+    let (address, _) = fake_explorer(rows_reply()).await;
+    let (services, project) = sampling(
+        &db,
+        Some(explorer_at(address)),
+        CatalogConfig {
+            maintenance_samples: true,
+            ..CatalogConfig::default()
+        },
     )
     .await;
+    let maintainer = seed_maintainer(&db).await;
     let me = || identity(maintainer);
 
     let listed = services
@@ -111,7 +104,10 @@ async fn maintain_catalog_reaches_only_the_sweep_routes(db: TdPool) {
         .data;
     assert_eq!(listed.len, 1);
     services
-        .read_connection_catalog(me().read(collection_param("crm")).in_project(project))
+        .read_connection_catalog(
+            me().read((collection_param("crm"), wait(0)))
+                .in_project(project),
+        )
         .await
         .unwrap();
     services
@@ -144,52 +140,35 @@ async fn maintain_catalog_reaches_only_the_sweep_routes(db: TdPool) {
         .await
         .unwrap();
 
-    for refused in [
-        sample(6),
-        submit_of(ProbeKind::Metadata),
-        submit_of(ProbeKind::Check),
-    ] {
-        assert_eq!(
-            submit(&services, me(), project, refused)
-                .await
-                .unwrap_err()
-                .api_error(),
-            ApiError::Forbidden
-        );
-    }
-    let mine = submit(&services, me(), project, sample(5)).await.unwrap();
-    let read = |ctx: RequestContext, probe| {
-        services.read_connection_probe(
-            ctx.read((ProbeParam { probe }, ProbeWaitParams { wait: None }))
-                .in_project(project),
-        )
-    };
-    read(me(), mine.probe_id).await.unwrap();
-    let theirs = submit(&services, admin(), project, submit_of(ProbeKind::Check))
-        .await
-        .unwrap();
     assert_eq!(
-        read(me(), theirs.probe_id).await.unwrap_err().api_error(),
-        ApiError::NotFound
+        sample(&services, me(), project, invoices(6))
+            .await
+            .unwrap_err()
+            .api_error(),
+        ApiError::Forbidden
     );
-    services
-        .cancel_connection_probe(
-            me().update(
-                ProbeParam {
-                    probe: mine.probe_id,
-                },
-                (),
-            )
-            .in_project(project),
-        )
-        .await
-        .unwrap();
+    assert_eq!(
+        refresh(&services, me(), project, "crm", wait(0))
+            .await
+            .unwrap_err()
+            .api_error(),
+        ApiError::Forbidden
+    );
+    assert_eq!(
+        services
+            .check_connection(me().create(collection_param("crm"), ()).in_project(project))
+            .await
+            .unwrap_err()
+            .api_error(),
+        ApiError::Forbidden
+    );
+    sample(&services, me(), project, invoices(5)).await.unwrap();
 
     assert_eq!(
         services
             .read_connection_catalog(
                 delegated(maintainer)
-                    .read(collection_param("crm"))
+                    .read((collection_param("crm"), wait(0)))
                     .in_project(project),
             )
             .await
@@ -208,7 +187,7 @@ async fn maintain_catalog_reaches_only_the_sweep_routes(db: TdPool) {
         "a delegated token does not carry maintain_catalog"
     );
 
-    let forbidden = |result: Result<(), td_error::TdError>| {
+    let forbidden = |result: Result<(), TdError>| {
         assert_eq!(result.unwrap_err().api_error(), ApiError::Forbidden);
     };
     forbidden(

@@ -47,8 +47,8 @@ pub struct PoolsConfig {
     /// The requests' pool: every API read and write.
     pub regular: Option<PoolConfig>,
     /// The server's own units: the services whose handle says `SystemPool` (the
-    /// function dispatcher, recovery, the probe dispatcher, the workers' internal
-    /// calls). Optional; absent, they run on `regular`.
+    /// function dispatcher, recovery, the workers' and the connection
+    /// explorer's internal calls). Optional; absent, they run on `regular`.
     pub system: Option<PoolConfig>,
     /// The privileged admin connection.
     pub admin: Option<PoolConfig>,

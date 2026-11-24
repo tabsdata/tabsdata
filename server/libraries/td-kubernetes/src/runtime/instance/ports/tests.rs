@@ -190,6 +190,28 @@ fn a_stored_instance_gains_the_roles_added_since() {
 }
 
 #[test]
+fn the_explorer_port_is_the_last_one_assigned_after_the_ports_kminus_binds() {
+    let ports = assign_ports(DEFAULT_BASE_PORT);
+    let last = ports.last().unwrap();
+    assert_eq!(last.role, PortRole::ExplorerPrivate.as_str());
+    let catalog_end = DEFAULT_BASE_PORT + PORT_CATALOG.len() as u16 - 1;
+    assert_eq!(
+        last.port,
+        catalog_end + KMINUS_RESERVED_PORTS + AFTER_KMINUS.len() as u16 - 1
+    );
+}
+
+#[test]
+fn a_stored_instance_gains_the_explorer_port_and_keeps_its_own() {
+    let mut ports = assign_ports(3657);
+    ports.retain(|entry| entry.role != PortRole::ExplorerPrivate.as_str());
+    let kept = ports.clone();
+    add_missing_roles(&mut ports);
+    assert_eq!(ports[..kept.len()], kept[..]);
+    assert_eq!(ports, assign_ports(3657));
+}
+
+#[test]
 fn a_complete_instance_is_left_alone() {
     let mut ports = assign_ports(3657);
     ports[1].port = 4000;

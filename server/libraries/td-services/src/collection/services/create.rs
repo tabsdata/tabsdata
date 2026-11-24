@@ -12,13 +12,15 @@
 //!    connection payload and build the rows to insert — nothing persisted.
 //! 2. store upsert under the minted connection id (source/destination only).
 //! 3. create (short TX): insert the connection row + the collection pointing
-//!    at it. If this fails, the store content is unreferenced — drop it
-//!    best-effort and surface the error.
+//!    at it, and ask for a schema read of the connection. If this fails, the
+//!    store content is unreferenced — drop it best-effort and surface the
+//!    error.
 
 use crate::collection::services::connection::{
     CollectionCreatePlan, drop_connection_best_effort, escalate_for_connected,
     insert_collection_with_connection, plan_collection_create,
 };
+use crate::connection_catalog::refresh_request::request_refresh;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
@@ -31,7 +33,7 @@ use td_objects::dxo::connection::ConnectionUpsert;
 use td_objects::dxo::crudl::{CreateRequest, WithinProject};
 use td_objects::dxo::group::GroupDB;
 use td_objects::dxo::project::ProjectDB;
-use td_objects::types::basic::CollectionType;
+use td_objects::types::basic::{AtTime, CollectionType};
 use td_queries::Queries;
 
 #[service_factory]
@@ -84,6 +86,9 @@ async fn create_collection(
         let _ = conn.scd2().fetch_one::<ProjectDB>(&project).await?;
         let _ = conn.scd2().fetch_one::<GroupDB>(&group_id).await?;
         let read = insert_collection_with_connection(conn, &ctx, &plan, at).await?;
+        if let Some(connection_id) = &connection_id {
+            request_refresh(conn, connection_id, &AtTime::now()).await?;
+        }
         trx.commit().await?;
         Ok(read)
     }

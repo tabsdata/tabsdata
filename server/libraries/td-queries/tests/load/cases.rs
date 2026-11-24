@@ -543,6 +543,12 @@ pub const LOAD_CASES: &[LoadCase] = &[
         family: Family::Connections,
         status: Status::Implemented,
     },
+    LoadCase {
+        name: "connection_catalog::due",
+        covers: &["ConnectionCatalogs::due"],
+        family: Family::Connections,
+        status: Status::Implemented,
+    },
     // generic/timeline.rs — the version log of a partition, no validity
     // filter, one version by id, and the time-bounded listing over it.
     LoadCase {

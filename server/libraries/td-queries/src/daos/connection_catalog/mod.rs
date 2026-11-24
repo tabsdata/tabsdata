@@ -11,20 +11,23 @@
 
 use crate::primitives::scd2::open_interval_at;
 use crate::{Inserts, Serves};
-use sea_query::{Alias, Expr, ExprTrait, Func, OnConflict, Order, Query, SubQueryStatement};
+use sea_query::{
+    Alias, Condition, Expr, ExprTrait, Func, NullOrdering, OnConflict, Order, Query,
+    SubQueryStatement,
+};
 use ta_objects::errors::SqlError;
 use ta_objects::{Dao, HasColumn, Scd2Dao, SeaValue};
 use td_database::sea_query::builder::SeaQueryExt;
 use td_objects::dxo::connection_catalog::{
-    CatalogCheckWriteDB, CatalogEntityTextRow, CatalogFilter, CatalogRevisionRow, CatalogTextRow,
-    CatalogVisibleRow, ConnectionCatalogDB, ConnectionCatalogDBIden as Cat,
+    CatalogCheckWriteDB, CatalogDueRow, CatalogEntityTextRow, CatalogFilter, CatalogRevisionRow,
+    CatalogTextRow, CatalogVisibleRow, ConnectionCatalogDB, ConnectionCatalogDBIden as Cat,
     ConnectionCatalogDBWithNames, ConnectionCatalogDBWithNamesIden as View, ConnectionEntityDB,
     ConnectionEntityDBIden as Ent,
 };
 use td_objects::dxo::tag::TagDB;
 use td_objects::types::basic::{
-    ConnectionCatalogId, ConnectionEntityId, ConnectionId, TagEntityId, TagEntityType, TagKey,
-    TagKind, TagValue, TextRevision,
+    AtTime, ConnectionCatalogId, ConnectionEntityId, ConnectionId, MetadataStatus, TagEntityId,
+    TagEntityType, TagKey, TagKind, TagValue, TextRevision,
 };
 use td_objects::types::visible_projects::VisibleProjects;
 
@@ -244,6 +247,91 @@ where
             .map_err(SqlError::on_read::<ConnectionEntityDB>)
     }
 
+    /// At most `limit` catalogs due a schema re-read at `now`, asked for
+    /// first, then the longest unattempted. A catalog is asked for while a
+    /// re-read requested at or before `now` is pending. With failures in a
+    /// row, one is due once its last attempt is at or before its backoff's
+    /// bound in `retried_before` (the bound for one failure first, the last
+    /// one for that many failures and more), or once asked for with no read
+    /// in flight or a last attempt at or before `landed_before`; without,
+    /// once asked for, or,
+    /// unless the connection is unsupported, never read or, with
+    /// `read_before`, last read at or before it.
+    pub async fn due(
+        self,
+        now: &AtTime,
+        retried_before: &[AtTime],
+        landed_before: &AtTime,
+        read_before: Option<&AtTime>,
+        limit: u64,
+    ) -> Result<Vec<CatalogDueRow>, SqlError> {
+        let attempted = || Expr::col(View::MetadataAttemptedOn);
+        let requested = || Expr::col(View::RefreshRequestedOn);
+        let failures = || Expr::col(View::MetadataFailures);
+        let asked = || requested().is_not_null();
+        let failed = || failures().gt(0).and(attempted().is_not_null());
+
+        let mut backed_off = Condition::any();
+        for (level, bound) in retried_before.iter().enumerate() {
+            let level = level as i32 + 1;
+            let at_level = if level as usize == retried_before.len() {
+                failures().gte(level)
+            } else {
+                failures().eq(level)
+            };
+            backed_off = backed_off.add(at_level.and(attempted().lte(bound.as_sea_expr())));
+        }
+        let mut unasked = Condition::any().add(Expr::col(View::MetadataOn).is_null());
+        if let Some(read_before) = read_before {
+            unasked = unasked.add(Expr::col(View::MetadataOn).lte(read_before.as_sea_expr()));
+        }
+        let unfailed = Condition::any()
+            .add(asked().and(requested().lte(now.as_sea_expr())))
+            .add(
+                Condition::all()
+                    .add(
+                        Expr::col(View::MetadataStatus)
+                            .ne(MetadataStatus::Unsupported.as_sea_expr()),
+                    )
+                    .add(unasked),
+            );
+        Query::select()
+            .columns([
+                View::ConnectionId,
+                View::ProjectId,
+                View::MetadataOn,
+                View::MetadataStatus,
+                View::MetadataAttemptedOn,
+                View::MetadataFailures,
+                View::MetadataInFlight,
+                View::RefreshRequestedOn,
+            ])
+            .from(ConnectionCatalogDBWithNames::TABLE)
+            .cond_where(
+                Condition::any()
+                    .add(
+                        Condition::all().add(failed()).add(
+                            Condition::any().add(backed_off).add(
+                                asked().and(requested().lte(now.as_sea_expr())).and(
+                                    Condition::any()
+                                        .add(Expr::col(View::MetadataInFlight).eq(false))
+                                        .add(attempted().lte(landed_before.as_sea_expr())),
+                                ),
+                            ),
+                        ),
+                    )
+                    .add(Condition::all().add(failed().not()).add(unfailed)),
+            )
+            .order_by_expr(asked(), Order::Desc)
+            .order_by_with_nulls(View::MetadataAttemptedOn, Order::Asc, NullOrdering::First)
+            .order_by(View::ConnectionId, Order::Asc)
+            .limit(limit)
+            .build_query_as()
+            .fetch_all(self.executor)
+            .await
+            .map_err(SqlError::on_read::<ConnectionCatalogDBWithNames>)
+    }
+
     /// The live catalogs after `after` by connection, at most `limit`, each
     /// with its text revision and schema fingerprint.
     pub async fn live(
@@ -294,7 +382,7 @@ where
 
     /// The connected collection's texts were written: its catalog row is
     /// created from the active collection when it has none, so a connection
-    /// never probed is indexed too; one it has gets the next text revision.
+    /// never explored is indexed too; one it has gets the next text revision.
     pub async fn texts_written(self, connection_id: &ConnectionId) -> Result<(), SqlError> {
         let from = Query::select()
             .expr(ConnectionCatalogId::default().as_sea_expr())

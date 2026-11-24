@@ -34,9 +34,6 @@ pub struct CollectionId(Id);
 pub struct ConnectionId(Id);
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
-pub struct ProbeId(Id);
-
-#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]
 pub struct ConnectionCatalogId(Id);
 
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi)]

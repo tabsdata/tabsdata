@@ -656,7 +656,7 @@ mod tests {
             .unwrap();
         assert!(created.text_revision > TextRevision::default());
         assert_eq!(created.collection_id, collection.collection_id);
-        assert!(created.schema_hash.is_none() && created.last_probe_id.is_none());
+        assert!(created.schema_hash.is_none() && created.metadata_attempted_on.is_none());
 
         services()
             .update_collection(update_request(p.project_id, "src0", rename_to("src1")))

@@ -32,13 +32,17 @@ pub enum ConnectionCatalogs {
     MetadataOn,
     MetadataStatus,
     MetadataError,
-    LastProbeId,
+    MetadataAttemptedOn,
+    MetadataFailures,
+    MetadataInFlight,
+    RefreshRequestedOn,
     UpdatedOn,
     TextRevision,
 }
 
-/// One row per connected collection, whether probed yet or not: the catalog
-/// columns fall back to their table defaults until the first probe lands.
+/// One row per connected collection, whether explored yet or not: the
+/// catalog columns fall back to their table defaults until the first
+/// explorer call lands.
 #[derive(Iden, Clone, Copy)]
 #[iden = "connection_catalogs__with_names"]
 pub struct ConnectionCatalogsWithNames;
@@ -72,7 +76,10 @@ impl Entity for Defs {
                 .col(ColumnDef::new(ConnectionCatalogs::MetadataOn).timestamp_with_time_zone().null())
                 .col(ColumnDef::new(ConnectionCatalogs::MetadataStatus).text().not_null().default("none"))
                 .col(ColumnDef::new(ConnectionCatalogs::MetadataError).text().null())
-                .col(id_column(ConnectionCatalogs::LastProbeId).null())
+                .col(ColumnDef::new(ConnectionCatalogs::MetadataAttemptedOn).timestamp_with_time_zone().null())
+                .col(ColumnDef::new(ConnectionCatalogs::MetadataFailures).integer().not_null().default(0))
+                .col(ColumnDef::new(ConnectionCatalogs::MetadataInFlight).boolean().not_null().default(false))
+                .col(ColumnDef::new(ConnectionCatalogs::RefreshRequestedOn).timestamp_with_time_zone().null())
                 .col(ColumnDef::new(ConnectionCatalogs::UpdatedOn).timestamp_with_time_zone().not_null().default(Expr::current_timestamp()))
                 // Renewed from one sequence on every text change: a version per row and a cursor over all rows.
                 .col(ColumnDef::new(ConnectionCatalogs::TextRevision).big_integer().not_null().auto_increment())
@@ -122,7 +129,10 @@ impl Entity for Defs {
             .expr_as(catalog(ConnectionCatalogs::MetadataOn), Alias::new("metadata_on"))
             .expr_as(catalog_or(ConnectionCatalogs::MetadataStatus, Expr::val("none")), Alias::new("metadata_status"))
             .expr_as(catalog(ConnectionCatalogs::MetadataError), Alias::new("metadata_error"))
-            .expr_as(catalog(ConnectionCatalogs::LastProbeId), Alias::new("last_probe_id"))
+            .expr_as(catalog(ConnectionCatalogs::MetadataAttemptedOn), Alias::new("metadata_attempted_on"))
+            .expr_as(catalog_or(ConnectionCatalogs::MetadataFailures, Expr::val(0)), Alias::new("metadata_failures"))
+            .expr_as(catalog_or(ConnectionCatalogs::MetadataInFlight, Expr::val(false)), Alias::new("metadata_in_flight"))
+            .expr_as(catalog(ConnectionCatalogs::RefreshRequestedOn), Alias::new("refresh_requested_on"))
             .expr_as(catalog_or(ConnectionCatalogs::TextRevision, Expr::val(0i64)), Alias::new("text_revision"))
             .expr_as(Expr::col((Collections::Table, Collections::Name)), Alias::new("collection"))
             .expr_as(Expr::col((Collections::Table, Collections::Description)), Alias::new("collection_description"))

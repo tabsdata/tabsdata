@@ -5,42 +5,6 @@
 use serde::{Deserialize, Serialize};
 use ta_objects::{Typed, TypedEnum, TypedOpenApi, TypedSerde, TypedSqlx};
 
-#[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Copy, Hash)]
-pub enum ProbeKind {
-    #[typed_enum(rename = "check")]
-    Check,
-    #[typed_enum(rename = "metadata")]
-    Metadata,
-    #[typed_enum(rename = "sample")]
-    Sample,
-}
-
-/// `queued` and `running` are the active states the dedupe index coalesces
-/// on; the others are terminal.
-#[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Copy, Hash)]
-pub enum ProbeStatus {
-    #[typed_enum(rename = "queued")]
-    Queued,
-    #[typed_enum(rename = "running")]
-    Running,
-    #[typed_enum(rename = "succeeded")]
-    Succeeded,
-    #[typed_enum(rename = "failed")]
-    Failed,
-    #[typed_enum(rename = "timeout")]
-    Timeout,
-    #[typed_enum(rename = "cancelled")]
-    Cancelled,
-}
-
-impl ProbeStatus {
-    pub const ACTIVE: [ProbeStatus; 2] = [ProbeStatus::Queued, ProbeStatus::Running];
-
-    pub fn is_terminal(&self) -> bool {
-        !Self::ACTIVE.contains(self)
-    }
-}
-
 #[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Copy)]
 pub enum CheckStatus {
     #[typed_enum(rename = "unknown")]
@@ -69,7 +33,7 @@ pub enum MetadataStatus {
     Unsupported,
 }
 
-/// The `schema_fingerprint` of a metadata probe (sha256 hex).
+/// The `schema_fingerprint` of a metadata read (sha256 hex).
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq)]
 #[typed(min_len = 1, max_len = 128)]
 pub struct CatalogSchemaHash(String);
@@ -89,6 +53,15 @@ pub struct EntityCount(i32);
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq)]
 #[typed(default = false)]
 pub struct CatalogTruncated(bool);
+
+/// The metadata reads that failed in a row since the last one that did not.
+#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq)]
+#[typed(min = 0, default = 0)]
+pub struct MetadataFailures(i32);
+
+#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq)]
+#[typed(default = false)]
+pub struct MetadataInFlight(bool);
 
 /// The catalog's text revision: a value of one sequence, set anew whenever the
 /// texts of the catalog (its collection's name and description, its kind or
@@ -120,45 +93,34 @@ pub struct FieldCount(i32);
 #[typed(default = false)]
 pub struct IncludeFields(bool);
 
-/// The rows a sample probe reads from each entity.
+/// The rows a connection sample reads from each entity.
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Ord, PartialOrd)]
 #[typed(min = 1, max = 100, default = 20)]
 pub struct SampleRows(i32);
 
-/// How long a probe read waits for the probe to end, in seconds.
+/// How long a catalog read or refresh waits for a running schema re-read
+/// to end, in seconds.
 #[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq)]
 #[typed(min = 0, default = 0)]
-pub struct ProbeWaitSecs(i64);
+pub struct CatalogWaitSecs(i64);
 
-/// `sha256(connection_id, kind, params)`: active probes with the same key
-/// coalesce.
-#[derive(Typed, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq)]
-#[typed(min_len = 64, max_len = 64)]
-pub struct ProbeDedupeKey(String);
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// An entity's document as the explorer wrote it, kept as JSON text: a
+/// catalog holds up to tens of thousands, and a parsed tree takes several
+/// times its text.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct EntityDoc(pub serde_json::Value);
+pub struct EntityDoc(pub Box<serde_json::value::RawValue>);
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ProbeParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entity: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entities: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<i32>,
-}
-
-/// The runner scrubs the connection's secret values; the server holds
-/// `code` and `message` to [`ProbeError::MAX_BYTES`] whatever it is sent.
+/// A failed explorer outcome's error. The explorer scrubs the connection's
+/// secret values; the server holds `code` and `message` to
+/// [`OutcomeError::MAX_BYTES`] whatever it is sent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ProbeError {
+pub struct OutcomeError {
     pub code: String,
     pub message: String,
 }
 
-impl ProbeError {
+impl OutcomeError {
     pub const MAX_BYTES: usize = 2048;
 
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
@@ -178,24 +140,18 @@ impl ProbeError {
     }
 }
 
-/// A kind's result as the probe reported it; a metadata result keeps its
-/// summary only, the entities go to the catalog.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ProbeResult(pub serde_json::Value);
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_probe_error_is_cut_to_the_bound_on_a_char_boundary() {
-        let error = ProbeError::new("c".repeat(5000), "é".repeat(3000));
-        assert_eq!(error.code.len(), ProbeError::MAX_BYTES);
-        assert!(error.message.len() <= ProbeError::MAX_BYTES);
+    fn an_outcome_error_is_cut_to_the_bound_on_a_char_boundary() {
+        let error = OutcomeError::new("c".repeat(5000), "é".repeat(3000));
+        assert_eq!(error.code.len(), OutcomeError::MAX_BYTES);
+        assert!(error.message.len() <= OutcomeError::MAX_BYTES);
         assert!(error.message.chars().all(|c| c == 'é'));
         assert!(CheckError::try_from(error.message.as_str()).is_ok());
-        assert!(MetadataError::try_from("x".repeat(ProbeError::MAX_BYTES + 1)).is_err());
-        assert_eq!(ProbeError::bound("short".to_owned()), "short");
+        assert!(MetadataError::try_from("x".repeat(OutcomeError::MAX_BYTES + 1)).is_err());
+        assert_eq!(OutcomeError::bound("short".to_owned()), "short");
     }
 }

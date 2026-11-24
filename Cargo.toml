@@ -632,6 +632,7 @@ features = ["derive"]
 
 [workspace.dependencies.serde_json]
 version = "1.0.154"
+features = ["raw_value"]
 
 [workspace.dependencies.serde_with]
 version = "3.24.0"

@@ -2,11 +2,8 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! Per-user probe submissions per minute. In-process, so each apiserver
-//! replica counts its own. A submission locks only its connection, so
-//! concurrent submissions on different connections can briefly overshoot the
-//! per-project queue cap; the concurrency caps hold under the dispatcher's
-//! claim lock.
+//! Per-user explorer calls (checks, refreshes, samples) per minute.
+//! In-process, so each apiserver process counts its own.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -15,12 +12,12 @@ use td_objects::types::basic::UserId;
 
 const WINDOW: Duration = Duration::from_secs(60);
 
-pub struct SubmitLimiter {
+pub struct CallLimiter {
     per_window: u32,
     windows: Mutex<HashMap<UserId, (Instant, u32)>>,
 }
 
-impl SubmitLimiter {
+impl CallLimiter {
     pub fn new(per_window: u32) -> Self {
         Self {
             per_window,
@@ -28,8 +25,7 @@ impl SubmitLimiter {
         }
     }
 
-    /// Counts a submission, or returns how long until the user may submit
-    /// again.
+    /// Counts a call, or returns how long until the user may call again.
     pub fn admit(&self, user: &UserId) -> Result<(), Duration> {
         self.admit_at(user, Instant::now())
     }
@@ -52,7 +48,7 @@ mod tests {
 
     #[test]
     fn a_user_past_the_budget_waits_for_the_window_to_roll() {
-        let limiter = SubmitLimiter::new(2);
+        let limiter = CallLimiter::new(2);
         let (user, other) = (UserId::default(), UserId::default());
         let start = Instant::now();
         assert!(limiter.admit_at(&user, start).is_ok());

@@ -17,6 +17,7 @@ use super::*;
 use crate::client::session::pod::{
     POD_NAME_ENV, POD_NAMESPACE_ENV, POD_SERVICE_ACCOUNT_ENV, POD_TABSDATA_INSTANCE_ENV,
 };
+use crate::runtime::instance::injection::SecretDelivery;
 use crate::runtime::instance::manifest::Manifest;
 use crate::runtime::instance::profile::Profile;
 use crate::runtime::instance::tier::Tier;
@@ -736,6 +737,7 @@ fn system_values_for_every_placeholder() -> SystemValues {
         aitdk_private_port: port(),
         #[cfg(feature = "enterprise")]
         embedder_private_port: port(),
+        explorer_private_port: port(),
         database_host: text(),
         database_port: port(),
         database_name: text(),
@@ -746,7 +748,6 @@ fn system_values_for_every_placeholder() -> SystemValues {
         project_secret_name: text(),
         connection_configmap_name: text(),
         connection_secret_name: text(),
-        probe_request_configmap_name: text(),
         cron_schedule: text(),
         dbmanager_mode: text(),
         tdmanager_rules: text(),
@@ -830,5 +831,43 @@ fn only_the_database_pods_are_given_the_privileged_server_configuration() {
             privileged,
             "{name}: a pod given {SERVER_DATABASE_CONFIG} receives the privileged credentials"
         );
+    }
+}
+
+const EXPLORER_COMPONENT: &str = "connection-explorer";
+const EXPLORER_TOKEN_KEY: &str = "EXPLORER_TOKEN";
+
+#[tokio::test]
+async fn every_shipped_explorer_pod_is_given_its_token_and_no_other_secret() {
+    let system = system_values_for_every_placeholder();
+    for provider in ClusterProvider::iter().map(ClusterProvider::as_str) {
+        let key = format!("{EXPLORER_COMPONENT}_{provider}.yaml");
+        let path = PathBuf::from(workspace_root!())
+            .join("variant/resources/kprofile/pods")
+            .join(&key);
+        let yaml = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{} is readable: {error}", path.display()));
+        let deployment: Deployment = deserialize_pod_entry(&key, &yaml, Tier::Regular, &system)
+            .await
+            .unwrap_or_else(|error| panic!("{key} is a deployment: {error}"));
+        let template = &deployment.spec.template;
+        assert_eq!(
+            SecretDelivery::of(template.metadata.as_ref()),
+            SecretDelivery::File,
+            "{key} must opt out of the injection of the secrets of its mounted configs"
+        );
+        let spec = template.spec.as_ref().expect("a pod template spec");
+        assert_eq!(spec.restart_policy.as_deref(), Some("Always"), "{key}");
+        let explorer = &spec.containers[0];
+        assert!(explorer.env_from.is_none(), "{key}");
+        let secrets: Vec<&str> = explorer
+            .env
+            .iter()
+            .flatten()
+            .filter_map(|variable| variable.value_from.as_ref())
+            .filter_map(|source| source.secret_key_ref.as_ref())
+            .map(|reference| reference.key.as_str())
+            .collect();
+        assert_eq!(secrets, [EXPLORER_TOKEN_KEY], "{key}");
     }
 }

@@ -5,6 +5,7 @@
 pub(crate) mod auth;
 pub(crate) mod collections;
 pub(crate) mod connection_catalog;
+pub(crate) mod connection_explorer;
 pub(crate) mod executions;
 pub(crate) mod function_runs;
 pub(crate) mod functions;
@@ -389,9 +390,9 @@ mod tests {
             (PROJECT, "upsert_collection_connection"),
             (PROJECT, "read_connection_catalog"),
             (PROJECT, "list_connection_entities"),
-            (PROJECT, "submit_connection_probe"),
-            (PROJECT, "read_connection_probe"),
-            (PROJECT, "cancel_connection_probe"),
+            (PROJECT, "check_connection"),
+            (PROJECT, "refresh_connection"),
+            (PROJECT, "sample_connection"),
             (FLAT, "create_service_token"),
             (FLAT, "list_service_tokens"),
             (FLAT, "read_own_service_token"),
@@ -399,12 +400,13 @@ mod tests {
             (FLAT, "list_user_service_tokens"),
             (FLAT, "revoke_user_service_token"),
             (INTERNAL, "download_state"),
+            (INTERNAL, "next_due_metadata"),
+            (INTERNAL, "store_metadata"),
             (INTERNAL, "function_run_callback"),
             (INTERNAL, "function_version_execute"),
             (INTERNAL, "function_version_execution_status"),
             (INTERNAL, "worker_callback"),
             (INTERNAL, "worker_message"),
-            (INTERNAL, "connection_probe_result"),
         ];
         let actual: HashSet<_> = routes()
             .registered()
@@ -527,7 +529,6 @@ mod tests {
                 "/projects/{project}/collections/{collection}/tables/{table}/tags",
             ),
             ("GET", "/projects/{project}/collections/{collection}/tags"),
-            ("GET", "/projects/{project}/connection-probes/{probe}"),
             ("GET", "/projects/{project}/functions"),
             ("GET", "/projects/{project}/graph"),
             ("GET", "/projects/{project}/groups"),
@@ -556,6 +557,7 @@ mod tests {
             ("GET", "/workers/{worker}/logs/tail"),
             ("POST", "/executions/{execution}/cancel"),
             ("POST", "/executions/{execution}/recover"),
+            ("POST", "/internal/connection-catalogs/next-due"),
             (
                 "POST",
                 "/logical-function-runs/{logical_function_run}/replay",
@@ -564,7 +566,15 @@ mod tests {
             ("POST", "/projects/{project}/collections/{collection}"),
             (
                 "POST",
-                "/projects/{project}/collections/{collection}/connection/probes",
+                "/projects/{project}/collections/{collection}/connection/check",
+            ),
+            (
+                "POST",
+                "/projects/{project}/collections/{collection}/connection/refresh",
+            ),
+            (
+                "POST",
+                "/projects/{project}/collections/{collection}/connection/sample",
             ),
             (
                 "POST",
@@ -599,12 +609,9 @@ mod tests {
                 "/projects/{project}/collections/{collection}/tables/{table}/tags",
             ),
             ("POST", "/projects/{project}/collections/{collection}/tags"),
-            (
-                "POST",
-                "/projects/{project}/connection-probes/{probe}/cancel",
-            ),
             ("POST", "/transactions/{transaction}/cancel"),
             ("POST", "/transactions/{transaction}/recover"),
+            ("PUT", "/internal/connection-catalogs/{connection}/metadata"),
         ];
         assert_eq!(own_routes().routes_accepting(Auth::ServiceToken), expected);
     }
@@ -695,7 +702,8 @@ mod tests {
             "/function-versions/{function_version}/executions",
             "/inflight",
             "/instance",
-            "/internal/connection-probes/{probe}/result",
+            "/internal/connection-catalogs/next-due",
+            "/internal/connection-catalogs/{connection}/metadata",
             "/internal/function-runs/{function_run}/workers/{worker}",
             "/internal/function-versions/{function_version}/download-state",
             "/internal/function-versions/{function_version}/execute",
@@ -714,8 +722,10 @@ mod tests {
             "/projects/{project}/collections/{collection}",
             "/projects/{project}/collections/{collection}/connection",
             "/projects/{project}/collections/{collection}/connection/catalog",
+            "/projects/{project}/collections/{collection}/connection/check",
             "/projects/{project}/collections/{collection}/connection/entities",
-            "/projects/{project}/collections/{collection}/connection/probes",
+            "/projects/{project}/collections/{collection}/connection/refresh",
+            "/projects/{project}/collections/{collection}/connection/sample",
             "/projects/{project}/collections/{collection}/function-bundle-upload",
             "/projects/{project}/collections/{collection}/function-runs/{function_run}/inputs/{input_idx}/landing-data",
             "/projects/{project}/collections/{collection}/function-runs/{function_run}/inputs/{input_idx}/landing-metadata",
@@ -734,8 +744,6 @@ mod tests {
             "/projects/{project}/collections/{collection}/tables/{table}/flow",
             "/projects/{project}/collections/{collection}/tables/{table}/sample",
             "/projects/{project}/collections/{collection}/tables/{table}/schema",
-            "/projects/{project}/connection-probes/{probe}",
-            "/projects/{project}/connection-probes/{probe}/cancel",
             "/projects/{project}/functions",
             "/projects/{project}/graph",
             "/projects/{project}/groups",

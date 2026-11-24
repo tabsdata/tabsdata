@@ -241,6 +241,21 @@ fn the_classifier_takes_its_own_entry_not_the_service_defaults() {
 }
 
 #[test]
+fn the_explorer_takes_its_own_entry_not_the_service_defaults() {
+    let mut config = TabsdataConfig::default();
+    config.pods.service.connection_explorer.resources.cpu = Some("0.5".to_owned());
+    config.pods.service.defaults.resources.cpu = Some("2".to_owned());
+
+    assert_eq!(
+        config
+            .component("connection-explorer", Some("regular"))
+            .resources
+            .cpu,
+        Some("0.5".to_owned())
+    );
+}
+
+#[test]
 fn ephemeral_tier_falls_back_to_function() {
     let mut config = TabsdataConfig::default();
     config.pods.service.defaults.resources.cpu = Some("1".to_owned());
@@ -259,21 +274,6 @@ fn ephemeral_tier_falls_back_to_function() {
             .resources
             .cpu,
         Some("4".to_owned())
-    );
-}
-
-#[test]
-fn connection_probes_take_the_probe_entry_not_the_function_one() {
-    let mut config = TabsdataConfig::default();
-    config.pods.function.component.resources.cpu = Some("4".to_owned());
-    config.pods.probe.resources.cpu = Some("250m".to_owned());
-
-    assert_eq!(
-        config
-            .component("connection-probe", Some("ephemeral"))
-            .resources
-            .cpu,
-        Some("250m".to_owned())
     );
 }
 

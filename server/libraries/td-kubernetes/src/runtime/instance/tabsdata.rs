@@ -8,8 +8,6 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use strum::{AsRefStr, EnumString};
 
-use crate::runtime::gateway::messaging::messenger::request::PROBE_WORKER;
-
 pub const TABSDATA_FILE: &str = "tabsdata.yaml";
 
 const TIER_EPHEMERAL: &str = "ephemeral";
@@ -26,7 +24,6 @@ pub struct PodsConfig {
     pub global: GlobalPodConfig,
     pub service: ServiceConfig,
     pub function: FunctionConfig,
-    pub probe: ComponentConfig,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -48,6 +45,8 @@ pub struct ServiceConfig {
     pub embedder: ComponentConfig,
     #[serde(rename = "catalog-classify")]
     pub catalog_classify: ComponentConfig,
+    #[serde(rename = "connection-explorer")]
+    pub connection_explorer: ComponentConfig,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, EnumString, AsRefStr)]
@@ -60,6 +59,8 @@ pub enum Component {
     Embedder,
     #[strum(serialize = "catalog-classify")]
     CatalogClassify,
+    #[strum(serialize = "connection-explorer")]
+    ConnectionExplorer,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -222,6 +223,7 @@ impl ServiceConfig {
             Component::Aitdk => &self.aitdk,
             Component::Embedder => &self.embedder,
             Component::CatalogClassify => &self.catalog_classify,
+            Component::ConnectionExplorer => &self.connection_explorer,
         }
     }
 }
@@ -234,7 +236,6 @@ impl TabsdataConfig {
     pub fn component(&self, component_label: &str, tier: Option<&str>) -> &ComponentConfig {
         match Component::from_str(component_label) {
             Ok(component) => self.pods.service.of(component),
-            Err(_) if component_label == PROBE_WORKER => &self.pods.probe,
             Err(_) if tier == Some(TIER_EPHEMERAL) => &self.pods.function.component,
             Err(_) => &self.pods.service.defaults,
         }
