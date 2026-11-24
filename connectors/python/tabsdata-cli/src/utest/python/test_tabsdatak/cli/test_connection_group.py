@@ -59,6 +59,12 @@ def test_template_emits_yaml():
     assert not result.output.lstrip().startswith("{")
 
 
+def test_an_unknown_template_type_is_a_usage_error():
+    result = CliRunner().invoke(cli, ["connection", "template", "-t", "localfile"])
+    assert result.exit_code == 2, result.output
+    assert "unknown connector type 'localfile'" in result.output
+
+
 def test_template_file_writes_document_to_path(tmp_path):
     # ``--file``/``-f`` writes the template to a file instead of stdout. The
     # template's output path is ``--file`` (the CLI-wide name), NOT ``-o`` --

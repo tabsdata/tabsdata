@@ -143,7 +143,7 @@ def _resolve(ctx, type_):
         # Types are globally unique, so the direction is always inferred.
         return template.resolve_conn(type_, None)
     except template.TemplateError as e:
-        raise click.ClickException(str(e))
+        raise click.BadParameter(str(e), param_hint="'--type'")
 
 
 def _emit(ctx, type_, document, file):
