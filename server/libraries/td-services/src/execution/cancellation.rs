@@ -55,13 +55,16 @@ pub async fn cancel_runs(
         .map(|(run, _)| LogicalFunctionRunDB::clone(run))
         .collect();
     let stops = end_cancelled_attempts(conn, at, &lfrs).await?;
-    let ids: Vec<LogicalFunctionRunId> = lfrs.iter().map(|lfr| lfr.id.clone()).collect();
+    let read: Vec<_> = lfrs
+        .iter()
+        .map(|lfr| (lfr.id.clone(), lfr.status))
+        .collect();
     conn.logical_runs()
-        .set_status(&ids, LogicalFunctionRunStatus::Canceled)
+        .apply(&LogicalFunctionRunStatus::CANCEL, &read)
         .await?;
     debug!(
         named_count = named.len(),
-        cancelled_count = ids.len(),
+        cancelled_count = read.len(),
         "execution.cancel: cancelled LFR(s)"
     );
     let runs = cancelled
@@ -180,10 +183,10 @@ async fn end_cancelled_attempts(
         .chunked()
         .fetch_all::<PhysicalFunctionRunDB>(&lfr_ids, ())
         .await?;
-    let ended: Vec<PhysicalFunctionRunId> = current
+    let ended: Vec<(PhysicalFunctionRunId, PhysicalFunctionRunStatus)> = current
         .iter()
-        .filter(|pfr| PhysicalFunctionRunStatus::IN_FLIGHT.contains(&pfr.status))
-        .map(|pfr| pfr.id.clone())
+        .filter(|pfr| PhysicalFunctionRunStatus::END.admits(&pfr.status))
+        .map(|pfr| (pfr.id.clone(), pfr.status))
         .collect();
     let workers = conn.physical_runs().end(&ended, at).await?;
     function_stops(conn, workers).await

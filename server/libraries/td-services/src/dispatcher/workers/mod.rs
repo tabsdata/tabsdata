@@ -16,4 +16,4 @@ pub use function_runner::{
 };
 pub(crate) use stage_trigger::put_stage_trigger_start;
 pub use stage_trigger::{start_stage_trigger_workers, stop_stage_trigger_workers};
-pub use stop::stop_worker_update;
+pub use stop::stop_worker_command;

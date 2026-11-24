@@ -265,8 +265,9 @@ mod tests {
         WorkerType,
     };
     use td_queries::Queries;
-    use td_queries::test_utils::SeedEntry;
-    use td_queries::test_utils::{commit_topology_write, topology_write};
+    use td_queries::test_utils::{
+        SeedEntry, commit_topology_write, force_scd2_transition, force_transition, topology_write,
+    };
 
     /// A recovery tick over an empty cluster observation, so every in-flight
     /// workload reads as missing.
@@ -651,14 +652,14 @@ mod tests {
             ended_on: None,
             status: PhysicalFunctionRunStatus::Running,
         };
-        db.scd2().update(&to_running, &pfr_old.id).await?;
+        force_scd2_transition(&db, &to_running, &[&pfr_old.id]).await?;
         let lfr: LogicalFunctionRunDB = db
             .fetch_one::<LogicalFunctionRunDB>(and!(&pfr_old.execution_id, &pfr_old.function_id))
             .await?;
         let lfr_to_running = LogicalFunctionRunStatusUpdateDB {
             status: LogicalFunctionRunStatus::Running,
         };
-        db.update(&lfr_to_running, &lfr.id).await?;
+        force_transition(&db, &lfr_to_running, &[&lfr.id]).await?;
 
         let old_workers: Vec<WorkerDB> = db.fetch_all(&pfr_old.id).await?;
         assert_eq!(old_workers.len(), 1);
@@ -767,7 +768,7 @@ mod tests {
             ended_on: Some(ended_on.into()),
             status: PhysicalFunctionRunStatus::Failed,
         };
-        db.scd2().update(&ended, &pfr.id).await?;
+        force_scd2_transition(db, &ended, &[&pfr.id]).await?;
         let mut workers: Vec<WorkerDB> = db.fetch_all(&pfr.id).await?;
         assert_eq!(workers.len(), 1);
         let worker = workers.remove(0);

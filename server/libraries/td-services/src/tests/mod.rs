@@ -41,7 +41,6 @@ mod recovery_sweep;
 mod rollup_races;
 mod scd2_writes;
 mod sessions;
-mod status_transitions;
 mod subscriber_commit;
 mod table_delete;
 mod topology_versions;

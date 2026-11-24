@@ -9,7 +9,8 @@ mod tests {
 
     use crate::and;
     use crate::dxo::{
-        Dao, HasColumn, Insertable, Partitioned, PkDao, Scd2Dao, TimelineDao, UpdateDao,
+        Dao, HasColumn, Insertable, Partitioned, PkDao, Scd2Dao, TimelineDao, TransitionDao,
+        Updatable, UpdateDao,
     };
     use crate::or;
     use crate::sql_condition::SqlCondition;
@@ -663,7 +664,7 @@ mod tests {
     #[test]
     fn test_bare_update_filters_by_self() {
         assert_eq!(
-            TypeId::of::<<UpdateItemDB as UpdateDao>::FilterBy>(),
+            TypeId::of::<<UpdateItemDB as Updatable>::FilterBy>(),
             TypeId::of::<UpdateItemDB>()
         );
     }
@@ -677,14 +678,14 @@ mod tests {
     #[test]
     fn test_update_filters_by_the_named_dao() {
         assert_eq!(
-            TypeId::of::<<RenameItemDB as UpdateDao>::FilterBy>(),
+            TypeId::of::<<RenameItemDB as Updatable>::FilterBy>(),
             TypeId::of::<ItemDao>()
         );
     }
 
     #[test]
     fn test_update_dao_condition_uses_filter_by_columns() {
-        let cond = SqlCondition::<<RenameItemDB as UpdateDao>::FilterBy>::resolve(
+        let cond = SqlCondition::<<RenameItemDB as Updatable>::FilterBy>::resolve(
             &ItemId::try_from("i1").unwrap(),
         );
         let sql = Query::update()
@@ -698,5 +699,37 @@ mod tests {
             .cond_where(cond)
             .to_string(PostgresQueryBuilder);
         assert!(sql.contains(r#""id" = 'i1'"#), "{sql}");
+    }
+
+    #[ta_objects::Dao]
+    #[dao(table = "items", ops(transition(ItemDao)))]
+    struct RetitleItemDB {
+        pub name: Name,
+    }
+
+    fn plain_update<D: UpdateDao>() {}
+
+    fn transition<D: TransitionDao>() {}
+
+    #[test]
+    fn test_update_and_transition_capabilities() {
+        plain_update::<RenameItemDB>();
+        transition::<RetitleItemDB>();
+    }
+
+    #[test]
+    fn test_transition_filters_by_the_named_dao() {
+        assert_eq!(
+            TypeId::of::<<RetitleItemDB as Updatable>::FilterBy>(),
+            TypeId::of::<ItemDao>()
+        );
+        let vals: Vec<_> = RetitleItemDB {
+            name: Name::try_from("n2").unwrap(),
+        }
+        .update_values()
+        .into_iter()
+        .collect();
+        assert_eq!(vals.len(), 1);
+        assert_eq!(vals[0].0.quoted(), "name");
     }
 }

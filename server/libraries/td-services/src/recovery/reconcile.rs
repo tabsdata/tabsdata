@@ -24,7 +24,6 @@ use td_error::TdError;
 use td_execution::RecoveryConfig;
 use td_objects::dxo::function::{FunctionDB, FunctionDBWithBundleBasePath};
 use td_objects::dxo::logical::LogicalFunctionRunDB;
-use td_objects::dxo::logical::LogicalFunctionRunInsertDB;
 use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
 use td_objects::dxo::worker::{WorkerDB, WorkerDBWithNames};
 use td_objects::or;
@@ -865,15 +864,6 @@ pub async fn finalize_recovery_actions<S: SeesProjectRows, M: AccessMode>(
 const MAY_HAVE_WRITTEN: &str = "the run may have written to its destination before it was lost; \
     recover repeats that write, cancel discards the run";
 
-pub fn failed_worker_ids(actions: &RecoveryActions) -> Result<Vec<WorkerId>, TdError> {
-    Ok(actions
-        .fn_actions
-        .iter()
-        .filter_map(|action| action.worker_id.clone())
-        .unique()
-        .collect())
-}
-
 /// Failed attempts' late callbacks drop at the in-flight filter.
 #[instrument(
     name = "recovery.fail_recovered_attempts",
@@ -886,32 +876,18 @@ pub async fn fail_recovered_attempts(
     at: LockInstant,
     actions: &RecoveryActions,
 ) -> Result<(), TdError> {
-    let pfr_ids: Vec<PhysicalFunctionRunId> = actions
+    let judged: Vec<(PhysicalFunctionRunId, PhysicalFunctionRunStatus)> = actions
         .fn_actions
         .iter()
-        .map(|action| action.pfr_id.clone())
+        .map(|action| (action.pfr_id.clone(), action.seen))
         .unique()
         .collect();
-    conn.physical_runs().end(&pfr_ids, at).await?;
+    conn.physical_runs().end(&judged, at).await?;
     Ok(())
 }
 
-/// Running LFRs with a recover verdict: `Running → ReScheduled` is not a
-/// legal transition, so these are failed first (same transaction) and then
-/// recovered as Failed.
-pub fn fail_running_lfrs_for_recover(
-    actions: &RecoveryActions,
-) -> Result<Vec<LogicalFunctionRunDB>, TdError> {
-    Ok(actions
-        .fn_actions
-        .iter()
-        .filter(|action| action.recover)
-        .filter_map(|action| action.lfr.clone())
-        .filter(|lfr| lfr.status == LogicalFunctionRunStatus::Running)
-        .unique_by(|lfr| lfr.id.clone())
-        .collect())
-}
-
+/// In-flight runs (`Requested` or `Running`) with a recover verdict, moved
+/// directly to `ReScheduled` by [`LogicalFunctionRunStatus::AUTO_RECOVER`].
 pub fn recover_lfrs_from_actions(
     actions: &RecoveryActions,
 ) -> Result<Vec<LogicalFunctionRunDB>, TdError> {
@@ -920,24 +896,7 @@ pub fn recover_lfrs_from_actions(
         .iter()
         .filter(|action| action.recover)
         .filter_map(|action| action.lfr.clone())
-        .filter(|lfr| {
-            matches!(
-                lfr.status,
-                LogicalFunctionRunStatus::Requested | LogicalFunctionRunStatus::Running
-            )
-        })
-        // Running rows were failed just above in this transaction; the
-        // status validator reads the in-memory row, so reflect that here.
-        .map(|lfr| match lfr.status {
-            LogicalFunctionRunStatus::Running => LogicalFunctionRunDB {
-                base: LogicalFunctionRunInsertDB {
-                    status: LogicalFunctionRunStatus::Failed,
-                    ..lfr.base
-                },
-                ..lfr
-            },
-            _ => lfr,
-        })
+        .filter(|lfr| LogicalFunctionRunStatus::AUTO_RECOVER.admits(&lfr.status))
         .unique_by(|lfr| lfr.id.clone())
         .collect())
 }

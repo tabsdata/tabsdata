@@ -6,23 +6,27 @@
 //! instants change. Each writes the row, then what follows from it: the
 //! parents' status roll-up and the metrics facts, which for a reported
 //! attempt [`ended`](PhysicalRuns::ended) writes once its run is written too.
-//! They need the project's lock, which makes the unit the only writer of the
-//! project's runs.
+//! A status changes only by an event of its machine
+//! ([`td_objects::machine`]) admitting the status the unit read, written as an
+//! `ops(transition)` DAO keyed on that status. They need the project's lock,
+//! which makes the unit the only writer of the project's runs.
 
 use crate::Queries;
 use crate::daos::function_runs::{LogicalRuns, PhysicalRuns};
 use crate::daos::metrics::write::{WritesFacts, attempts_ended, runs_status_changed};
 use crate::daos::status_rollup::{RollsUp, logical_runs_changed, physical_runs_changed};
+use crate::daos::workers::WorkerCommand;
 use crate::{Serves, WritesTo};
 use ta_objects::errors::SqlError;
 use td_database::access::LockInstant;
 use td_objects::and;
-use td_objects::dxo::logical::LogicalFunctionRunStatusUpdateDB;
+use td_objects::dxo::logical::{LogicalFunctionRunDB, LogicalFunctionRunStatusUpdateDB};
 use td_objects::dxo::physical_function_run::{PhysicalFunctionRunDB, PhysicalFunctionRunUpdateDB};
 use td_objects::dxo::worker::{WorkerDBWithNames, WorkerExecutionUpdate, WorkerUpdateDB};
+use td_objects::machine::Event;
 use td_objects::types::basic::{
     LogicalFunctionRunId, LogicalFunctionRunStatus, PhysicalFunctionRunId,
-    PhysicalFunctionRunStatus,
+    PhysicalFunctionRunStatus, WorkerStatus, WorkerType,
 };
 
 /// On `&mut E`, not `E`: these call each other's helpers inside spawned
@@ -31,41 +35,41 @@ impl<E> LogicalRuns<&mut E>
 where
     E: WritesTo<LogicalFunctionRunStatusUpdateDB> + WritesFacts + RollsUp,
 {
-    pub async fn set_status(
+    /// Applies `event` to `runs`, each keyed on the status it was read in.
+    /// Every run must be admitted by `event` and must move: an un-admitted
+    /// status fails with [`SqlError::InvalidTransition`], and one another unit
+    /// moved first fails with [`SqlError::Moved`], so the unit applies nothing.
+    pub async fn apply(
         self,
-        lfr_ids: &[LogicalFunctionRunId],
-        status: LogicalFunctionRunStatus,
+        event: &Event<LogicalFunctionRunStatus>,
+        runs: &[(LogicalFunctionRunId, LogicalFunctionRunStatus)],
     ) -> Result<(), SqlError> {
-        if lfr_ids.is_empty() {
+        if runs.is_empty() {
             return Ok(());
         }
-        let conn = self.executor;
-        let update = LogicalFunctionRunStatusUpdateDB { status };
-        conn.chunked().update(&update, lfr_ids).await?;
-        runs_status_changed(conn, lfr_ids, &status).await?;
-        logical_runs_changed(conn, lfr_ids).await?;
-        Ok(())
-    }
-
-    pub async fn set_status_if(
-        self,
-        lfr_id: &LogicalFunctionRunId,
-        from: LogicalFunctionRunStatus,
-        to: LogicalFunctionRunStatus,
-    ) -> Result<bool, SqlError> {
-        let conn = self.executor;
-        let update = LogicalFunctionRunStatusUpdateDB { status: to };
-        let moved = conn
-            .update(&update, and!(lfr_id, from))
-            .await?
-            .rows_affected()
-            > 0;
-        if moved {
-            let ids = std::slice::from_ref(lfr_id);
-            runs_status_changed(conn, ids, &to).await?;
-            logical_runs_changed(conn, ids).await?;
+        for (_, status) in runs {
+            if !event.admits(status) {
+                return Err(SqlError::invalid_transition::<LogicalFunctionRunDB>(
+                    event.name, status,
+                ));
+            }
         }
-        Ok(moved)
+        let conn = self.executor;
+        let update = LogicalFunctionRunStatusUpdateDB { status: event.to };
+        let keys: Vec<_> = runs
+            .iter()
+            .map(|(id, status)| and!(id.clone(), *status))
+            .collect();
+        let moved = conn
+            .chunked()
+            .transition(&update, &keys)
+            .await?
+            .rows_affected();
+        SqlError::unless_all_moved::<LogicalFunctionRunDB>(moved, runs.len() as u64)?;
+        let ids: Vec<LogicalFunctionRunId> = runs.iter().map(|(id, _)| id.clone()).collect();
+        runs_status_changed(conn, &ids, &event.to).await?;
+        logical_runs_changed(conn, &ids).await?;
+        Ok(())
     }
 }
 
@@ -77,6 +81,7 @@ where
         + WritesFacts
         + RollsUp,
 {
+    /// Attempts the unit just minted or claimed, still `Requested`.
     pub async fn dispatched(
         self,
         pfr_ids: &[PhysicalFunctionRunId],
@@ -85,19 +90,27 @@ where
         if pfr_ids.is_empty() {
             return Ok(());
         }
+        let event = &PhysicalFunctionRunStatus::DISPATCH;
+        debug_assert_eq!(event.from.len(), 1);
+        let from = event.from[0];
         let update = PhysicalFunctionRunUpdateDB::dispatched(at);
-        self.executor
+        debug_assert_eq!(event.to, update.status);
+        let keys: Vec<_> = pfr_ids.iter().map(|id| and!(id.clone(), from)).collect();
+        let moved = self
+            .executor
             .scd2()
             .chunked()
-            .update(&update, pfr_ids)
-            .await?;
-        Ok(())
+            .transition(&update, &keys)
+            .await?
+            .rows_affected();
+        SqlError::unless_all_moved::<PhysicalFunctionRunDB>(moved, pfr_ids.len() as u64)
     }
 
-    /// A report the attempt may not make from its current status is late (an
-    /// abandon, a cancel or an earlier report got there first) and moves
-    /// nothing. Returns whether it ended an attempt in flight, whose facts
-    /// [`ended`](Self::ended) writes once the run and its outputs are.
+    /// Applies a worker's report to its attempt, keyed on the status it was
+    /// read in; a report of the status it already has is written again. The
+    /// attempt is the arbiter of its run's progress: `false` when the report
+    /// is late or another unit moved the attempt first, and then nothing
+    /// else may move on its account.
     pub async fn reported(
         self,
         physical_run: &PhysicalFunctionRunDB,
@@ -107,51 +120,81 @@ where
         let audit =
             PhysicalFunctionRunUpdateDB::try_from(update).map_err(SqlError::DtoConversionError)?;
         let from = physical_run.status;
-        if !from.can_move_to(&audit.status) {
+        let Some(event) = PhysicalFunctionRunStatus::reported(&audit.status) else {
+            return Ok(false);
+        };
+        if !event.accepts(&from) {
             return Ok(false);
         }
-        conn.scd2()
-            .update(&audit, and!(&physical_run.id, from))
-            .await?;
-        physical_runs_changed(conn, std::slice::from_ref(&physical_run.id)).await?;
-        Ok(PhysicalFunctionRunStatus::IN_FLIGHT.contains(&from))
+        let moved = conn
+            .scd2()
+            .chunked()
+            .transition(&audit, &[and!(&physical_run.id, from)])
+            .await?
+            .rows_affected()
+            > 0;
+        if moved {
+            physical_runs_changed(conn, std::slice::from_ref(&physical_run.id)).await?;
+        }
+        Ok(moved)
     }
 
     pub async fn ended(self, pfr_ids: &[PhysicalFunctionRunId]) -> Result<(), SqlError> {
         attempts_ended(self.executor, pfr_ids).await
     }
 
-    /// Fails the attempts, their live workers first. Returns the workers, to
-    /// stop once the caller commits.
+    /// Ends `attempts`, each keyed on the status it was read in, then fails
+    /// their live workers the same way. Every attempt and live worker must
+    /// move. Returns the workers, to stop once the caller commits.
     pub async fn end(
         self,
-        pfr_ids: &[PhysicalFunctionRunId],
+        attempts: &[(PhysicalFunctionRunId, PhysicalFunctionRunStatus)],
         at: LockInstant,
     ) -> Result<Vec<WorkerDBWithNames>, SqlError> {
-        if pfr_ids.is_empty() {
+        if attempts.is_empty() {
             return Ok(Vec::new());
         }
+        let event = &PhysicalFunctionRunStatus::END;
+        for (_, status) in attempts {
+            if !event.admits(status) {
+                return Err(SqlError::invalid_transition::<PhysicalFunctionRunDB>(
+                    event.name, status,
+                ));
+            }
+        }
         let conn = self.executor;
+        let update = PhysicalFunctionRunUpdateDB::failed_at(at);
+        let keys: Vec<_> = attempts
+            .iter()
+            .map(|(id, status)| and!(id.clone(), *status))
+            .collect();
+        let moved = conn
+            .scd2()
+            .chunked()
+            .transition(&update, &keys)
+            .await?
+            .rows_affected();
+        SqlError::unless_all_moved::<PhysicalFunctionRunDB>(moved, attempts.len() as u64)?;
+
+        let pfr_ids: Vec<PhysicalFunctionRunId> =
+            attempts.iter().map(|(id, _)| id.clone()).collect();
         let keys: Vec<Option<PhysicalFunctionRunId>> = pfr_ids.iter().cloned().map(Some).collect();
         let workers: Vec<WorkerDBWithNames> = conn.chunked().fetch_all(&keys, ()).await?;
-        let failed = WorkerUpdateDB::failed_at(at);
+        debug_assert!(
+            workers
+                .iter()
+                .all(|worker| worker.worker_type == WorkerType::FunctionRunner),
+            "attempt workers must be function runners"
+        );
         let live: Vec<_> = workers
             .iter()
-            .map(|worker| &worker.base)
-            .filter(|worker| {
-                worker.status != failed.status
-                    && worker
-                        .status
-                        .can_move_to(&worker.worker_type, &failed.status)
-            })
-            .map(|worker| and!(worker.id.clone(), worker.status))
+            .filter(|worker| WorkerStatus::RUNNER_FAIL.admits(&worker.status))
+            .map(|worker| (worker.id.clone(), worker.status))
             .collect();
-        if !live.is_empty() {
-            conn.chunked().update(&failed, &live).await?;
-        }
-        let update = PhysicalFunctionRunUpdateDB::failed_at(at);
-        conn.scd2().chunked().update(&update, pfr_ids).await?;
-        physical_runs_finished(conn, pfr_ids).await?;
+        conn.workers()
+            .apply(WorkerCommand::FailRunner(at), &live)
+            .await?;
+        physical_runs_finished(conn, &pfr_ids).await?;
         Ok(workers)
     }
 }
@@ -179,10 +222,10 @@ mod tests {
     use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
     use td_objects::dxo::transaction::TransactionDB;
     use td_objects::dxo::worker::WorkerExecutionUpdate;
-    use td_objects::test_utils::transitions::path;
+    use td_objects::test_utils::transitions::walk;
     use td_objects::types::basic::{
-        AtTime, ExecutionId, ExecutionStatus, LogicalFunctionRunStatus, ProjectId, ProjectName,
-        TransactionId, TransactionStatus,
+        AtTime, ExecutionId, ExecutionStatus, LogicalFunctionRunStatus, PhysicalFunctionRunStatus,
+        ProjectId, ProjectName, TransactionId, TransactionStatus,
     };
 
     async fn in_project<F>(db: &TdPool, project: ProjectId, body: F) -> Result<(), TdError>
@@ -206,13 +249,14 @@ mod tests {
         let lfrs: Vec<LogicalFunctionRunDB> = db.scoped(project).fetch_all(execution).await?;
         let ids: Vec<_> = lfrs.iter().map(|lfr| lfr.id.clone()).collect();
         in_project(db, project, async |conn| {
-            let walk = path(
-                LogicalFunctionRunStatus::TRANSITIONS,
+            let steps = walk(
+                LogicalFunctionRunStatus::EVENTS,
                 LogicalFunctionRunStatus::Scheduled,
                 status,
             );
-            for status in walk {
-                conn.logical_runs().set_status(&ids, status).await?;
+            for (event, from) in steps {
+                let runs: Vec<_> = ids.iter().map(|id| (id.clone(), from)).collect();
+                conn.logical_runs().apply(event, &runs).await?;
             }
             Ok(())
         })
@@ -228,7 +272,8 @@ mod tests {
         in_project(db, project, async |conn| {
             let current: PhysicalFunctionRunDB =
                 conn.timeline().fetch_one(&physical_run.id).await?;
-            if conn.physical_runs().reported(&current, update).await? {
+            let to = PhysicalFunctionRunStatus::try_from(update.status.clone())?;
+            if conn.physical_runs().reported(&current, update).await? && to.is_ended() {
                 conn.physical_runs()
                     .ended(std::slice::from_ref(&current.id))
                     .await?;
@@ -506,5 +551,162 @@ mod tests {
         }
         rows.sort();
         Ok(rows)
+    }
+
+    #[td_test::test(db)]
+    async fn test_logical_runs_apply_rejects_invalid_transition_and_stale_status(
+        db: TdPool,
+    ) -> Result<(), TdError> {
+        use ta_objects::errors::SqlError;
+
+        let p = db.seed().test_project().await?;
+        let run = seed_run(&db, p.project_id).await?;
+        let [lfr]: [LogicalFunctionRunDB; 1] =
+            <[_; 1]>::try_from(db.scoped(p.project_id).fetch_all(&run.execution).await?)
+                .expect("one run");
+        assert_eq!(lfr.status, LogicalFunctionRunStatus::Scheduled);
+
+        in_project(&db, p.project_id, async |conn| {
+            let err = conn
+                .logical_runs()
+                .apply(
+                    &LogicalFunctionRunStatus::FINISH,
+                    &[(lfr.id.clone(), lfr.status)],
+                )
+                .await
+                .expect_err("FINISH is not admitted from Scheduled");
+            assert!(matches!(err, SqlError::InvalidTransition(..)), "{err}");
+
+            conn.logical_runs()
+                .apply(
+                    &LogicalFunctionRunStatus::REQUEST,
+                    &[(lfr.id.clone(), LogicalFunctionRunStatus::Scheduled)],
+                )
+                .await?;
+            Ok(())
+        })
+        .await?;
+
+        in_project(&db, p.project_id, async |conn| {
+            let err = conn
+                .logical_runs()
+                .apply(
+                    &LogicalFunctionRunStatus::CANCEL,
+                    &[(lfr.id.clone(), LogicalFunctionRunStatus::Scheduled)],
+                )
+                .await
+                .expect_err("stale Scheduled status must fail with Moved");
+            assert!(matches!(err, SqlError::Moved(..)), "{err}");
+            Ok(())
+        })
+        .await?;
+
+        let after: LogicalFunctionRunDB = db.scoped(p.project_id).fetch_one(&lfr.id).await?;
+        assert_eq!(after.status, LogicalFunctionRunStatus::Requested);
+        Ok(())
+    }
+
+    #[td_test::test(db)]
+    async fn test_physical_runs_end_and_reported_reject_invalid_and_stale_status(
+        db: TdPool,
+    ) -> Result<(), TdError> {
+        use ta_objects::errors::SqlError;
+
+        let p = db.seed().test_project().await?;
+        let run = seed_run(&db, p.project_id).await?;
+        let [lfr]: [LogicalFunctionRunDB; 1] =
+            <[_; 1]>::try_from(db.scoped(p.project_id).fetch_all(&run.execution).await?)
+                .expect("one run");
+        let attempt: PhysicalFunctionRunDB =
+            db.scoped(p.project_id).scd2().fetch_one(&lfr.id).await?;
+
+        let at = LockInstant::asserted(*AtTime::now());
+        in_project(&db, p.project_id, async |conn| {
+            let err = conn
+                .physical_runs()
+                .end(&[(attempt.id.clone(), PhysicalFunctionRunStatus::Done)], at)
+                .await
+                .expect_err("END is not admitted from Done");
+            assert!(matches!(err, SqlError::InvalidTransition(..)), "{err}");
+
+            conn.physical_runs()
+                .dispatched(std::slice::from_ref(&attempt.id), at)
+                .await?;
+            Ok(())
+        })
+        .await?;
+
+        let dispatched: PhysicalFunctionRunDB = db
+            .scoped(p.project_id)
+            .timeline()
+            .fetch_one(&attempt.id)
+            .await?;
+        let running_update = WorkerExecutionUpdate {
+            started_on: Some(AtTime::now().into()),
+            ended_on: None,
+            status: WorkerCallbackStatus::Running,
+        };
+        in_project(&db, p.project_id, async |conn| {
+            assert!(
+                conn.physical_runs()
+                    .reported(&dispatched, &running_update)
+                    .await?
+            );
+            Ok(())
+        })
+        .await?;
+
+        let running_snapshot: PhysicalFunctionRunDB = db
+            .scoped(p.project_id)
+            .timeline()
+            .fetch_one(&attempt.id)
+            .await?;
+        assert_eq!(running_snapshot.status, PhysicalFunctionRunStatus::Running);
+
+        in_project(&db, p.project_id, async |conn| {
+            let err = conn
+                .physical_runs()
+                .end(
+                    &[(attempt.id.clone(), PhysicalFunctionRunStatus::Dispatched)],
+                    at,
+                )
+                .await
+                .expect_err("stale Dispatched status must fail with Moved");
+            assert!(matches!(err, SqlError::Moved(..)), "{err}");
+
+            conn.physical_runs()
+                .end(
+                    &[(attempt.id.clone(), PhysicalFunctionRunStatus::Running)],
+                    at,
+                )
+                .await?;
+            Ok(())
+        })
+        .await?;
+
+        let done_update = WorkerExecutionUpdate {
+            started_on: running_update.started_on,
+            ended_on: Some(AtTime::now().into()),
+            status: WorkerCallbackStatus::Done,
+        };
+        in_project(&db, p.project_id, async |conn| {
+            assert!(
+                !conn
+                    .physical_runs()
+                    .reported(&running_snapshot, &done_update)
+                    .await?,
+                "Done report using a stale Running snapshot must drop once attempt Failed"
+            );
+            Ok(())
+        })
+        .await?;
+
+        let after: PhysicalFunctionRunDB = db
+            .scoped(p.project_id)
+            .timeline()
+            .fetch_one(&attempt.id)
+            .await?;
+        assert_eq!(after.status, PhysicalFunctionRunStatus::Failed);
+        Ok(())
     }
 }

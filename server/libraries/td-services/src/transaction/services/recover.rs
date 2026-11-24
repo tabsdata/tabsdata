@@ -3,9 +3,7 @@
 //
 
 use crate::execution::cancellation::stop_function_workers;
-use crate::execution::update_status::{
-    abandon_requested_physical_runs, update_function_run_status,
-};
+use crate::execution::update_status::{abandon_requested_physical_runs, recover_runs};
 use crate::recovery::attempt_cap::reset_recoveries;
 use ta_services::ctx_service::ReqCtx;
 use ta_services::factory::service_factory;
@@ -19,7 +17,6 @@ use td_execution::{Concerns, ProjectWakes};
 use td_objects::dxo::crudl::UpdateRequest;
 use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::transaction::{TransactionDB, TransactionParam};
-use td_objects::types::basic::LogicalFunctionRunStatus;
 use td_queries::Queries;
 
 #[service_factory]
@@ -50,13 +47,7 @@ async fn transaction_recover(
     let conn = trx.get(grant);
     let lfrs: Vec<LogicalFunctionRunDB> = conn.fetch_all(&transaction_id).await?;
     let stops = abandon_requested_physical_runs(conn, at, &lfrs).await?;
-    update_function_run_status(
-        &mut recorded,
-        conn,
-        &lfrs,
-        LogicalFunctionRunStatus::ReScheduled,
-    )
-    .await?;
+    recover_runs(&mut recorded, conn, &lfrs).await?;
     reset_recoveries(conn, &lfrs).await?;
     trx.commit().await?;
     msgs.merge(recorded);

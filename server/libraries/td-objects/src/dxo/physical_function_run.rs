@@ -188,14 +188,13 @@ impl FromDao for PhysicalFunctionRun {
     }
 }
 
-// Per-attempt timing + status on the concrete FR. The worker callback
-// writes both via WorkerExecutionUpdate → builder. The LFR's
-// canonical status is updated separately via LogicalFunctionRunStatusUpdateDB
-// (sticky-Committed gate applies there, not here).
+// Per-attempt timing + status on the concrete FR, written only through the
+// attempt's door in td-queries. The LFR's canonical status moves separately,
+// via LogicalFunctionRunStatusUpdateDB.
 #[ta_objects::Dao]
 #[dao(
     table = "physical_function_runs",
-    ops(update(PhysicalFunctionRunDB)),
+    ops(transition(PhysicalFunctionRunDB)),
     project_scoped
 )]
 pub struct PhysicalFunctionRunUpdateDB {

@@ -8,12 +8,12 @@
 
 use crate::generic::grain::{Current, LastVersion, VisibleAt};
 use crate::generic::reader::Reader;
-use crate::primitives::scd2::{close_query, open_query, update_open_query};
+use crate::primitives::scd2::{close_query, open_query};
 use crate::{Inserts, WritesTo};
 use sqlx::postgres::PgQueryResult;
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
-use ta_objects::{Scd2CloseDao, Scd2Dao, Scd2OpenDao, UpdateDao};
+use ta_objects::{Scd2CloseDao, Scd2OpenDao};
 use td_database::sea_query::builder::SeaQueryExt;
 
 impl<E> Reader<E, Current> {
@@ -47,23 +47,6 @@ impl<E> Reader<E, Current> {
             .execute(self.executor)
             .await
             .map_err(|e| SqlError::on_write::<D>(e, &dao.column_display_values()))
-    }
-
-    /// A payload update of the matching open rows; closed versions are history.
-    pub async fn update<U: UpdateDao>(
-        self,
-        dao: &U,
-        condition: impl SqlCondition<U::FilterBy>,
-    ) -> Result<PgQueryResult, SqlError>
-    where
-        U::FilterBy: Scd2Dao,
-        E: WritesTo<U>,
-    {
-        update_open_query(dao, condition)?
-            .build_query()
-            .execute(self.executor)
-            .await
-            .map_err(|e| SqlError::on_write::<U>(e, &dao.column_display_values()))
     }
 
     /// Ends the matching open intervals at `at` with no successor: the SCD2

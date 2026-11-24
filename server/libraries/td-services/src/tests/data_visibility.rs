@@ -20,7 +20,7 @@ use td_objects::dxo::callback::ExecutionCallbackRequest;
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::execution::ExecutionParam;
 use td_objects::dxo::logical::LogicalFunctionRunParam;
-use td_objects::dxo::physical_function_run::FunctionRunParam;
+use td_objects::dxo::physical_function_run::{FunctionRunParam, PhysicalFunctionRunDB};
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDBWithNames;
 use td_objects::dxo::worker::WorkerParam;
 use td_objects::dxo::worker_input::function::{FunctionOutput, TableInfo, WrittenTable};
@@ -171,9 +171,10 @@ async fn test_replay_in_flight_keeps_committed_data_visible(db: TdPool) -> Resul
 
                 let mut trx = begin_locked(&db, project_id).await?;
                 let at = trx.locked_at();
-                trx.get(Grant::asserted("a replay attempt fails"))
-                    .physical_runs()
-                    .end(&[replayed], at)
+                let conn = trx.get(Grant::asserted("a replay attempt fails"));
+                let attempt: PhysicalFunctionRunDB = conn.timeline().fetch_one(&replayed).await?;
+                conn.physical_runs()
+                    .end(&[(attempt.id.clone(), attempt.status)], at)
                     .await?;
                 trx.commit().await?;
                 assert_eq!(

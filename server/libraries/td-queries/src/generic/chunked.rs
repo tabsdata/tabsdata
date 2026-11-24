@@ -21,8 +21,8 @@ use sqlx::postgres::PgQueryResult;
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
 use ta_objects::{
-    Dao, DeleteDao, InsertDao, PkDao, Scd2CloseDao, Scd2Dao, Scd2OpenDao, SelectDao,
-    UnversionedDao, UpdateDao,
+    Dao, DeleteDao, InsertDao, PkDao, Scd2CloseDao, Scd2Dao, Scd2OpenDao, SelectDao, TransitionDao,
+    UnversionedDao, Updatable, UpdateDao,
 };
 use td_database::access::ProjectLock;
 use td_database::sea_query::builder::SeaQueryExt;
@@ -82,6 +82,30 @@ impl<E> Chunked<E, Unversioned> {
     }
 
     pub async fn update<D: UpdateDao>(
+        self,
+        dao: &D,
+        values: &[impl SqlCondition<D::FilterBy>],
+    ) -> Result<PgQueryResult, SqlError>
+    where
+        D::FilterBy: UnversionedDao + PkDao,
+        E: WritesTo<D>,
+    {
+        self.set(dao, values).await
+    }
+
+    pub(crate) async fn transition<D: TransitionDao>(
+        self,
+        dao: &D,
+        values: &[impl SqlCondition<D::FilterBy>],
+    ) -> Result<PgQueryResult, SqlError>
+    where
+        D::FilterBy: UnversionedDao + PkDao,
+        E: WritesTo<D>,
+    {
+        self.set(dao, values).await
+    }
+
+    async fn set<D: Updatable>(
         self,
         dao: &D,
         values: &[impl SqlCondition<D::FilterBy>],
@@ -161,7 +185,7 @@ impl<E> Chunked<E, Current> {
     }
 
     /// Rewrites the payload of the matching open rows, chunk by chunk.
-    pub async fn update<D: UpdateDao>(
+    pub(crate) async fn transition<D: TransitionDao>(
         self,
         dao: &D,
         values: &[impl SqlCondition<D::FilterBy>],

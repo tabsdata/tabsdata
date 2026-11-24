@@ -136,7 +136,7 @@ async fn test_replay_attempts_diverge_across_move(db: TdPool) -> Result<(), TdEr
     let at = trx.locked_at();
     trx.get(Grant::asserted("base path test"))
         .physical_runs()
-        .end(std::slice::from_ref(&attempt_1.id), at)
+        .end(&[(attempt_1.id.clone(), attempt_1.status)], at)
         .await?;
     let attempt_2 = mint_function_run(
         trx.get(Grant::asserted("base path test")),

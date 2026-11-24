@@ -30,6 +30,10 @@ pub enum SqlError {
 
     #[error("[{0}] The database was busy; retry the request")]
     Busy(String, #[source] sqlx::Error) = 8000,
+    #[error(
+        "[{0}] Another request moved {1} of the {2} row(s) this one was moving; nothing was applied, retry the request"
+    )]
+    Moved(String, u64, u64) = 8001,
     #[error("Error building SQL Query: {0}")]
     QueryError(#[from] sea_query::error::Error) = 5002,
     #[error(
@@ -46,6 +50,8 @@ pub enum SqlError {
     MultipleRowsMatched(String) = 5006,
     #[error("Row locks taken out of order: {0}")]
     LockOrder(String) = 5007,
+    #[error("[{0}] Event '{1}' does not admit status {2}")]
+    InvalidTransition(String, &'static str, String) = 5008,
 }
 
 /// Extra context extracted from a database error.
@@ -235,6 +241,27 @@ impl SqlError {
     /// with no DAO values available.
     pub fn on_read<D: Dao>(error: sqlx::Error) -> Self {
         classify(D::display_name().to_string(), error, &[])
+    }
+
+    /// Fails a write that expected to move `expected` rows of `D`, each keyed
+    /// on the status it was read in, when fewer moved: another unit moved the
+    /// rest first, so what this one decided from no longer holds.
+    pub fn unless_all_moved<D: Dao>(moved: u64, expected: u64) -> Result<(), Self> {
+        if moved == expected {
+            Ok(())
+        } else {
+            Err(SqlError::Moved(
+                D::display_name().to_string(),
+                expected.saturating_sub(moved),
+                expected,
+            ))
+        }
+    }
+
+    /// Fails a status door call when a row's read status is not admitted by
+    /// `event`.
+    pub fn invalid_transition<D: Dao>(event: &'static str, from: impl std::fmt::Display) -> Self {
+        SqlError::InvalidTransition(D::display_name().to_string(), event, from.to_string())
     }
 
     /// The not-found a filtered read raises when it matches nothing — what

@@ -21,6 +21,8 @@ use std::collections::HashMap;
 use syn::{DeriveInput, Field, Fields, ItemStruct, Type, parse_macro_input};
 
 /// `#[dao(table = "..", ops(select, insert, update(RowDao), delete, close, upsert(A, B)))]`
+/// (`transition(RowDao)` in place of `update(RowDao)` for a status change,
+/// which only its door writes),
 /// or `#[dao(view = "..")]`, plus `db(Domain)`, `unique(A, B)` (repeatable;
 /// unique across the whole relation, index-backed), `unique_at(A, B)`
 /// (repeatable, `scd2` only; unique among the versions visible at one instant,
@@ -64,6 +66,7 @@ struct OpsArguments {
     delete: Flag,
     close: Flag,
     update: Option<UpdateArguments>,
+    transition: Option<UpdateArguments>,
     upsert: Option<PathList>,
 }
 
@@ -75,8 +78,12 @@ impl OpsArguments {
             || self.upsert.is_some()
     }
 
+    fn updates(&self) -> Option<&UpdateArguments> {
+        self.update.as_ref().or(self.transition.as_ref())
+    }
+
     fn any(&self) -> bool {
-        self.select.is_present() || self.writes() || self.update.is_some()
+        self.select.is_present() || self.writes() || self.updates().is_some()
     }
 }
 
@@ -183,7 +190,7 @@ pub fn dao(_args: TokenStream, item: TokenStream) -> TokenStream {
             }
         }
     }
-    let from_row = match parsed.ops.as_ref().and_then(|ops| ops.update.as_ref()) {
+    let from_row = match parsed.ops.as_ref().and_then(|ops| ops.updates()) {
         Some(_) => quote! {},
         None => quote! { , sqlx::FromRow },
     };
@@ -316,13 +323,20 @@ fn expand(parsed: &DaoArguments, item: &ItemStruct) -> syn::Result<proc_macro2::
     } else {
         quote! { td_database::access::RowLocks }
     };
-    let is_update = ops.update.is_some();
+    let is_update = ops.updates().is_some();
+    if ops.update.is_some() && ops.transition.is_some() {
+        return Err(syn::Error::new_spanned(
+            ident,
+            "`update` and `transition` exclude each other: a status transition is \
+             written only through its door, never as a plain update",
+        ));
+    }
     if is_update && (ops.select.is_present() || ops.writes()) {
         return Err(syn::Error::new_spanned(
             ident,
-            "`update` is the only op of an update payload: its `Option` fields mean \
-             \"leave the column alone\", which a readable or insertable DAO reads as \
-             \"the column is nullable\"",
+            "`update` or `transition` is the only op of an update payload: its `Option` \
+             fields mean \"leave the column alone\", which a readable or insertable DAO \
+             reads as \"the column is nullable\"",
         ));
     }
     if ops.upsert.is_some() && !ops.insert.is_present() {
@@ -631,7 +645,7 @@ fn expand(parsed: &DaoArguments, item: &ItemStruct) -> syn::Result<proc_macro2::
         },
     };
     let table_dao = is_table.then(|| quote! { impl ta_objects::TableDao for #ident {} });
-    let writes = ops.writes() || ops.update.is_some();
+    let writes = ops.writes() || is_update;
     let writable = match (writes, project_guarded) {
         (false, _) => quote! {},
         (true, true) => quote! {
@@ -749,7 +763,7 @@ fn expand(parsed: &DaoArguments, item: &ItemStruct) -> syn::Result<proc_macro2::
             .map(|fi| (callback_ident(&fi.base_last_ident()), &fi.base_iden)),
     );
 
-    let update_impl = match &ops.update {
+    let update_impl = match ops.updates() {
         None => quote! {},
         Some(update) => {
             let stmts = fields
@@ -774,9 +788,15 @@ fn expand(parsed: &DaoArguments, item: &ItemStruct) -> syn::Result<proc_macro2::
                     },
                 ),
             };
+            let capability = if ops.transition.is_some() {
+                quote! { impl ta_objects::TransitionDao for #ident {} }
+            } else {
+                quote! { impl ta_objects::UpdateDao for #ident {} }
+            };
             quote! {
                 #assert
-                impl ta_objects::UpdateDao for #ident {
+                #capability
+                impl ta_objects::Updatable for #ident {
                     type FilterBy = #filter_by;
                     fn update_values(&self) -> impl IntoIterator<Item = (Self::Iden, sea_query::Expr)> {
                         #[allow(unused_imports)]
@@ -1130,7 +1150,7 @@ fn update_statement(f: &Field, marks: &FieldMarks, table_iden: &Ident) -> proc_m
     if marks.has(f, "flatten") {
         return quote! {
             __values.extend(
-                ta_objects::UpdateDao::update_values(&self.#name)
+                ta_objects::Updatable::update_values(&self.#name)
                     .into_iter()
                     .map(|(c, e)| (#table_iden::Base(c), e)),
             );

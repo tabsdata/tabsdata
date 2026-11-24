@@ -10,7 +10,6 @@
 
 use crate::bulk::bulk_insert;
 use crate::cases::LOAD_CASES;
-use crate::chunked_cases::done_update;
 use crate::connection_catalog_cases;
 use crate::dataset::{self, ChainHandle, WINDOW_END_MS, WINDOW_START_MS};
 use crate::dataversion_cases;
@@ -33,10 +32,10 @@ use td_objects::dxo::crudl::ListParams;
 use td_objects::dxo::execution::ExecutionDB;
 use td_objects::dxo::function::{Function, FunctionDB};
 use td_objects::dxo::logical::{
-    LogicalFunctionRunDB, LogicalFunctionRunInputInsertDB, LogicalFunctionRunStatusUpdateDB,
+    LogicalFunctionRunDB, LogicalFunctionRunInputInsertDB, LogicalFunctionRunRecoveriesUpdateDB,
 };
 use td_objects::dxo::metrics::{Dimension, InflightRequest, MetricsRequest};
-use td_objects::dxo::physical_function_run::{PhysicalFunctionRunDB, PhysicalFunctionRunUpdateDB};
+use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDB;
 use td_objects::dxo::query_filters::{DimensionFilter, TimeWindow};
 use td_objects::dxo::table::{Table, TableDB};
@@ -45,8 +44,7 @@ use td_objects::dxo::topology::ProjectTopologyDB;
 use td_objects::dxo::worker::WorkerExecutionUpdate;
 use td_objects::types::basic::{
     AtTime, DependencyPos, EpochMs, FactSide, GateType, IncludePrivate, IncludeReplaced, InputIdx,
-    LogicalFunctionRunInputId, LogicalFunctionRunStatus, PhysicalFunctionRunStatus, TagKey,
-    VersionPos,
+    LogicalFunctionRunInputId, LogicalFunctionRunStatus, RecoveryCount, TagKey, VersionPos,
 };
 use td_objects::types::visible_projects::VisibleProjects;
 use td_queries::Queries;
@@ -499,17 +497,18 @@ async fn time_chain_queries(
     {
         let mut trx = begin_locked(db, h.project_id).await?;
         let conn = trx.get(Grant::asserted("load case"));
-        timed_once!(
-            out,
-            "lfr::set_status",
+        timed_once!(out, "lfr::apply", {
             conn.logical_runs()
-                .set_status(&h.producer_lfrs[..1], LogicalFunctionRunStatus::Done)
-                .await?
-        );
-        trx.commit().await?;
+                .apply(
+                    &LogicalFunctionRunStatus::COMMIT,
+                    &[(h.producer_lfrs[0].clone(), LogicalFunctionRunStatus::Done)],
+                )
+                .await?;
+        });
+        drop(trx);
     }
     {
-        let physical_run: PhysicalFunctionRunDB = db.scd2().fetch_one(&h.producer_lfrs[0]).await?;
+        let physical_run = h.running_attempt(db).await?;
         let report = WorkerExecutionUpdate {
             started_on: Some(AtTime::now().into()),
             ended_on: Some(AtTime::now().into()),
@@ -530,19 +529,8 @@ async fn time_chain_queries(
         });
         trx.commit().await?;
     }
-    let update = PhysicalFunctionRunUpdateDB {
-        dispatched_on: None,
-        started_on: None,
-        ended_on: None,
-        status: PhysicalFunctionRunStatus::Done,
-    };
-    let _ = timed_once!(
-        out,
-        "scd2::update",
-        (db).scd2().update(&update, &h.fr_ids[0]).await?
-    );
-    let lfr_update = LogicalFunctionRunStatusUpdateDB {
-        status: LogicalFunctionRunStatus::Done,
+    let lfr_update = LogicalFunctionRunRecoveriesUpdateDB {
+        recoveries: RecoveryCount::try_from(1)?,
     };
     let _ = timed_once!(
         out,
@@ -759,12 +747,6 @@ async fn time_chain_queries(
             out,
             "chunked::insert",
             (&scoped).chunked().insert(&rows).await?
-        );
-        let update = done_update();
-        timed_once!(
-            out,
-            "scd2::update_chunked",
-            (db).scd2().chunked().update(&update, &h.fr_ids).await?
         );
         let attempt = build_attempt(db, h).await?;
         let at = LockInstant::asserted(Timestamp::default());

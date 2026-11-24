@@ -11,6 +11,7 @@ extern crate self as td_objects;
 
 pub mod dxo;
 pub mod list;
+pub mod machine;
 pub mod parse;
 pub mod system;
 pub mod types;

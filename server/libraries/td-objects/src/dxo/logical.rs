@@ -230,7 +230,7 @@ impl FromDao for FunctionRun {
 #[ta_objects::Dao]
 #[dao(
     table = "logical_function_runs",
-    ops(update(LogicalFunctionRunDB)),
+    ops(transition(LogicalFunctionRunDB)),
     project_scoped
 )]
 pub struct LogicalFunctionRunStatusUpdateDB {

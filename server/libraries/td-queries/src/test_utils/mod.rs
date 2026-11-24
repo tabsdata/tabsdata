@@ -5,6 +5,7 @@
 // All seed methods exposed through the `Seed<E>` handle, reached via
 // `SeedEntry::seed` on any `QueryExecutor`.
 pub use consistency::{assert_consistent, inconsistencies};
+pub use force::{force_scd2_transition, force_transition};
 pub use lock_order::assert_foreign_keys_stay_among_row_locked_tables;
 pub use locked::begin_locked;
 pub use metrics_facts::derive_metrics_facts;
@@ -15,6 +16,7 @@ pub use topology::{commit_topology_write, seed_instant, topology_write, topology
 pub use unique_keys::assert_unique_keys_are_index_backed;
 
 mod consistency;
+mod force;
 mod lock_order;
 mod locked;
 mod metrics_facts;

@@ -4,7 +4,7 @@
 
 use crate::execution::cancellation::function_stops;
 use crate::execution::update_status::{
-    abandon_requested_physical_runs, update_function_run_status,
+    RunReport, abandon_requested_physical_runs, apply_run_report, auto_recover_runs,
 };
 use crate::recovery::attempt_cap::{count_recoveries, gave_up, under_cap};
 use itertools::Itertools;
@@ -17,15 +17,14 @@ use td_database::access::{
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::TdError;
 use td_execution::RecoveryConfig;
-use td_objects::and;
 use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
-use td_objects::dxo::worker::{WorkerDBWithNames, WorkerUpdateDB};
+use td_objects::dxo::worker::WorkerDBWithNames;
 use td_objects::types::basic::{
     AtTime, ExecutionId, FunctionId, LogicalFunctionRunId, LogicalFunctionRunStatus,
     PhysicalFunctionRunId, PhysicalFunctionRunStatus,
 };
-use td_queries::Queries;
+use td_queries::{Queries, WorkerCommand};
 use tracing::{debug, instrument, warn};
 
 /// `stuck_lfrs` get the full recover flow; `abandoned_pfr_ids` (attempts
@@ -126,10 +125,12 @@ pub async fn fail_stale_abandoned_attempts(
     if stale.abandoned_pfr_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let workers = conn
-        .physical_runs()
-        .end(&stale.abandoned_pfr_ids, at)
-        .await?;
+    let dispatched: Vec<_> = stale
+        .abandoned_pfr_ids
+        .iter()
+        .map(|id| (id.clone(), PhysicalFunctionRunStatus::Dispatched))
+        .collect();
+    let workers = conn.physical_runs().end(&dispatched, at).await?;
     debug!(
         failed_count = stale.abandoned_pfr_ids.len(),
         "recovery.fail_stale_abandoned_attempts: terminalized stale attempt(s)"
@@ -209,12 +210,13 @@ pub async fn fail_stray_function_workers(
     if stray.is_empty() {
         return Ok(Vec::new());
     }
-    let failed = WorkerUpdateDB::failed_at(at);
-    let keys: Vec<_> = stray
+    let read: Vec<_> = stray
         .iter()
-        .map(|worker| and!(worker.base.id.clone(), worker.base.status))
+        .map(|worker| (worker.base.id.clone(), worker.base.status))
         .collect();
-    conn.chunked().update(&failed, &keys).await?;
+    conn.workers()
+        .apply(WorkerCommand::FailRunner(at), &read)
+        .await?;
     warn!(
         workers = stray.len(),
         "recovery: failing function workers whose attempt ended without them"
@@ -241,15 +243,9 @@ pub async fn sweep_stale_runs(
     let mut stops = fail_stale_abandoned_attempts(conn, at, &stale).await?;
     let (stuck_lfrs, given_up): (Vec<_>, Vec<_>) =
         stale.stuck_lfrs.iter().cloned().partition(under_cap);
-    count_recoveries(conn, &stuck_lfrs).await?;
     stops.extend(abandon_requested_physical_runs(conn, at, &stuck_lfrs).await?);
-    update_function_run_status(
-        msgs,
-        conn,
-        &stuck_lfrs,
-        LogicalFunctionRunStatus::ReScheduled,
-    )
-    .await?;
+    count_recoveries(conn, &stuck_lfrs).await?;
+    auto_recover_runs(msgs, conn, &stuck_lfrs).await?;
     if !given_up.is_empty() {
         warn!(
             runs = given_up.len(),
@@ -258,6 +254,6 @@ pub async fn sweep_stale_runs(
         );
     }
     stops.extend(abandon_requested_physical_runs(conn, at, &given_up).await?);
-    update_function_run_status(msgs, conn, &given_up, LogicalFunctionRunStatus::Failed).await?;
+    apply_run_report(msgs, conn, &given_up, RunReport::Fail).await?;
     Ok(stops)
 }

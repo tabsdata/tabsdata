@@ -60,50 +60,6 @@ pub async fn locks_held_by_others(conn: &mut PgConnection, relation: &str) -> Re
     .await
 }
 
-/// `(kind, from, to, allowed)`: a status change a trigger is checked on.
-pub type TransitionCase = (String, String, String, bool);
-
-/// Attaches `trigger_fn` to a scratch table and tries every case on it,
-/// returning those where the trigger disagrees with `allowed`.
-pub async fn trigger_disagreements(
-    conn: &mut PgConnection,
-    trigger_fn: &str,
-    cases: &[TransitionCase],
-) -> Result<Vec<String>, Error> {
-    conn.execute(
-        "CREATE TEMP TABLE transitions_probe (worker_type text, status text) ON COMMIT DROP",
-    )
-    .await?;
-    conn.execute(generated(format!(
-        "CREATE TRIGGER transitions_probe BEFORE UPDATE OF status ON transitions_probe \
-         FOR EACH ROW EXECUTE FUNCTION {trigger_fn}()"
-    )))
-    .await?;
-
-    let mut mismatches = Vec::new();
-    for (kind, from, to, allowed) in cases {
-        conn.execute("DELETE FROM transitions_probe").await?;
-        sqlx::query("INSERT INTO transitions_probe VALUES ($1, $2)")
-            .bind(kind)
-            .bind(from)
-            .execute(&mut *conn)
-            .await?;
-        conn.execute("SAVEPOINT probe").await?;
-        let moved = sqlx::query("UPDATE transitions_probe SET status = $1")
-            .bind(to)
-            .execute(&mut *conn)
-            .await
-            .is_ok();
-        conn.execute("ROLLBACK TO SAVEPOINT probe").await?;
-        if moved != *allowed {
-            mismatches.push(format!(
-                "{kind} {from} -> {to}: trigger {moved}, relation {allowed}"
-            ));
-        }
-    }
-    Ok(mismatches)
-}
-
 /// Whether a unit queues on `project`'s lock, not on a row, within `within`.
 pub async fn wait_until_queued_on_lock(project: &ProjectId, within: Duration) -> bool {
     let deadline = tokio::time::Instant::now() + within;

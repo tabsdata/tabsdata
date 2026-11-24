@@ -21,6 +21,7 @@ pub mod metrics_facts {
 }
 pub use daos::session::Sessions;
 pub use daos::table_data_versions::TableDataVersions;
+pub use daos::workers::{WorkerCommand, Workers};
 
 pub use executor::{Inserts, QueryExecutor, Serves, Writes, WritesTo};
 pub use generic::chunked::Chunked;

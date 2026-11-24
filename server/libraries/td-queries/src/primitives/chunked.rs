@@ -15,7 +15,7 @@ use sqlx::FromRow;
 use sqlx::postgres::PgRow;
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
-use ta_objects::{Dao, Insertable, PkDao, Scd2Dao, Scd2OpenDao, SelectDao, TableDao, UpdateDao};
+use ta_objects::{Dao, Insertable, PkDao, Scd2Dao, Scd2OpenDao, SelectDao, TableDao, Updatable};
 use td_database::access::LockInstant;
 use td_database::sea_query::builder::SeaQueryExt;
 use tracing::trace;
@@ -136,7 +136,7 @@ impl<D: Dao> SqlCondition<D> for ChunkCondition {
     }
 }
 
-pub(crate) fn update_chunk_query<U: UpdateDao>(
+pub(crate) fn update_chunk_query<U: Updatable>(
     dao: &U,
     chunk: &[impl SqlCondition<U::FilterBy>],
 ) -> UpdateStatement
@@ -162,7 +162,7 @@ pub(crate) fn delete_chunk_query<D: TableDao + PkDao>(
         .take()
 }
 
-pub(crate) fn update_open_chunk_query<U: UpdateDao>(
+pub(crate) fn update_open_chunk_query<U: Updatable>(
     dao: &U,
     chunk: &[impl SqlCondition<U::FilterBy>],
 ) -> UpdateStatement

@@ -452,7 +452,7 @@ pub(crate) fn fetch_lfrs_to_execute_query(at: &AtTime, limit: u64) -> SelectStat
 mod tests {
     use super::*;
     use crate::Queries;
-    use crate::test_utils::SeedEntry;
+    use crate::test_utils::{SeedEntry, force_transition};
     use sea_query::PostgresQueryBuilder;
     use td_common::datetime::Timestamp;
     use td_database::pool::TdPool;
@@ -579,17 +579,17 @@ mod tests {
         );
 
         let to_failed = path(
-            LogicalFunctionRunStatus::TRANSITIONS,
+            &LogicalFunctionRunStatus::transitions(),
             LogicalFunctionRunStatus::Scheduled,
             LogicalFunctionRunStatus::Failed,
         );
         for status in to_failed {
-            db.chunked()
-                .update(
-                    &LogicalFunctionRunStatusUpdateDB { status },
-                    std::slice::from_ref(&producer_lfr.id),
-                )
-                .await?;
+            force_transition(
+                &db,
+                &LogicalFunctionRunStatusUpdateDB { status },
+                &[&producer_lfr.id],
+            )
+            .await?;
         }
         let blocked = db
             .logical_runs()

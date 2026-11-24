@@ -7,25 +7,28 @@
 //! of turning the refusal into a Failed report.
 
 use crate::Services;
+use crate::execution::update_status::UpdateStatusRunError;
 use crate::execution::update_status::tests::{
     TestExecution, TestFunction, TestTransaction, test_status_update,
 };
-use crate::tests::fixtures::register;
+use crate::tests::fixtures::{dispatched_transformer, project_gate, register};
 use td_common::datetime::Timestamp;
 use td_common::execution_status::WorkerCallbackStatus;
 use td_common::status::ExitStatus;
+use td_database::access::Grant;
 use td_database::pool::TdPool;
 use td_error::{ApiError, TdError};
 use td_objects::dxo::callback::CallbackOutcome;
 use td_objects::dxo::callback::CallbackRequest;
 use td_objects::dxo::callback::ExecutionCallbackRequest;
 use td_objects::dxo::crudl::RequestContext;
+use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::physical_function_run::{FunctionRunParam, PhysicalFunctionRunDB};
 use td_objects::dxo::worker::{WorkerDB, WorkerParam};
 use td_objects::types::basic::{
     AccessTokenId, AtTime, CollectionName, ExecutionStatus, FunctionName, LogicalFunctionRunStatus,
-    PhysicalFunctionRunId, TableNameDto, TransactionStatus, UserId, WorkerId, WorkerStatus,
-    WorkerType,
+    PhysicalFunctionRunId, PhysicalFunctionRunStatus, TableNameDto, TransactionStatus, UserId,
+    WorkerId, WorkerStatus, WorkerType,
 };
 use td_queries::Queries;
 use td_queries::test_utils::SeedEntry;
@@ -248,5 +251,64 @@ async fn test_a_trigger_report_after_its_stop_is_stale(db: TdPool) -> Result<(),
             "a Running report on {status:?}"
         );
     }
+    Ok(())
+}
+
+/// A pod whose Running answer was lost reports it again: the attempt already
+/// runs, so the report is applied, not stale, and the pod goes on.
+#[td_test::test(db)]
+async fn test_running_reported_again_is_applied(db: TdPool) -> Result<(), TdError> {
+    let (_, attempt) = dispatched_transformer(&db, "c_running_twice", "f_running_twice").await?;
+    let [worker]: [WorkerDB; 1] =
+        <[_; 1]>::try_from(db.fetch_all::<WorkerDB>(&attempt.id).await?).expect("one worker");
+
+    let first = report_attempt(&db, &attempt.id, &worker.id, WorkerCallbackStatus::Running).await?;
+    let again = report_attempt(&db, &attempt.id, &worker.id, WorkerCallbackStatus::Running).await?;
+
+    assert_eq!(
+        [first, again],
+        [CallbackOutcome::Applied, CallbackOutcome::Applied]
+    );
+    let after: PhysicalFunctionRunDB = db.timeline().fetch_one(&attempt.id).await?;
+    assert_eq!(after.status, PhysicalFunctionRunStatus::Running);
+    let run: LogicalFunctionRunDB = db.fetch_one(&attempt.logical_function_run_id).await?;
+    assert_eq!(run.status, LogicalFunctionRunStatus::Running);
+    let worker: WorkerDB = db.fetch_one(&worker.id).await?;
+    assert_eq!(worker.status, WorkerStatus::Running);
+    Ok(())
+}
+
+/// A report for a run held while its attempt was in flight is refused whole:
+/// the attempt does not move without its run.
+#[td_test::test(db)]
+async fn test_a_report_for_a_held_run_is_refused(db: TdPool) -> Result<(), TdError> {
+    let (project, attempt) = dispatched_transformer(&db, "c_held_report", "f_held_report").await?;
+    let [worker]: [WorkerDB; 1] =
+        <[_; 1]>::try_from(db.fetch_all::<WorkerDB>(&attempt.id).await?).expect("one worker");
+    let run: LogicalFunctionRunDB = db.fetch_one(&attempt.logical_function_run_id).await?;
+    let (mut gate, _) = project_gate(&db, project).await?;
+    gate.get(Grant::asserted("the hold"))
+        .logical_runs()
+        .apply(
+            &LogicalFunctionRunStatus::HOLD,
+            &[(run.id.clone(), run.status)],
+        )
+        .await?;
+    gate.commit().await?;
+
+    let refused = report_attempt(&db, &attempt.id, &worker.id, WorkerCallbackStatus::Running).await;
+
+    let refusal = refused.expect_err("a report for a held run");
+    assert!(
+        matches!(
+            refusal.domain_err::<UpdateStatusRunError>(),
+            UpdateStatusRunError::UnexpectedFunctionRunStatusTransition(..)
+        ),
+        "{refusal:?}"
+    );
+    let after: PhysicalFunctionRunDB = db.timeline().fetch_one(&attempt.id).await?;
+    assert_eq!(after.status, PhysicalFunctionRunStatus::Dispatched);
+    let worker: WorkerDB = db.fetch_one(&worker.id).await?;
+    assert_eq!(worker.status, WorkerStatus::Requested);
     Ok(())
 }

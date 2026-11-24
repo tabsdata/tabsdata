@@ -16,3 +16,4 @@ pub(crate) mod status_rollup;
 pub mod table_data_versions;
 pub mod tags;
 pub mod topology;
+pub mod workers;

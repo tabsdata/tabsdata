@@ -8,7 +8,7 @@ use crate::dispatcher::workers::{
     lfr_ids_from_minted_dispatch, materialize_replay_dispatch, pfr_ids_from_dispatched_workers,
     put_worker_messages, start_cron_trigger_workers, start_function_runner_workers,
     start_stage_trigger_workers, stop_cron_trigger_workers, stop_stage_trigger_workers,
-    stop_worker_update,
+    stop_worker_command,
 };
 use crate::execution::cancellation::{cancel_runs, stop_function_workers};
 use crate::execution::release::release_unblocked;
@@ -31,10 +31,12 @@ use td_error::TdError;
 use td_execution::{Concerns, DispatcherConfig, ProjectWakes};
 use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::project::ProjectDB;
-use td_objects::dxo::worker::{WorkerDB, WorkerDBWithNames, WorkerUpdateDB};
+use td_objects::dxo::worker::{WorkerDB, WorkerDBWithNames};
 use td_objects::sql_condition::SqlCondition;
-use td_objects::types::basic::{AtTime, LogicalFunctionRunStatus, ProjectId, WorkerId, WorkerType};
-use td_queries::Queries;
+use td_objects::types::basic::{
+    AtTime, LogicalFunctionRunStatus, ProjectId, WorkerId, WorkerStatus, WorkerType,
+};
+use td_queries::{Queries, WorkerCommand};
 use td_storage::Storage;
 use tracing::{debug, error};
 
@@ -278,6 +280,7 @@ impl PassSteps<'_> {
         let ready = fetch_lfr_to_dispatch(conn, &at, self.config, &mut filled).await?;
         let dispatch = mint_function_runs_on_dispatch(conn, &ready, locked_at).await?;
         let mut stops = Vec::new();
+        let mut minted = dispatch.minted;
         if !dispatch.unmintable.is_empty() {
             let unmintable: Vec<LogicalFunctionRunDB> = dispatch
                 .unmintable
@@ -291,10 +294,16 @@ impl PassSteps<'_> {
                     parked.item.clone()
                 })
                 .collect();
-            stops = cancel_runs(conn, locked_at, &unmintable).await?.stops;
+            let cancelled = cancel_runs(conn, locked_at, &unmintable).await?;
+            minted.retain(|minted| {
+                cancelled
+                    .runs
+                    .iter()
+                    .all(|run| run.function_run_id != minted.lfr.id)
+            });
+            stops = cancelled.stops;
             stats::cancelled_unmintable(unmintable.len() as u64);
         }
-        let minted = dispatch.minted;
         let enriched = enrich_minted_dispatch(conn, &minted).await?;
         let workers = start_function_runner_workers(
             self.bridge.orchestrator(),
@@ -307,13 +316,13 @@ impl PassSteps<'_> {
         )
         .await?;
         conn.chunked().insert(&workers).await?;
-        let lfr_ids = lfr_ids_from_minted_dispatch(&minted)?;
-        conn.logical_runs()
-            .set_status(&lfr_ids, LogicalFunctionRunStatus::Requested)
-            .await?;
         // Requested -> Dispatched, so the replay readiness excludes these.
         let pfr_ids = pfr_ids_from_dispatched_workers(&workers)?;
         conn.physical_runs().dispatched(&pfr_ids, locked_at).await?;
+        let ready = lfr_ids_from_minted_dispatch(&minted)?;
+        conn.logical_runs()
+            .apply(&LogicalFunctionRunStatus::REQUEST, &ready)
+            .await?;
         trx.commit().await?;
 
         stop_function_workers(self.bridge, stops).await;
@@ -466,7 +475,9 @@ async fn trigger_workers(
     Ok(workers)
 }
 
-/// Flip the trigger workers' status: Requested, or their stop status.
+/// Moves the trigger workers, keyed on the status the tick read them in, to
+/// Requested, or to their stop's status. Their messages go out only once this
+/// commits, so a worker another unit moved meanwhile fails the whole tick.
 async fn update_worker_statuses(
     conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
     orchestrator: Orchestrator,
@@ -474,13 +485,14 @@ async fn update_worker_statuses(
     workers: &[WorkerDBWithNames],
     stopping: bool,
 ) -> Result<(), TdError> {
-    let worker_ids: Vec<WorkerId> = workers.iter().map(|x| x.id.clone()).collect();
-    let status_update: WorkerUpdateDB = if stopping {
-        stop_worker_update(orchestrator, at)?
+    let read: Vec<(WorkerId, WorkerStatus)> =
+        workers.iter().map(|w| (w.id.clone(), w.status)).collect();
+    let command = if stopping {
+        stop_worker_command(orchestrator, at)
     } else {
-        WorkerUpdateDB::requested()
+        WorkerCommand::Request
     };
-    conn.chunked().update(&status_update, &worker_ids).await?;
+    conn.workers().apply(command, &read).await?;
     Ok(())
 }
 
@@ -492,6 +504,7 @@ mod tests {
         create_collection, linked_connection,
     };
     use crate::dispatcher::test_wiring::{dispatch_services, sending_to};
+    use crate::tests::fixtures::{assert_queued_on_lock, project_gate};
     use http::Method;
     use std::collections::HashSet;
     use std::str::FromStr;
@@ -1419,6 +1432,44 @@ mod tests {
             Concerns::NONE,
             "an under-cap pass must leave nothing marked"
         );
+        Ok(())
+    }
+
+    /// Two ticks starting the same cron trigger serialize on the project's
+    /// lock: the first moves it to Requested; the second queues, then sees
+    /// it moved and sends no second start.
+    #[td_test::test(db)]
+    async fn test_a_tick_racing_another_tick_starts_a_trigger_once(
+        db: TdPool,
+    ) -> Result<(), TdError> {
+        let p = db.seed().test_project().await?;
+        let worker = seed_trigger_worker(
+            &db,
+            p.project_id,
+            "c_cron_race",
+            WorkerType::CronTrigger,
+            WorkerStatus::Scheduled,
+        )
+        .await?;
+
+        let (mut gate, _) = project_gate(&db, p.project_id).await?;
+        gate.get(Grant::asserted("the first tick"))
+            .workers()
+            .apply(
+                WorkerCommand::Request,
+                &[(worker.id.clone(), WorkerStatus::Scheduled)],
+            )
+            .await?;
+
+        let (context, sent) = kubernetes_dispatcher_context(&db);
+        let ticking = tokio::spawn(async move { context.tick().await });
+        assert_queued_on_lock(&p.project_id, "the second tick").await;
+        gate.commit().await?;
+        ticking.await.expect("the tick's task")?;
+
+        assert!(sent.messages().is_empty(), "the second tick sent a start");
+        let worker: WorkerDB = db.fetch_one(&worker.id).await?;
+        assert_eq!(worker.status, WorkerStatus::Requested);
         Ok(())
     }
 

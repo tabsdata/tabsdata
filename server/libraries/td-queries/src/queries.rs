@@ -31,6 +31,7 @@ use crate::daos::session::Sessions;
 use crate::daos::table_data_versions::TableDataVersions;
 use crate::daos::tags::Tags;
 use crate::daos::topology::Topology;
+use crate::daos::workers::Workers;
 use crate::generic::chunked::Chunked;
 use crate::generic::for_update::ForUpdate;
 use crate::generic::grain::{AllVersions, Current, Unversioned};
@@ -303,6 +304,10 @@ pub trait Queries: QueryExecutor {
 
     fn tags(self) -> Tags<Self> {
         Tags { executor: self }
+    }
+
+    fn workers(self) -> Workers<Self> {
+        Workers { executor: self }
     }
 }
 

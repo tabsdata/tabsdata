@@ -10,26 +10,16 @@ use std::time::Instant;
 
 use td_database::pool::TdPool;
 use td_error::TdError;
-use td_objects::dxo::logical::LogicalFunctionRunStatusUpdateDB;
-use td_objects::dxo::logical::{LogicalFunctionRunDB, LogicalFunctionRunInputInsertDB};
-use td_objects::dxo::physical_function_run::PhysicalFunctionRunUpdateDB;
+use td_objects::dxo::logical::{
+    LogicalFunctionRunDB, LogicalFunctionRunInputInsertDB, LogicalFunctionRunRecoveriesUpdateDB,
+};
 use td_objects::dxo::table::TableDB;
-use td_objects::types::basic::LogicalFunctionRunStatus;
-use td_objects::types::basic::PhysicalFunctionRunStatus;
+use td_objects::types::basic::RecoveryCount;
 use td_queries::Queries;
 use td_queries::test_utils::topology_write;
 
 use crate::default_write_cases::build_lfri;
 use crate::harness::{record, seed};
-
-pub(crate) fn done_update() -> PhysicalFunctionRunUpdateDB {
-    PhysicalFunctionRunUpdateDB {
-        dispatched_on: None,
-        started_on: None,
-        ended_on: None,
-        status: PhysicalFunctionRunStatus::Done,
-    }
-}
 
 #[td_test::test(db)]
 async fn load_chunked_fetch_all(db: TdPool) -> Result<(), TdError> {
@@ -65,29 +55,13 @@ async fn load_chunked_insert(db: TdPool) -> Result<(), TdError> {
 #[td_test::test(db)]
 async fn load_chunked_update(db: TdPool) -> Result<(), TdError> {
     let (h, profile, seeded) = seed(&db).await?;
-    let update = LogicalFunctionRunStatusUpdateDB {
-        status: LogicalFunctionRunStatus::Done,
+    let update = LogicalFunctionRunRecoveriesUpdateDB {
+        recoveries: RecoveryCount::try_from(1)?,
     };
     let t = Instant::now();
     let r = db.chunked().update(&update, &h.producer_lfrs).await?;
     record(
         "chunked::update",
-        profile,
-        t,
-        r.rows_affected() as usize,
-        seeded,
-    );
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn load_scd2_update_chunked(db: TdPool) -> Result<(), TdError> {
-    let (h, profile, seeded) = seed(&db).await?;
-    let update = done_update();
-    let t = Instant::now();
-    let r = db.scd2().chunked().update(&update, &h.fr_ids).await?;
-    record(
-        "scd2::update_chunked",
         profile,
         t,
         r.rows_affected() as usize,

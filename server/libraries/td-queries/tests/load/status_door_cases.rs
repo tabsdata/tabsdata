@@ -11,7 +11,6 @@ use td_common::execution_status::WorkerCallbackStatus;
 use td_database::access::Grant;
 use td_database::pool::TdPool;
 use td_error::TdError;
-use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
 use td_objects::dxo::worker::WorkerExecutionUpdate;
 use td_objects::types::basic::{AtTime, LogicalFunctionRunStatus};
 use td_queries::Queries;
@@ -20,15 +19,18 @@ use td_queries::test_utils::begin_locked;
 use crate::harness::{record, seed};
 
 #[td_test::test(db)]
-async fn load_lfr_set_status(db: TdPool) -> Result<(), TdError> {
+async fn load_lfr_apply(db: TdPool) -> Result<(), TdError> {
     let (h, profile, seeded) = seed(&db).await?;
     let mut trx = begin_locked(&db, h.project_id).await?;
     let conn = trx.get(Grant::asserted("load case"));
     let t = Instant::now();
     conn.logical_runs()
-        .set_status(&h.producer_lfrs[..1], LogicalFunctionRunStatus::Done)
+        .apply(
+            &LogicalFunctionRunStatus::COMMIT,
+            &[(h.producer_lfrs[0].clone(), LogicalFunctionRunStatus::Done)],
+        )
         .await?;
-    record("lfr::set_status", profile, t, 1, seeded);
+    record("lfr::apply", profile, t, 1, seeded);
     trx.commit().await?;
     Ok(())
 }
@@ -36,7 +38,7 @@ async fn load_lfr_set_status(db: TdPool) -> Result<(), TdError> {
 #[td_test::test(db)]
 async fn load_pfr_reported(db: TdPool) -> Result<(), TdError> {
     let (h, profile, seeded) = seed(&db).await?;
-    let physical_run: PhysicalFunctionRunDB = db.scd2().fetch_one(&h.producer_lfrs[0]).await?;
+    let physical_run = h.running_attempt(&db).await?;
     let update = WorkerExecutionUpdate {
         started_on: Some(AtTime::now().into()),
         ended_on: Some(AtTime::now().into()),

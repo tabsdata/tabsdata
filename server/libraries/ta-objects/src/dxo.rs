@@ -61,13 +61,16 @@ pub trait PkDao: Dao {
     const PK: Self::Iden;
 }
 
-/// Update capability: a partial SET list over a base table.
+/// The update payload over a base table, a partial SET list; not a
+/// capability. The query builders take it, the surfaces bound on
+/// [`UpdateDao`] or [`TransitionDao`], which say where the update may be
+/// issued from.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be updated",
     note = "declare `ops(update)`, or `ops(update(RowDao))` to filter by another DAO \
             over the same relation"
 )]
-pub trait UpdateDao: TableDao {
+pub trait Updatable: TableDao {
     /// The DAO the condition is written against, so a partial-column payload
     /// can filter on a column it does not carry. Asserted same-relation.
     type FilterBy: Dao<Db = Self::Db>;
@@ -75,6 +78,23 @@ pub trait UpdateDao: TableDao {
     /// Column and value pairs for the SET clause.
     fn update_values(&self) -> impl IntoIterator<Item = (Self::Iden, sea_query::Expr)>;
 }
+
+/// A plain update: the columns it sets are the whole story.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be updated here",
+    note = "declare `ops(update)`; an `ops(transition)` DAO changes a status, which \
+            only the status's door in `td-queries` writes"
+)]
+pub trait UpdateDao: Updatable {}
+
+/// A status change: written only through the door of its status's machine,
+/// which checks the event admits the status read and keys the write on it.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a status transition",
+    note = "a status door takes an `ops(transition(RowDao))` DAO; a plain update goes \
+            through the wordless `db.update(..)`"
+)]
+pub trait TransitionDao: Updatable {}
 
 /// Read capability. The shape is [`Dao`]'s; this says the DAO may be selected.
 #[diagnostic::on_unimplemented(

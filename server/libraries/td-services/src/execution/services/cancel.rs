@@ -127,12 +127,18 @@ mod tests {
         let mut trx = begin_locked(&db, p.project_id).await?;
         let at = trx.locked_at();
         let conn = trx.get(Grant::asserted("cancel test"));
-        for status in [
-            LogicalFunctionRunStatus::Requested,
-            LogicalFunctionRunStatus::Running,
+        for (event, from) in [
+            (
+                &LogicalFunctionRunStatus::REQUEST,
+                LogicalFunctionRunStatus::Scheduled,
+            ),
+            (
+                &LogicalFunctionRunStatus::START,
+                LogicalFunctionRunStatus::Requested,
+            ),
         ] {
             conn.logical_runs()
-                .set_status(&[lfrs[0].id.clone()], status)
+                .apply(event, &[(lfrs[0].id.clone(), from)])
                 .await?;
         }
         conn.physical_runs()
@@ -177,7 +183,10 @@ mod tests {
         let at = trx.locked_at();
         let conn = trx.get(Grant::asserted("cancel test"));
         conn.logical_runs()
-            .set_status(&[lfrs[0].id.clone()], LogicalFunctionRunStatus::Requested)
+            .apply(
+                &LogicalFunctionRunStatus::REQUEST,
+                &[(lfrs[0].id.clone(), LogicalFunctionRunStatus::Scheduled)],
+            )
             .await?;
         conn.physical_runs()
             .dispatched(std::slice::from_ref(&attempt.id), at)

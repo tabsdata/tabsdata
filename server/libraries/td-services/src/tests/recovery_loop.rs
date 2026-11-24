@@ -47,8 +47,8 @@ use td_objects::types::basic::{
     WorkerStatus, WorkerType,
 };
 use td_queries::Queries;
-use td_queries::test_utils::SeedEntry;
 use td_queries::test_utils::probes::wait_until_queued_on_lock;
+use td_queries::test_utils::{SeedEntry, force_scd2_transition, force_transition};
 
 const COLLECTION: &str = "c_recovery";
 const FUNCTION: &str = "f_recovery";
@@ -175,13 +175,14 @@ async fn started(
         ended_on: None,
         status: PhysicalFunctionRunStatus::Running,
     };
-    db.scd2().update(&update, &pfr.id).await?;
+    force_scd2_transition(db, &update, &[&pfr.id]).await?;
     let run = lfr(db, pfr).await?;
-    db.update(
+    force_transition(
+        db,
         &LogicalFunctionRunStatusUpdateDB {
             status: LogicalFunctionRunStatus::Running,
         },
-        &run.id,
+        &[&run.id],
     )
     .await?;
     Ok(())
@@ -602,9 +603,12 @@ async fn test_recovery_does_not_start_a_trigger_stopped_since_its_snapshot(
         .begin()
         .await?;
     let stopped = WorkerUpdateDB::stop_scheduled();
-    gate.get(Grant::asserted("rotation held open"))
-        .update(&stopped, &cron.id)
-        .await?;
+    force_transition(
+        gate.get(Grant::asserted("rotation held open")),
+        &stopped,
+        &[&cron.id],
+    )
+    .await?;
     let ticking = services.clone();
     let tick = tokio::spawn(async move { ticking.recovery(()).await });
     assert_recovery_waits_on(&p).await;

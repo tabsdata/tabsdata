@@ -15,7 +15,7 @@ use td_objects::dxo::function::{FunctionDB, FunctionRegister};
 use td_objects::dxo::logical::{
     LogicalFunctionRunInputInsertDB, LogicalFunctionRunInsertDB, LogicalTableDataVersionInsertDB,
 };
-use td_objects::dxo::physical_function_run::PhysicalFunctionRunInsertDB;
+use td_objects::dxo::physical_function_run::{PhysicalFunctionRunDB, PhysicalFunctionRunInsertDB};
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionInsertDB;
 use td_objects::dxo::project::ProjectDB;
 use td_objects::dxo::table::TableDB;
@@ -212,6 +212,35 @@ pub struct ChainHandle {
     pub project_id: ProjectId,
     pub before_time: TriggeredOn,
     pub at: AtTime,
+}
+
+impl ChainHandle {
+    /// A fresh run of the producer function whose attempt runs, in its own
+    /// execution like every seeded unit, for timing a report that moves it.
+    pub async fn running_attempt(&self, db: &TdPool) -> Result<PhysicalFunctionRunDB, TdError> {
+        let scoped = db.scoped(self.project_id);
+        let collection: CollectionDB = scoped.scd2().fetch_one(&self.collection_id).await?;
+        let function: FunctionDB = scoped
+            .timeline()
+            .fetch_one(&self.producer_function_version_id)
+            .await?;
+        let execution = scoped.seed().execution(&function).await?;
+        let transaction = scoped
+            .seed()
+            .transaction(&execution, &TransactionKey::try_from("ANY")?)
+            .await?;
+        scoped
+            .seed()
+            .physical_function_run_with_attempt(
+                &collection,
+                &function,
+                &execution,
+                &transaction,
+                &LogicalFunctionRunStatus::Running,
+                &PhysicalFunctionRunStatus::Running,
+            )
+            .await
+    }
 }
 
 /// Ids captured from one seeded function run.

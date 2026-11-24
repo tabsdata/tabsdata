@@ -7,6 +7,8 @@
 
 use crate::Services;
 use crate::dispatcher::test_wiring::dispatch_services;
+use crate::test_flow::post_callback;
+use crate::tests::fixtures::register;
 use sqlx::PgConnection;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -14,6 +16,7 @@ use ta_services::service::Ctx;
 use td_bridge::messaging::memory::InMemoryOrchestratorMessageQueue;
 use td_bridge::test::TestBridgeProvider;
 use td_bridge::{BridgeProviderHandle, Orchestrator};
+use td_common::execution_status::WorkerCallbackStatus;
 use td_database::access::Grant;
 use td_database::pool::TdPool;
 use td_database::pool::scoped::ScopedExt as _;
@@ -24,13 +27,15 @@ use td_objects::dxo::collection::CollectionParam;
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::execution::{ExecutionRequest, ExecutionResponse};
 use td_objects::dxo::function::{FunctionParam, FunctionRegister};
-use td_objects::dxo::logical::LogicalFunctionRunDB;
+use td_objects::dxo::logical::{FunctionRunDBWithNames, LogicalFunctionRunDB};
 use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
+use td_objects::dxo::worker::WorkerDB;
 use td_objects::types::basic::{
     AccessTokenId, CollectionIdName, CollectionName, FunctionIdName, FunctionOnly,
     LogicalFunctionRunStatus, OverrideDisabledTrigger, PhysicalFunctionRunStatus, ProjectId,
     SkipIfRunning, TableNameDto, UserId,
 };
+use td_objects::types::composed::{TableDependencyDto, TableTriggerDto};
 use td_queries::Queries;
 use td_queries::test_utils::{SeedEntry, begin_locked};
 
@@ -163,5 +168,87 @@ async fn test_an_unmintable_run_is_cancelled_and_the_rest_dispatch(
         bad_attempts.is_empty(),
         "the cancelled run never got an attempt"
     );
+    Ok(())
+}
+
+/// A run that cannot be minted cancels its transaction, a sibling the same
+/// tick minted included: the sibling is not dispatched, and the tick goes on.
+#[td_test::test(db)]
+async fn test_an_unmintable_run_cancels_the_sibling_minted_with_it(
+    db: TdPool,
+) -> Result<(), TdError> {
+    let p = db.seed().test_project().await?;
+    let project = p.project_id;
+    let collection = db
+        .scoped(project)
+        .seed()
+        .collection(&CollectionName::try_from(COLLECTION)?, &UserId::admin())
+        .await?;
+    let parent = db
+        .scoped(project)
+        .seed()
+        .function(&collection, &register("f_root", None))
+        .await?;
+    for child in ["f_bad", "f_good"] {
+        let child = FunctionRegister {
+            triggers: Some(vec![TableTriggerDto::try_from("f_root_t0")?]),
+            dependencies: Some(vec![TableDependencyDto::try_from("f_root_t0")?]),
+            ..register(child, None)
+        };
+        db.scoped(project)
+            .seed()
+            .child_function(&collection, &child, &parent.function_id)
+            .await?;
+    }
+    let request = context()
+        .create(
+            params("f_root")?,
+            ExecutionRequest {
+                name: None,
+                function_only: FunctionOnly::FALSE,
+                override_disabled_trigger: OverrideDisabledTrigger::default(),
+                skip_if_running: SkipIfRunning::default(),
+                external_uid: None,
+            },
+        )
+        .in_project(project);
+    let execution = dispatch_services(&db).execute_function(request).await?.data;
+    kubernetes(&db).tick().await?;
+    let attempts: Vec<PhysicalFunctionRunDB> = db.timeline().fetch_all(&execution.id).await?;
+    let [root] = <[_; 1]>::try_from(attempts).expect("the root's attempt");
+    let [worker]: [WorkerDB; 1] =
+        <[_; 1]>::try_from(db.fetch_all::<WorkerDB>(&root.id).await?).expect("one worker");
+    post_callback(&db, &root.id, &worker.id, WorkerCallbackStatus::Running).await?;
+    post_callback(&db, &root.id, &worker.id, WorkerCallbackStatus::Done).await?;
+
+    let runs: Vec<FunctionRunDBWithNames> = db.fetch_all(&execution.id).await?;
+    let bad = runs
+        .iter()
+        .find(|run| run.name.to_string() == "f_bad")
+        .expect("the bad run");
+    let mut trx = begin_locked(&db, project).await?;
+    let conn: &mut PgConnection = trx.get(Grant::asserted("unmintable test"));
+    sqlx::query(generated(
+        "DELETE FROM logical_table_data_versions WHERE producer_logical_function_run_id = $1"
+            .to_string(),
+    ))
+    .bind(&bad.base.id)
+    .execute(&mut *conn)
+    .await
+    .map_err(td_database::access::ServiceDbError::CannotCommitTransaction)?;
+    trx.commit().await?;
+
+    kubernetes(&db).tick().await?;
+
+    let runs: Vec<LogicalFunctionRunDB> = db.fetch_all(&execution.id).await?;
+    assert_eq!(runs.len(), 3);
+    for run in &runs {
+        assert_eq!(run.status, LogicalFunctionRunStatus::Canceled, "{}", run.id);
+    }
+    let dispatched: Vec<PhysicalFunctionRunDB> = db
+        .timeline()
+        .fetch_all(and!(&execution.id, PhysicalFunctionRunStatus::Dispatched))
+        .await?;
+    assert!(dispatched.is_empty(), "a cancelled run was dispatched");
     Ok(())
 }

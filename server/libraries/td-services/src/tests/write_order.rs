@@ -2,8 +2,9 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-//! Units write a run's worker, then its attempt, then the run itself, so two
-//! units on one run never wait on each other's rows in a cycle. Each test
+//! Units write a run's attempt, then its worker, then the run itself, so two
+//! units on one run never wait on each other's rows in a cycle: the attempt
+//! is the arbiter, and nothing else of the run moves until it did. Each test
 //! holds the row a unit writes first and checks, once the unit waits on it,
 //! that it has not locked a row it should write later.
 
@@ -57,7 +58,7 @@ fn running() -> Result<Vec<TestExecution>, TdError> {
 }
 
 #[td_test::test(db)]
-async fn test_a_cancel_writes_the_worker_before_the_attempt(db: TdPool) -> Result<(), TdError> {
+async fn test_a_cancel_writes_the_attempt_before_the_worker(db: TdPool) -> Result<(), TdError> {
     let p = db.seed().test_project().await?;
     let test_executions = running()?;
     run_status_scenario(
@@ -72,9 +73,13 @@ async fn test_a_cancel_writes_the_worker_before_the_attempt(db: TdPool) -> Resul
             let worker = w[function].id.clone();
             async move {
                 let mut gate = gate(&db).await?;
-                lock_row_nowait(gate.get(Grant::asserted("worker held")), "workers", &worker)
-                    .await
-                    .expect("lock worker");
+                lock_row_nowait(
+                    gate.get(Grant::asserted("attempt held")),
+                    "physical_function_runs",
+                    &attempt,
+                )
+                .await
+                .expect("lock attempt");
 
                 let services = Services::with_defaults(db.clone());
                 let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
@@ -88,12 +93,12 @@ async fn test_a_cancel_writes_the_worker_before_the_attempt(db: TdPool) -> Resul
                         .wait_until_blocking(1, BLOCKED_WITHIN)
                         .await
                         .expect("blocking probe"),
-                    "the cancel never waited on the worker"
+                    "the cancel never waited on the attempt"
                 );
                 let probe = lock_row_nowait(
-                    gate.get(Grant::asserted("attempt probe")),
-                    "physical_function_runs",
-                    &attempt,
+                    gate.get(Grant::asserted("worker probe")),
+                    "workers",
+                    &worker,
                 )
                 .await;
                 drop(gate);
@@ -101,7 +106,7 @@ async fn test_a_cancel_writes_the_worker_before_the_attempt(db: TdPool) -> Resul
 
                 assert!(
                     probe.is_ok(),
-                    "the cancel locked the attempt before the worker: {probe:?}"
+                    "the cancel locked the worker before the attempt: {probe:?}"
                 );
                 let ended: PhysicalFunctionRunDB = db.timeline().fetch_one(&attempt).await?;
                 assert_eq!(ended.status, PhysicalFunctionRunStatus::Failed);

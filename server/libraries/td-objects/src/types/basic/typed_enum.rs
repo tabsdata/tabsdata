@@ -121,7 +121,7 @@ pub enum ExecutionStatus {
 }
 
 /// Represents the state of a function run. The status changes it may make
-/// are [`Self::TRANSITIONS`]; the database refuses any other.
+/// are those of [`Self::EVENTS`], enforced by the `td-queries` status doors.
 #[derive(
     TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Ord, PartialOrd, Hash, Copy,
 )]
@@ -151,60 +151,13 @@ pub enum LogicalFunctionRunStatus {
 }
 
 impl LogicalFunctionRunStatus {
-    /// Every status change a run may make. Canceled and Yanked have no way
-    /// out, and Committed only to Yanked.
-    pub const TRANSITIONS: &'static [(Self, Self)] = &[
-        (Self::Scheduled, Self::Requested),
-        (Self::Scheduled, Self::OnHold),
-        (Self::Scheduled, Self::ReScheduled),
-        (Self::Scheduled, Self::Canceled),
-        (Self::Requested, Self::Scheduled),
-        (Self::Requested, Self::Running),
-        (Self::Requested, Self::Error),
-        (Self::Requested, Self::Failed),
-        (Self::Requested, Self::OnHold),
-        (Self::Requested, Self::ReScheduled),
-        (Self::Requested, Self::Canceled),
-        (Self::ReScheduled, Self::Requested),
-        (Self::ReScheduled, Self::OnHold),
-        (Self::ReScheduled, Self::Canceled),
-        (Self::Running, Self::Done),
-        (Self::Running, Self::Error),
-        (Self::Running, Self::Failed),
-        (Self::Running, Self::OnHold),
-        (Self::Running, Self::ReScheduled),
-        (Self::Running, Self::Canceled),
-        (Self::Done, Self::Committed),
-        (Self::Done, Self::OnHold),
-        (Self::Done, Self::ReScheduled),
-        (Self::Done, Self::Canceled),
-        (Self::Committed, Self::Yanked),
-        (Self::Error, Self::OnHold),
-        (Self::Error, Self::ReScheduled),
-        (Self::Error, Self::Canceled),
-        (Self::Failed, Self::Done),
-        (Self::Failed, Self::OnHold),
-        (Self::Failed, Self::ReScheduled),
-        (Self::Failed, Self::Canceled),
-        (Self::OnHold, Self::ReScheduled),
-        (Self::OnHold, Self::Canceled),
-    ];
-
-    /// Whether a run may be written from `self` to `to`. Writing the status a
-    /// run already has is always allowed.
-    pub fn can_move_to(&self, to: &Self) -> bool {
-        self == to || Self::TRANSITIONS.contains(&(*self, *to))
-    }
-
     /// Statuses that imply `ended_on IS NOT NULL` on the bound PFR —
     /// the set `/metrics` aggregates over. `IN_FLIGHT` is the
     /// complement, the set `/inflight` returns.
     ///
-    /// Note: "ended" is not the same as state-machine terminal. Per the
-    /// transition diagram, `Done` can move to `Committed`/`Canceled`,
-    /// `Error` back to `Running`, `Failed` to `ReScheduled` — so only
-    /// `Committed`/`Canceled`/`Yanked` are truly no-transitions-out
-    /// terminals.
+    /// Note: "ended" is not the same as state-machine terminal: `Done` can
+    /// still commit or be cancelled, and `Failed` and `Error` rescheduled, so
+    /// only `Committed`/`Canceled`/`Yanked` have no way out.
     pub const ENDED: &'static [LogicalFunctionRunStatus] = &[
         LogicalFunctionRunStatus::Committed,
         LogicalFunctionRunStatus::Done,
@@ -268,8 +221,8 @@ impl TryFrom<WorkerCallbackStatus> for LogicalFunctionRunStatus {
 
 /// Per-attempt status on `physical_function_runs`. Independent of
 /// [`LogicalFunctionRunStatus`] (LFR/LTDV-canonical, sticky-Committed). The
-/// status changes it may make are [`Self::TRANSITIONS`]; the database refuses
-/// any other.
+/// status changes it may make are those of [`Self::EVENTS`], enforced by the
+/// `td-queries` status doors.
 #[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq, Hash, Copy)]
 pub enum PhysicalFunctionRunStatus {
     #[typed_enum(rename = "RR")]
@@ -322,23 +275,6 @@ pub enum FactSide {
 }
 
 impl PhysicalFunctionRunStatus {
-    /// Every status change an attempt may make. Done, Error and Failed have no
-    /// way out.
-    pub const TRANSITIONS: &'static [(Self, Self)] = &[
-        (Self::Requested, Self::Dispatched),
-        (Self::Requested, Self::Failed),
-        (Self::Dispatched, Self::Running),
-        (Self::Dispatched, Self::Failed),
-        (Self::Running, Self::Done),
-        (Self::Running, Self::Failed),
-    ];
-
-    /// Whether an attempt may be written from `self` to `to`. Writing the
-    /// status an attempt already has is always allowed.
-    pub fn can_move_to(&self, to: &Self) -> bool {
-        self == to || Self::TRANSITIONS.contains(&(*self, *to))
-    }
-
     /// Statuses where the attempt has finished and `ended_on` plus the
     /// bucket columns are populated.
     pub const ENDED: &'static [PhysicalFunctionRunStatus] = &[
@@ -720,75 +656,6 @@ pub enum WorkerStatus {
     Failed,
     #[typed_enum(rename = "X")]
     Canceled,
-}
-
-impl WorkerStatus {
-    const FUNCTION_RUNNER: &'static [(Self, Self)] = &[
-        (Self::Requested, Self::Running),
-        (Self::Requested, Self::Failed),
-        (Self::Running, Self::Done),
-        (Self::Running, Self::Failed),
-    ];
-
-    const CRON_TRIGGER: &'static [(Self, Self)] = &[
-        (Self::Scheduled, Self::Requested),
-        (Self::Requested, Self::Running),
-        (Self::Requested, Self::Failed),
-        (Self::Running, Self::Done),
-        (Self::Running, Self::Failed),
-        (Self::Done, Self::Running),
-        (Self::Done, Self::Failed),
-        (Self::Failed, Self::Running),
-        (Self::Failed, Self::Done),
-        (Self::Scheduled, Self::Stopped),
-        (Self::Scheduled, Self::StopScheduled),
-        (Self::Requested, Self::StopScheduled),
-        (Self::Running, Self::StopScheduled),
-        (Self::Done, Self::StopScheduled),
-        (Self::Failed, Self::StopScheduled),
-        (Self::StopScheduled, Self::StopRequested),
-        (Self::StopScheduled, Self::Stopped),
-        (Self::StopRequested, Self::Stopped),
-    ];
-
-    const STAGE_TRIGGER: &'static [(Self, Self)] = &[
-        (Self::Scheduled, Self::Requested),
-        (Self::Requested, Self::Running),
-        (Self::Requested, Self::Failed),
-        (Self::Running, Self::Done),
-        (Self::Running, Self::Failed),
-        (Self::Done, Self::Failed),
-        (Self::Failed, Self::Running),
-        (Self::Scheduled, Self::Stopped),
-        (Self::Scheduled, Self::StopScheduled),
-        (Self::Requested, Self::StopScheduled),
-        (Self::Running, Self::StopScheduled),
-        (Self::Done, Self::StopScheduled),
-        (Self::Failed, Self::StopScheduled),
-        (Self::StopScheduled, Self::StopRequested),
-        (Self::StopScheduled, Self::Stopped),
-        (Self::StopRequested, Self::Stopped),
-    ];
-
-    /// Every status change a worker of `worker_type` may make. A function
-    /// runner runs once. A trigger stops from any state its workload may still
-    /// exist in: a cron trigger parks at Done or Failed between fires, and a
-    /// stage trigger restarts from Failed once its retry is due, or stops. A
-    /// stage trigger that exits Done while it should run has failed. A trigger
-    /// never started has no workload, so it stops at once.
-    pub fn transitions(worker_type: &WorkerType) -> &'static [(Self, Self)] {
-        match worker_type {
-            WorkerType::FunctionRunner => Self::FUNCTION_RUNNER,
-            WorkerType::CronTrigger => Self::CRON_TRIGGER,
-            WorkerType::StageTrigger => Self::STAGE_TRIGGER,
-        }
-    }
-
-    /// Whether a worker of `worker_type` may be written from `self` to `to`.
-    /// Writing the status a worker already has is always allowed.
-    pub fn can_move_to(&self, worker_type: &WorkerType, to: &Self) -> bool {
-        self == to || Self::transitions(worker_type).contains(&(*self, *to))
-    }
 }
 
 impl From<WorkerCallbackStatus> for WorkerStatus {

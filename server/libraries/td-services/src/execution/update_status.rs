@@ -13,7 +13,7 @@ use td_database::access::{
     AccessMode, Holds, InProject, LockInstant, ProjectLock, SeesProjectRows,
 };
 use td_database::domain::{Apiserver, DomainConnection};
-use td_error::{ApiError, TdError, api_error, td_error};
+use td_error::{TdError, td_error};
 use td_objects::and;
 use td_objects::dxo::callback::CallbackRequest;
 use td_objects::dxo::logical::LogicalFunctionRunDB;
@@ -21,11 +21,11 @@ use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
 use td_objects::dxo::physical_table_data_version::{
     PhysicalTableDataVersionDBWithNames, PhysicalTableDataVersionUpdateDB,
 };
-use td_objects::dxo::worker::{WorkerDB, WorkerUpdateDB};
 use td_objects::dxo::worker_input::function::WrittenTable;
+use td_objects::machine::Event;
 use td_objects::types::basic::{
     ExecutionId, FunctionId, HasData, LogicalFunctionRunId, LogicalFunctionRunStatus,
-    PhysicalFunctionRunId, PhysicalFunctionRunStatus, SchemaChanged, WorkerId,
+    PhysicalFunctionRunId, PhysicalFunctionRunStatus, SchemaChanged,
 };
 use td_queries::Queries;
 
@@ -50,54 +50,22 @@ pub(crate) enum UpdateStatusRunError {
     ReplayCallbackAbsorbed(LogicalFunctionRunId, LogicalFunctionRunStatus) = 5,
 }
 
-#[instrument(
-    name = "worker.callback",
-    skip_all,
-    fields(worker_id = %*worker_id),
-    level = "debug",
-    err(Debug, level = "debug")
-)]
-pub async fn update_worker_status<M: Holds<ProjectLock>>(
-    conn: &mut DomainConnection<Apiserver, InProject, M>,
-    update: &WorkerUpdateDB,
-    worker_id: &WorkerId,
-) -> Result<bool, TdError> {
-    // A report the worker may not make from where it stands is late (a stop
-    // or an abandon got there first) and is dropped. Keyed on the status
-    // read, so a write landing in between drops it too.
-    let worker: WorkerDB = conn.fetch_one(worker_id).await?;
-    let from = worker.status;
-    if !from.can_move_to(&worker.worker_type, &update.status) {
-        debug!(%from, to = %update.status, "worker.callback: dropped a late report");
-        return Ok(false);
-    }
-    let applied = conn
-        .update(update, and!(worker_id, from))
-        .await?
-        .rows_affected()
-        > 0;
-    Ok(applied)
+/// The three attempt-driven outcomes that advance a logical run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunReport {
+    Start,
+    Finish,
+    Fail,
 }
 
-/// Moves the workers to `update.status`, each keyed on the status it was read
-/// in. A worker whose type does not allow that change from where it stands is
-/// left as it is. Returns how many moved.
-pub async fn move_workers<M: Holds<ProjectLock>>(
-    conn: &mut DomainConnection<Apiserver, InProject, M>,
-    workers: &[WorkerDB],
-    update: &WorkerUpdateDB,
-) -> Result<u64, TdError> {
-    let keys: Vec<_> = workers
-        .iter()
-        .filter(|w| {
-            w.status != update.status && w.status.can_move_to(&w.worker_type, &update.status)
-        })
-        .map(|w| and!(w.id.clone(), w.status))
-        .collect();
-    if keys.is_empty() {
-        return Ok(0);
+impl RunReport {
+    fn event(self) -> &'static Event<LogicalFunctionRunStatus> {
+        match self {
+            Self::Start => &LogicalFunctionRunStatus::START,
+            Self::Finish => &LogicalFunctionRunStatus::FINISH,
+            Self::Fail => &LogicalFunctionRunStatus::FAIL,
+        }
     }
-    Ok(conn.chunked().update(update, &keys).await?.rows_affected())
 }
 
 /// Recover of an LFR stuck in `Requested` re-dispatches it, but its
@@ -134,13 +102,13 @@ pub async fn abandon_requested_physical_runs(
         .chunked()
         .fetch_all::<PhysicalFunctionRunDB>(&execution_ids, ())
         .await?;
-    let abandoned: Vec<PhysicalFunctionRunId> = physical_function_runs
+    let abandoned: Vec<(PhysicalFunctionRunId, PhysicalFunctionRunStatus)> = physical_function_runs
         .iter()
         .filter(|pfr| {
-            PhysicalFunctionRunStatus::IN_FLIGHT.contains(&pfr.status)
+            PhysicalFunctionRunStatus::END.admits(&pfr.status)
                 && requested.contains(&(&pfr.execution_id, &pfr.function_id))
         })
-        .map(|pfr| pfr.id.clone())
+        .map(|pfr| (pfr.id.clone(), pfr.status))
         .collect();
     if abandoned.is_empty() {
         return Ok(Vec::new());
@@ -154,125 +122,42 @@ pub async fn abandon_requested_physical_runs(
     function_stops(conn, workers).await
 }
 
-/// `Absorb` is a legal no-op, `Skip` a silent one. `Refuse` fails the request
-/// for a caller driving the transition; the cascade downgrades it to a warning.
-enum Transition {
-    Apply,
-    Skip,
-    Absorb(UpdateStatusRunError),
-    Refuse(UpdateStatusRunError),
-}
-
-/// Arm order is load-bearing: the sticky-final arms come first, so a Committed
-/// LFR is never demoted by a later arm. `ReScheduled` is the target that has
-/// to precede them — recover names a whole plan or transaction, whose terminal
-/// runs are simply not part of the operation. Cancels never come here: they
-/// go through `cancel_runs`.
-fn transition(current: &LogicalFunctionRunDB, target: &LogicalFunctionRunStatus) -> Transition {
-    match (&current.status, target) {
-        (s, LogicalFunctionRunStatus::ReScheduled) if s.is_terminal() => Transition::Skip,
-
-        // Sticky-final terminals (Committed, Canceled). Worker callbacks
-        // for an in-flight replay attempt (Running, Done, Error, Failed)
-        // absorb — the replay attempt is the run's current version and
-        // carries its own outcome.
-        // Same-state transitions also absorb (idempotent). Any other
-        // target is an operator action and gets refused.
-        (
-            s @ (LogicalFunctionRunStatus::Committed | LogicalFunctionRunStatus::Canceled),
-            LogicalFunctionRunStatus::Running
-            | LogicalFunctionRunStatus::Done
-            | LogicalFunctionRunStatus::Error
-            | LogicalFunctionRunStatus::Failed,
-        ) => Transition::Absorb(UpdateStatusRunError::StickyFinalStatus(
-            current.id.clone(),
-            *s,
-        )),
-        (s @ LogicalFunctionRunStatus::Yanked, LogicalFunctionRunStatus::Yanked)
-        | (s @ LogicalFunctionRunStatus::Committed, LogicalFunctionRunStatus::Committed) => {
-            Transition::Absorb(UpdateStatusRunError::StickyFinalStatus(
-                current.id.clone(),
-                *s,
-            ))
-        }
-        (s, _) if s.is_terminal() => Transition::Refuse(UpdateStatusRunError::StickyFinalStatus(
-            current.id.clone(),
-            *s,
-        )),
-
-        // Non-sticky terminals (Failed, Done) under an in-flight replay
-        // attempt. Running / Error / Failed callbacks absorb (no
-        // downgrade). `Failed -> Done` is the user-visible "replay healed
-        // a failed run" promotion; `Done -> Done` is idempotent.
-        (
-            LogicalFunctionRunStatus::Failed | LogicalFunctionRunStatus::Done,
-            LogicalFunctionRunStatus::Running
-            | LogicalFunctionRunStatus::Error
-            | LogicalFunctionRunStatus::Failed,
-        )
-        | (LogicalFunctionRunStatus::Done, LogicalFunctionRunStatus::Done) => Transition::Absorb(
-            UpdateStatusRunError::ReplayCallbackAbsorbed(current.id.clone(), current.status),
-        ),
-        (LogicalFunctionRunStatus::Failed, LogicalFunctionRunStatus::Done) => Transition::Apply,
-
-        (LogicalFunctionRunStatus::Scheduled, LogicalFunctionRunStatus::Requested) => {
-            Transition::Apply
-        }
-        (LogicalFunctionRunStatus::ReScheduled, LogicalFunctionRunStatus::Requested) => {
-            Transition::Apply
-        }
-        (LogicalFunctionRunStatus::Requested, LogicalFunctionRunStatus::Running) => {
-            Transition::Apply
-        }
-        (LogicalFunctionRunStatus::Running, LogicalFunctionRunStatus::Done) => Transition::Apply,
-        (
-            LogicalFunctionRunStatus::Requested | LogicalFunctionRunStatus::Running,
-            LogicalFunctionRunStatus::Error,
-        ) => Transition::Apply,
-        (
-            LogicalFunctionRunStatus::Requested | LogicalFunctionRunStatus::Running,
-            LogicalFunctionRunStatus::Failed,
-        ) => Transition::Apply,
-
-        // Recover status: failed / on-hold runs, plus runs stuck in
-        // Requested (dispatched but the worker never spawned, so no
-        // callback will ever arrive — `abandon_requested_physical_runs`
-        // terminalizes the dead attempt). Otherwise just no-op.
-        (
-            LogicalFunctionRunStatus::Failed
-            | LogicalFunctionRunStatus::OnHold
-            | LogicalFunctionRunStatus::Requested,
-            LogicalFunctionRunStatus::ReScheduled,
-        ) => Transition::Apply,
-        (_, LogicalFunctionRunStatus::ReScheduled) => Transition::Skip,
-
-        (current, new) if current == new => Transition::Skip,
-
-        _ => Transition::Refuse(UpdateStatusRunError::UnexpectedFunctionRunStatusTransition(
-            current.id.clone(),
-            current.status,
-            *target,
-        )),
-    }
-}
-
-/// [`transition`] has no `OnHold` or `Yanked` arms — nothing *requests* those,
-/// they only arrive by propagation. A cascade respects stickiness instead.
-fn cascade_transition(
-    current: &LogicalFunctionRunDB,
-    target: &LogicalFunctionRunStatus,
-) -> Transition {
-    let status = current.status;
-    if status == *target {
-        return Transition::Skip;
-    }
-    if status.is_terminal() {
-        return Transition::Absorb(UpdateStatusRunError::StickyFinalStatus(
-            current.id.clone(),
+/// The runs a report moves: those in a status `event` admits. Of the rest, a
+/// finished run absorbs with a warning (its replay attempt produced the
+/// report), a run already there is a no-op, and any other status is refused.
+fn moved_by_report(
+    msgs: &mut ReqCtx,
+    runs: &[LogicalFunctionRunDB],
+    event: &Event<LogicalFunctionRunStatus>,
+) -> Result<Vec<(LogicalFunctionRunId, LogicalFunctionRunStatus)>, TdError> {
+    let mut moved = Vec::new();
+    for run in runs {
+        let status = run.status;
+        if event.admits(&status) {
+            moved.push((run.id.clone(), status));
+        } else if status.is_terminal() {
+            msgs.warning(Message::of(UpdateStatusRunError::StickyFinalStatus(
+                run.id.clone(),
+                status,
+            )));
+        } else if matches!(
             status,
-        ));
+            LogicalFunctionRunStatus::Failed | LogicalFunctionRunStatus::Done
+        ) {
+            msgs.warning(Message::of(UpdateStatusRunError::ReplayCallbackAbsorbed(
+                run.id.clone(),
+                status,
+            )));
+        } else if status != event.to {
+            return Err(UpdateStatusRunError::UnexpectedFunctionRunStatusTransition(
+                run.id.clone(),
+                status,
+                event.to,
+            )
+            .into());
+        }
     }
-    Transition::Apply
+    Ok(moved)
 }
 
 /// Rescheduling a run opens a new attempt, which the database refuses while
@@ -280,8 +165,9 @@ fn cascade_transition(
 /// runs keep their status.
 pub(crate) async fn without_attempt_in_flight(
     conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
-    lfr_ids: Vec<LogicalFunctionRunId>,
-) -> Result<Vec<LogicalFunctionRunId>, TdError> {
+    runs: Vec<(LogicalFunctionRunId, LogicalFunctionRunStatus)>,
+) -> Result<Vec<(LogicalFunctionRunId, LogicalFunctionRunStatus)>, TdError> {
+    let lfr_ids: Vec<LogicalFunctionRunId> = runs.iter().map(|(id, _)| id.clone()).collect();
     let current: Vec<PhysicalFunctionRunDB> = conn
         .scd2()
         .chunked()
@@ -298,30 +184,30 @@ pub(crate) async fn without_attempt_in_flight(
             "execution.update_status: runs with an attempt in flight are not rescheduled"
         );
     }
-    Ok(lfr_ids
+    Ok(runs
         .into_iter()
-        .filter(|id| !busy.contains(id))
+        .filter(|(id, _)| !busy.contains(id))
         .collect())
 }
 
-/// The `ids` a recover may reschedule. An OnHold run stays on hold while
+/// The `runs` a recover may reschedule. An OnHold run stays on hold while
 /// something holds it other than those runs or the `recovered` ones:
 /// rescheduling it would only wait on that failure. A run left on hold keeps
 /// holding what it holds, to a fixpoint.
 async fn recoverable(
     conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
-    runs: &[LogicalFunctionRunDB],
-    ids: Vec<LogicalFunctionRunId>,
+    all: &[LogicalFunctionRunDB],
+    runs: Vec<(LogicalFunctionRunId, LogicalFunctionRunStatus)>,
     recovered: &HashSet<LogicalFunctionRunId>,
-) -> Result<Vec<LogicalFunctionRunId>, TdError> {
-    let mut kept: HashSet<LogicalFunctionRunId> = ids.iter().cloned().collect();
-    let on_hold: Vec<LogicalFunctionRunId> = runs
+) -> Result<Vec<(LogicalFunctionRunId, LogicalFunctionRunStatus)>, TdError> {
+    let mut kept: HashSet<LogicalFunctionRunId> = runs.iter().map(|(id, _)| id.clone()).collect();
+    let on_hold: Vec<LogicalFunctionRunId> = all
         .iter()
         .filter(|lfr| lfr.status == LogicalFunctionRunStatus::OnHold && kept.contains(&lfr.id))
         .map(|lfr| lfr.id.clone())
         .collect();
     if on_hold.is_empty() {
-        return Ok(ids);
+        return Ok(runs);
     }
     let mut evaluator = HoldEvaluator::default();
     loop {
@@ -339,135 +225,182 @@ async fn recoverable(
             kept.remove(run);
         }
     }
-    if kept.len() < ids.len() {
+    if kept.len() < runs.len() {
         debug!(
-            held = ids.len() - kept.len(),
+            held = runs.len() - kept.len(),
             "execution.update_status: runs blocked by a failure outside the recover stay on hold"
         );
     }
-    Ok(ids.into_iter().filter(|id| kept.contains(id)).collect())
+    Ok(runs
+        .into_iter()
+        .filter(|(id, _)| kept.contains(id))
+        .collect())
 }
 
+/// Applies an attempt's report (or recovery's failure verdict) to `runs`,
+/// settling transactions and releasing readers on `Finish`, and holding
+/// downstream runs on `Fail`.
 #[instrument(
     name = "execution.update_status",
     skip_all,
-    fields(target_status = %status, input_count = logical_function_runs.len()),
+    fields(event = report.event().name, input_count = logical_function_runs.len()),
     level = "debug",
     err(Debug, level = "debug")
 )]
-pub async fn update_function_run_status(
+pub async fn apply_run_report(
     msgs: &mut ReqCtx,
     conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
-    logical_function_runs: &Vec<LogicalFunctionRunDB>,
-    status: LogicalFunctionRunStatus,
+    logical_function_runs: &[LogicalFunctionRunDB],
+    report: RunReport,
 ) -> Result<(), TdError> {
-    if status == LogicalFunctionRunStatus::Canceled {
-        return Err(api_error!(
-            ApiError::InternalError,
-            "runs are cancelled through cancel_runs, which ends whole transactions"
-        ));
-    }
-    let input_count = logical_function_runs.len();
-    let mut lfr_ids = Vec::new();
-    for current in logical_function_runs {
-        match transition(current, &status) {
-            Transition::Apply => lfr_ids.push(current.id.clone()),
-            Transition::Skip => {}
-            Transition::Absorb(reported) => msgs.warning(Message::of(reported)),
-            Transition::Refuse(refused) => return Err(refused.into()),
-        }
-    }
-
-    if status == LogicalFunctionRunStatus::ReScheduled {
-        lfr_ids = without_attempt_in_flight(conn, lfr_ids).await?;
-        lfr_ids = recoverable(conn, logical_function_runs, lfr_ids, &HashSet::new()).await?;
-    }
-
+    let event = report.event();
+    let moved = moved_by_report(msgs, logical_function_runs, event)?;
     debug!(
-        input_count = input_count,
-        actionable_count = lfr_ids.len(),
-        "execution.update_status: filtered transitions"
+        input_count = logical_function_runs.len(),
+        actionable_count = moved.len(),
+        "execution.update_status: runs the report moves"
     );
-
-    if lfr_ids.is_empty() {
+    if moved.is_empty() {
         debug!("execution.update_status: no-op (all filtered)");
         msgs.warning(Message::of(UpdateStatusRunError::NoOpStatusUpdate));
         return Ok(());
     }
 
-    conn.logical_runs().set_status(&lfr_ids, status).await?;
+    conn.logical_runs().apply(event, &moved).await?;
     debug!(
-        updated_count = lfr_ids.len(),
+        updated_count = moved.len(),
         "execution.update_status: updated LFR(s)"
     );
+    let lfr_ids: Vec<LogicalFunctionRunId> = moved.iter().map(|(id, _)| id.clone()).collect();
 
-    // Publish LFRs if needed, including downstream publishing.
-    if status == LogicalFunctionRunStatus::Done {
-        let updated_set: HashSet<&LogicalFunctionRunId> = lfr_ids.iter().collect();
-        let execution_ids: Vec<ExecutionId> = logical_function_runs
-            .iter()
-            .filter(|f| updated_set.contains(&f.id))
-            .map(|f| f.execution_id.clone())
-            .unique()
-            .collect();
-        commit_done_transactions(conn, &execution_ids).await?;
+    match report {
+        RunReport::Start => {}
+        RunReport::Finish => {
+            let updated_set: HashSet<&LogicalFunctionRunId> = lfr_ids.iter().collect();
+            let execution_ids: Vec<ExecutionId> = logical_function_runs
+                .iter()
+                .filter(|f| updated_set.contains(&f.id))
+                .map(|f| f.execution_id.clone())
+                .unique()
+                .collect();
+            commit_done_transactions(conn, &execution_ids).await?;
 
-        let healed = logical_function_runs
-            .iter()
-            .any(|f| f.status == LogicalFunctionRunStatus::Failed && updated_set.contains(&f.id));
-        if healed {
-            release_unblocked(conn).await?;
+            let healed = moved
+                .iter()
+                .any(|(_, from)| *from == LogicalFunctionRunStatus::Failed);
+            if healed {
+                release_unblocked(conn).await?;
+            }
+        }
+        RunReport::Fail => {
+            cascade_downstream(msgs, conn, &lfr_ids, &LogicalFunctionRunStatus::HOLD).await?;
         }
     }
-
-    let downstream_status = match status {
-        LogicalFunctionRunStatus::Yanked => Some(LogicalFunctionRunStatus::Yanked),
-        LogicalFunctionRunStatus::ReScheduled => Some(LogicalFunctionRunStatus::ReScheduled),
-        LogicalFunctionRunStatus::Failed => Some(LogicalFunctionRunStatus::OnHold),
-        _ => None,
-    };
-
-    if let Some(downstream_status) = downstream_status
-        && !lfr_ids.is_empty()
-    {
-        cascade_downstream_status(msgs, conn, &lfr_ids, &downstream_status).await?;
-    }
-    if status == LogicalFunctionRunStatus::ReScheduled {
-        release_unblocked(conn).await?;
-    }
-
     Ok(())
 }
 
-/// The cone crosses executions (`downstream_one_hop` has no `execution_id`
-/// bound), so it reaches rows the caller never named. A declined row warns
-/// rather than failing the request: the operator named the ancestor.
+/// Operator recover: reschedules failed, held, or stuck-requested runs and
+/// cascades `RESCHEDULE` downstream.
+pub async fn recover_runs(
+    msgs: &mut ReqCtx,
+    conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
+    logical_function_runs: &[LogicalFunctionRunDB],
+) -> Result<(), TdError> {
+    reschedule_runs(
+        msgs,
+        conn,
+        logical_function_runs,
+        &LogicalFunctionRunStatus::RECOVER,
+    )
+    .await
+}
+
+/// Automatic recovery: reschedules in-flight runs (`Requested` or `Running`)
+/// whose workload was lost and cascades `RESCHEDULE` downstream.
+pub async fn auto_recover_runs(
+    msgs: &mut ReqCtx,
+    conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
+    logical_function_runs: &[LogicalFunctionRunDB],
+) -> Result<(), TdError> {
+    reschedule_runs(
+        msgs,
+        conn,
+        logical_function_runs,
+        &LogicalFunctionRunStatus::AUTO_RECOVER,
+    )
+    .await
+}
+
 #[instrument(
-    name = "execution.cascade_status",
+    name = "execution.recover_runs",
     skip_all,
-    fields(cascade_status = %status, from_count = starting.len()),
+    fields(event = event.name, input_count = logical_function_runs.len()),
     level = "debug",
     err(Debug, level = "debug")
 )]
-async fn cascade_downstream_status(
+async fn reschedule_runs(
+    msgs: &mut ReqCtx,
+    conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
+    logical_function_runs: &[LogicalFunctionRunDB],
+    event: &'static Event<LogicalFunctionRunStatus>,
+) -> Result<(), TdError> {
+    let mut moved: Vec<_> = logical_function_runs
+        .iter()
+        .filter(|run| event.admits(&run.status))
+        .map(|run| (run.id.clone(), run.status))
+        .collect();
+    moved = without_attempt_in_flight(conn, moved).await?;
+    moved = recoverable(conn, logical_function_runs, moved, &HashSet::new()).await?;
+    debug!(
+        input_count = logical_function_runs.len(),
+        actionable_count = moved.len(),
+        "execution.recover_runs: runs to reschedule"
+    );
+    if moved.is_empty() {
+        debug!("execution.recover_runs: no-op (all filtered)");
+        msgs.warning(Message::of(UpdateStatusRunError::NoOpStatusUpdate));
+        return Ok(());
+    }
+    conn.logical_runs().apply(event, &moved).await?;
+    debug!(
+        updated_count = moved.len(),
+        "execution.recover_runs: rescheduled LFR(s)"
+    );
+    let lfr_ids: Vec<LogicalFunctionRunId> = moved.iter().map(|(id, _)| id.clone()).collect();
+    cascade_downstream(msgs, conn, &lfr_ids, &LogicalFunctionRunStatus::RESCHEDULE).await?;
+    release_unblocked(conn).await
+}
+
+/// The cone crosses executions (`downstream_one_hop` has no `execution_id`
+/// bound), so it reaches rows the caller never named. A run the event does
+/// not admit is left as it is, a finished one with a warning: the operator
+/// named the ancestor.
+#[instrument(
+    name = "execution.cascade_status",
+    skip_all,
+    fields(event = event.name, from_count = starting.len()),
+    level = "debug",
+    err(Debug, level = "debug")
+)]
+async fn cascade_downstream(
     msgs: &mut ReqCtx,
     conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
     starting: &[LogicalFunctionRunId],
-    status: &LogicalFunctionRunStatus,
+    event: &'static Event<LogicalFunctionRunStatus>,
 ) -> Result<(), TdError> {
-    cascade_over_data(msgs, conn, starting, status).await?;
-    if *status == LogicalFunctionRunStatus::OnHold {
+    cascade_over_data(msgs, conn, starting, event).await?;
+    if event.to == LogicalFunctionRunStatus::OnHold {
         hold_commit_waiters(msgs, conn).await?;
     }
     Ok(())
 }
 
-/// Sets `status` on the runs reading what `starting` wrote, transitively.
+/// Applies `event` to the runs reading what `starting` wrote, transitively.
 async fn cascade_over_data(
     msgs: &mut ReqCtx,
     conn: &mut DomainConnection<Apiserver, InProject, impl Holds<ProjectLock>>,
     starting: &[LogicalFunctionRunId],
-    status: &LogicalFunctionRunStatus,
+    event: &'static Event<LogicalFunctionRunStatus>,
 ) -> Result<(), TdError> {
     let downstream_ids = bfs_downstream_lfrs(&mut *conn, starting).await?;
     if downstream_ids.is_empty() {
@@ -480,15 +413,16 @@ async fn cascade_over_data(
 
     let mut to_update = Vec::new();
     for current in &downstream {
-        match cascade_transition(current, status) {
-            Transition::Apply => to_update.push(current.id.clone()),
-            Transition::Skip => {}
-            Transition::Absorb(reported) | Transition::Refuse(reported) => {
-                msgs.warning(Message::of(reported))
-            }
+        if event.admits(&current.status) {
+            to_update.push((current.id.clone(), current.status));
+        } else if current.status.is_terminal() {
+            msgs.warning(Message::of(UpdateStatusRunError::StickyFinalStatus(
+                current.id.clone(),
+                current.status,
+            )));
         }
     }
-    if *status == LogicalFunctionRunStatus::ReScheduled {
+    if event.to == LogicalFunctionRunStatus::ReScheduled {
         to_update = without_attempt_in_flight(conn, to_update).await?;
         let recovered: HashSet<LogicalFunctionRunId> = starting.iter().cloned().collect();
         to_update = recoverable(conn, &downstream, to_update, &recovered).await?;
@@ -496,9 +430,9 @@ async fn cascade_over_data(
     if to_update.is_empty() {
         return Ok(());
     }
-    conn.logical_runs().set_status(&to_update, *status).await?;
+    conn.logical_runs().apply(event, &to_update).await?;
     debug!(
-        cascade_status = %status,
+        event = event.name,
         cascade_count = to_update.len(),
         skipped_count = downstream.len() - to_update.len(),
         "execution.cascade_status: propagated to downstream LFR(s)"
@@ -525,14 +459,21 @@ async fn hold_commit_waiters(
     if held.is_empty() {
         return Ok(());
     }
+    let runs: Vec<_> = conn
+        .chunked()
+        .fetch_all::<LogicalFunctionRunDB>(&held, ())
+        .await?
+        .into_iter()
+        .map(|run| (run.id.clone(), run.status))
+        .collect();
     conn.logical_runs()
-        .set_status(&held, LogicalFunctionRunStatus::OnHold)
+        .apply(&LogicalFunctionRunStatus::HOLD, &runs)
         .await?;
     debug!(
         held_count = held.len(),
         "execution.cascade_status: held run(s) waiting for a stuck transaction to commit"
     );
-    cascade_over_data(msgs, conn, &held, &LogicalFunctionRunStatus::OnHold).await
+    cascade_over_data(msgs, conn, &held, &LogicalFunctionRunStatus::HOLD).await
 }
 
 /// BFS over the logic dependency graph from `starting`. Each iteration

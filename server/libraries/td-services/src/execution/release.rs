@@ -34,13 +34,18 @@ pub async fn release_unblocked(
         let blocked = evaluator.held(conn, &held, &HashSet::new()).await?;
         let (blocked, free): (Vec<LogicalFunctionRunId>, Vec<LogicalFunctionRunId>) =
             held.into_iter().partition(|run| blocked.contains_key(run));
+        let free: Vec<_> = free
+            .into_iter()
+            .map(|id| (id, LogicalFunctionRunStatus::OnHold))
+            .collect();
         let free = without_attempt_in_flight(conn, free).await?;
         if free.is_empty() {
             break;
         }
         conn.logical_runs()
-            .set_status(&free, LogicalFunctionRunStatus::ReScheduled)
+            .apply(&LogicalFunctionRunStatus::RELEASE, &free)
             .await?;
+        let free: Vec<LogicalFunctionRunId> = free.into_iter().map(|(id, _)| id).collect();
         debug!(
             released_count = free.len(),
             "execution.release: released on-hold LFR(s)"

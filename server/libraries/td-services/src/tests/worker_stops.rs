@@ -34,8 +34,8 @@ use td_objects::types::basic::{
 };
 use td_objects::types::composed::TableDependencyDto;
 use td_queries::Queries;
-use td_queries::test_utils::SeedEntry;
 use td_queries::test_utils::probes::wait_until_queued_on_lock;
+use td_queries::test_utils::{SeedEntry, force_transition};
 
 fn running_report() -> CallbackRequest {
     CallbackRequest {
@@ -353,8 +353,7 @@ async fn test_function_update_stops_a_trigger_the_tick_is_claiming(
         .await?;
     assert_eq!(claimed.len(), 1);
     let old_trigger = claimed[0].id.clone();
-    conn.update(&WorkerUpdateDB::requested(), &old_trigger)
-        .await?;
+    force_transition(conn, &WorkerUpdateDB::requested(), &[&old_trigger]).await?;
 
     let services = Services::with_defaults(db.clone());
     let update = admin()

@@ -95,8 +95,8 @@ pub async fn assert_no_concurrent_replay<S: SeesProjectRows, M: AccessMode>(
 ///   Done.
 /// - `Done` — same shape (idempotent self-transition allowed).
 /// - `Failed` — can be **promoted to `Done`** by a successful replay
-///   ("replay healed a failed run"); see the `Failed → Done` arm in
-///   `update_function_run_status`.
+///   ("replay healed a failed run"): the run's `FINISH` event admits
+///   `Failed`.
 #[instrument(
     name = "replay.assert_terminal",
     skip_all,

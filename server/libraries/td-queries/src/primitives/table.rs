@@ -11,7 +11,7 @@ use sea_query::{
 };
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
-use ta_objects::{Insertable, PkDao, SelectDao, TableDao, UpdateDao, UpsertDao};
+use ta_objects::{Insertable, PkDao, SelectDao, TableDao, Updatable, UpsertDao};
 use td_database::access::Guard;
 
 /// `FOR UPDATE OF <table> SKIP LOCKED`: a row another transaction is already
@@ -50,7 +50,7 @@ pub(crate) fn insert_or_ignore_query<D: UpsertDao>(dao: &D) -> Result<InsertStat
     Ok(query)
 }
 
-pub(crate) fn update_query<U: UpdateDao>(
+pub(crate) fn update_query<U: Updatable>(
     dao: &U,
     condition: impl SqlCondition<U::FilterBy>,
 ) -> Result<UpdateStatement, SqlError>

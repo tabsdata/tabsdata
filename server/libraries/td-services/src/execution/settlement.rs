@@ -28,8 +28,12 @@ pub async fn commit_done_transactions(
         if to_commit.is_empty() {
             return Ok(());
         }
+        let done: Vec<_> = to_commit
+            .iter()
+            .map(|id| (id.clone(), LogicalFunctionRunStatus::Done))
+            .collect();
         conn.logical_runs()
-            .set_status(&to_commit, LogicalFunctionRunStatus::Committed)
+            .apply(&LogicalFunctionRunStatus::COMMIT, &done)
             .await?;
         debug!(
             committed_count = to_commit.len(),

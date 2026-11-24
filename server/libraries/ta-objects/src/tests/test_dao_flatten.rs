@@ -8,7 +8,7 @@ mod tests {
     use tm_objects::{Typed, TypedOpenApi, TypedSerde, TypedSqlx};
 
     use crate::dxo::{
-        Dao, Insertable, Partitioned, PkDao, Scd2Dao, SelectDao, TimelineDao, UpdateDao, UpsertDao,
+        Dao, Insertable, Partitioned, PkDao, Scd2Dao, SelectDao, TimelineDao, Updatable, UpsertDao,
     };
     use crate::unique::AddressesOneRow;
     use sea_query::{Iden, Order};

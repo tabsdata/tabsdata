@@ -23,8 +23,8 @@ use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionInsert
 use td_objects::dxo::worker::WorkerInsertDB;
 use td_objects::dxo::worker_input::WorkerInput;
 use td_objects::types::basic::{
-    AtTime, Enabled, ExecutionId, LogicalFunctionRunId, PhysicalFunctionRunId, WorkerId,
-    WorkerStatus, WorkerType,
+    AtTime, Enabled, ExecutionId, LogicalFunctionRunId, LogicalFunctionRunStatus,
+    PhysicalFunctionRunId, WorkerId, WorkerStatus, WorkerType,
 };
 use td_queries::Queries;
 use td_storage::Storage;
@@ -200,10 +200,14 @@ pub async fn enrich_minted_dispatch<S: SeesProjectRows, M: AccessMode>(
     Ok(result)
 }
 
+/// The minted runs, each with the status it was claimed in.
 pub fn lfr_ids_from_minted_dispatch(
     minted: &[MintedDispatch],
-) -> Result<Vec<LogicalFunctionRunId>, TdError> {
-    Ok(minted.iter().map(|m| m.lfr.id.clone()).collect())
+) -> Result<Vec<(LogicalFunctionRunId, LogicalFunctionRunStatus)>, TdError> {
+    Ok(minted
+        .iter()
+        .map(|m| (m.lfr.id.clone(), m.lfr.status))
+        .collect())
 }
 
 /// The runs that got a worker, the only ones to flip `Requested → Dispatched`:

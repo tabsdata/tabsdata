@@ -30,7 +30,9 @@ use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::crudl::{RequestContext, UpdateRequest};
 use td_objects::dxo::execution::{ExecutionDB, ExecutionParam};
 use td_objects::dxo::function::{FunctionDB, FunctionRegister};
-use td_objects::dxo::logical::{LogicalFunctionRunDB, LogicalFunctionRunParam};
+use td_objects::dxo::logical::{
+    LogicalFunctionRunDB, LogicalFunctionRunParam, LogicalFunctionRunStatusUpdateDB,
+};
 use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
 use td_objects::dxo::physical_table_data_version::PhysicalTableDataVersionDB;
 use td_objects::dxo::table::TableDB;
@@ -43,7 +45,7 @@ use td_objects::types::basic::{
 };
 use td_objects::types::composed::TableDependencyDto;
 use td_queries::Queries;
-use td_queries::test_utils::SeedEntry;
+use td_queries::test_utils::{SeedEntry, force_transition};
 
 const SUBSCRIBERS: &[&str] = &["subscriber", "later"];
 
@@ -1639,10 +1641,14 @@ async fn stacked_behind_a_failure(db: &TdPool, plans: usize) -> Result<Measured,
     subscribers.push(next_subscriber);
 
     let (mut gate, _) = project_gate(db, project).await?;
-    gate.get(grant())
-        .logical_runs()
-        .set_status(from_ref(&failed.logical_function_run_id), ReScheduled)
-        .await?;
+    force_transition(
+        gate.get(grant()),
+        &LogicalFunctionRunStatusUpdateDB {
+            status: ReScheduled,
+        },
+        &[&failed.logical_function_run_id],
+    )
+    .await?;
     let release = STATEMENTS
         .scope(RefCell::default(), async {
             release_unblocked(gate.get(grant())).await?;

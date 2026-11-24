@@ -54,7 +54,7 @@ pub trait InsertableFrom<S: td_database::access::DbScope> {}
 )]
 pub trait WritableFrom<M: td_database::access::WriteMode> {}
 
-/// Const-comparable, so [`UpdateDao::FilterBy`](crate::dxo::UpdateDao) can be
+/// Const-comparable, so [`Updatable::FilterBy`](crate::dxo::Updatable) can be
 /// proven to address the same relation at compile time.
 pub const fn relations_match(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());

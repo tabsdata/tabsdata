@@ -180,8 +180,8 @@ The `#[ta_objects::Dao]` attribute macro (defined in `tm-objects`) generates:
    **`ProjectScoped`**, **`ReachableFrom`** and **`InsertableFrom`** the
    attribute and the field marks call for — and the **capabilities**
    `ops(...)` declares: **`SelectDao`**, **`InsertDao`** (or
-   **`Scd2OpenDao`** on an `scd2` relation), **`UpdateDao`**,
-   **`UpsertDao`**, **`DeleteDao`**, **`Scd2CloseDao`**.
+   **`Scd2OpenDao`** on an `scd2` relation), **`UpdateDao`** (or
+   **`TransitionDao`** for `ops(transition)`), **`UpsertDao`**, **`DeleteDao`**, **`Scd2CloseDao`**.
 4. **`HasColumn<T>`** per field — the compile-time column resolution behind
    [conditions](#conditions) — and the addressing impls, in every argument
    order: **`AddressesOneRow`** for the pk and, on an unversioned DAO, every
@@ -229,7 +229,9 @@ SelectDao     (ops(select))         — marker: decodes a row; requires FromRow
 Insertable    (ops(insert))         — insert_values(), over a TableDao; the payload, not a capability
 ├── InsertDao                       — the plain insert: db.insert(..)
 └── Scd2OpenDao                     — a new version: db.scd2().open(.., at); Insertable + Scd2Dao
-UpdateDao     (ops(update(RowDao))) — FilterBy, update_values(), over a TableDao
+Updatable     (ops(update(RowDao))) — FilterBy, update_values(), over a TableDao; the payload, not a capability
+├── UpdateDao                       — the plain update: db.update(..)
+└── TransitionDao                   — ops(transition(RowDao)): a status change, written only by its door
 DeleteDao     (ops(delete))         — marker, over an unversioned TableDao
 Scd2CloseDao  (ops(close))          — At: db.scd2().close(.., at), over an scd2 TableDao
 UpsertDao     (ops(upsert(A, B)))   — key_columns(), value_columns(); an unversioned Insertable
@@ -305,6 +307,13 @@ address the same relation, asserted at compile time against
 vocabulary for an UPDATE on the base table. The named DAO may be an SCD2
 row DAO: a payload still targets rows of the base table.
 
+`ops(transition(RowDao))` declares the same payload as a status change: it
+gets `TransitionDao` instead of `UpdateDao`, so `db.update(..)` refuses it
+and only the status's door writes it, through the crate-private
+`transition` of the chunked handle. Tests that need a run or worker in an
+arbitrary status use `test_utils::force_transition` /
+`force_scd2_transition`.
+
 ### `#[dao(...)]` Attribute Options
 
 An argument naming a **type** is written in the call form, `name(Type)`; only
@@ -317,6 +326,7 @@ a literal relation name uses `name = "..."`. Everything else is a bare flag.
 | `db(...)` | The `DbDomain` the relation lives in (default `Apiserver`) |
 | `ops(select, insert, delete)` | What the DAO may be the subject of. Required on a `table`, forbidden on a `view` |
 | `ops(update)` / `ops(update(RowDao))` | Update payload: the only op it may declare, its condition typed over the named DAO (default `Self`) |
+| `ops(transition(RowDao))` | A status-change payload: as `update(RowDao)`, but written only by a door in td-queries; exclusive with `update` |
 | `ops(upsert(A, B))` | An `insert` whose `ON CONFLICT` target is the named unique set; needs `insert` too |
 | `scd2` | `Scd2Dao` + `TimelineDao`; `delete` and `upsert` are rejected (a version is closed or superseded, never removed) |
 | `ops(close)` | `scd2` only: the row DAO `close(.., at)` ends intervals through |

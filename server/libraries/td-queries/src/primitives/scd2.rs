@@ -13,7 +13,7 @@ use sea_query::{
 use ta_objects::errors::SqlError;
 use ta_objects::sql_condition::SqlCondition;
 use ta_objects::{
-    PkDao, SameInner, Scd2Dao, Scd2OpenDao, SeaValue, TableDao, TimelineDao, TypedInner, UpdateDao,
+    PkDao, SameInner, Scd2Dao, Scd2OpenDao, SeaValue, TableDao, TimelineDao, TypedInner, Updatable,
 };
 use td_common::datetime::{IntervalEnd, Timestamp};
 use td_database::access::LockInstant;
@@ -120,27 +120,6 @@ pub(crate) fn open_query<D: Scd2OpenDao>(
     Ok(query)
 }
 
-/// A payload update of the matching open rows; closed versions stay as written.
-pub(crate) fn update_open_query<U: UpdateDao>(
-    dao: &U,
-    condition: impl SqlCondition<U::FilterBy>,
-) -> Result<UpdateStatement, SqlError>
-where
-    U::FilterBy: Scd2Dao,
-{
-    if condition.matches_all() {
-        return Err(SqlError::EmptyConditionRefused(
-            U::display_name().to_string(),
-        ));
-    }
-    Ok(Query::update()
-        .table(U::TABLE)
-        .values(dao.update_values())
-        .cond_where(condition.resolve())
-        .cond_where(open_interval_cond::<U::FilterBy>())
-        .take())
-}
-
 /// A pending version: the empty interval at its mint instant, outside the
 /// timeline until it settles.
 pub(crate) fn pending_cond<D: Scd2Dao>() -> Expr {
@@ -150,7 +129,7 @@ pub(crate) fn pending_cond<D: Scd2Dao>() -> Expr {
 /// A payload update of the matching versions that settles a pending one into
 /// the timeline at `at` (the trigger closes the open row it supersedes); an
 /// open one is updated in place.
-pub(crate) fn settle_query<U: UpdateDao>(
+pub(crate) fn settle_query<U: Updatable>(
     dao: &U,
     condition: impl SqlCondition<U::FilterBy>,
     at: LockInstant,
@@ -356,21 +335,6 @@ mod tests {
     }
 
     #[test]
-    fn test_update_open_query_reaches_open_rows_only() {
-        let id = TestPartition::try_from("p1").unwrap();
-        let update = TestScd2Update {
-            status: Some(TestVStatus::Active),
-        };
-        let sql = update_open_query(&update, &id)
-            .unwrap()
-            .to_string(PostgresQueryBuilder);
-        assert_eq!(
-            sql,
-            r#"UPDATE "test_scd2" SET "status" = 'A' WHERE "partition_id" = 'p1' AND "valid_to" = ('infinity'::timestamptz)"#
-        );
-    }
-
-    #[test]
     fn test_settle_query_opens_pending_and_updates_open_rows() {
         let id = TestPartition::try_from("p1").unwrap();
         let update = TestScd2Update {
@@ -383,15 +347,6 @@ mod tests {
             sql,
             r#"UPDATE "test_scd2" SET "status" = 'A', "valid_from" = (CASE WHEN ("valid_to" = "valid_from") THEN '1970-01-01 00:00:00.100000 +00:00' ELSE "valid_from" END) WHERE "partition_id" = 'p1' AND ("valid_to" = "valid_from" OR "valid_to" = ('infinity'::timestamptz))"#
         );
-    }
-
-    #[test]
-    fn test_update_open_query_refuses_match_all() {
-        let update = TestScd2Update { status: None };
-        assert!(matches!(
-            update_open_query(&update, ()),
-            Err(SqlError::EmptyConditionRefused(_))
-        ));
     }
 
     #[test]

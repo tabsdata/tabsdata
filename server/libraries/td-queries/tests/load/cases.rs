@@ -88,14 +88,9 @@ pub const LOAD_CASES: &[LoadCase] = &[
     },
     LoadCase {
         name: "default::update",
-        covers: &["Queries::update"],
+        // Workers::reported is a single-row status-keyed update with no roll-up.
+        covers: &["Queries::update", "Workers::reported"],
         family: Family::Default,
-        status: Status::Implemented,
-    },
-    LoadCase {
-        name: "scd2::update",
-        covers: &["Current::update"],
-        family: Family::Latest,
         status: Status::Implemented,
     },
     LoadCase {
@@ -400,8 +395,8 @@ pub const LOAD_CASES: &[LoadCase] = &[
         status: Status::Implemented,
     },
     LoadCase {
-        name: "lfr::set_status",
-        covers: &["LogicalRuns::set_status", "LogicalRuns::set_status_if"],
+        name: "lfr::apply",
+        covers: &["LogicalRuns::apply"],
         family: Family::Default,
         status: Status::Implemented,
     },
@@ -614,14 +609,9 @@ pub const LOAD_CASES: &[LoadCase] = &[
         status: Status::Implemented,
     },
     LoadCase {
-        name: "scd2::update_chunked",
-        covers: &["Current::chunked_update"],
-        family: Family::Latest,
-        status: Status::Implemented,
-    },
-    LoadCase {
         name: "chunked::update",
-        covers: &["Unversioned::chunked_update"],
+        // Workers::apply is a chunked status-keyed update with no roll-up.
+        covers: &["Unversioned::chunked_update", "Workers::apply"],
         family: Family::Chunked,
         status: Status::Implemented,
     },

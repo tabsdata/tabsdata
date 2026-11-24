@@ -21,6 +21,7 @@ use td_objects::dxo::physical_function_run::{PhysicalFunctionRunDB, PhysicalFunc
 use td_objects::dxo::worker::WorkerDB;
 use td_objects::types::basic::{AtTime, PhysicalFunctionRunStatus, ProjectId, WorkerStatus};
 use td_queries::Queries;
+use td_queries::test_utils::force_scd2_transition;
 
 const COLLECTION: &str = "c_race";
 const FUNCTION: &str = "f_race";
@@ -49,7 +50,7 @@ async fn started(db: &TdPool, attempt: &PhysicalFunctionRunDB) -> Result<AtTime,
         ended_on: None,
         status: PhysicalFunctionRunStatus::Running,
     };
-    db.scd2().update(&running, &attempt.id).await?;
+    force_scd2_transition(db, &running, &[&attempt.id]).await?;
     Ok(at)
 }
 

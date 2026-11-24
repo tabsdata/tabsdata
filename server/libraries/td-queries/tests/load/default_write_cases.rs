@@ -10,11 +10,11 @@ use std::time::Instant;
 use td_database::pool::TdPool;
 use td_error::TdError;
 use td_objects::dxo::execution::ExecutionDB;
-use td_objects::dxo::logical::{LogicalFunctionRunInputInsertDB, LogicalFunctionRunStatusUpdateDB};
-use td_objects::dxo::physical_function_run::PhysicalFunctionRunUpdateDB;
+use td_objects::dxo::logical::{
+    LogicalFunctionRunInputInsertDB, LogicalFunctionRunRecoveriesUpdateDB,
+};
 use td_objects::types::basic::{
-    DependencyPos, GateType, InputIdx, LogicalFunctionRunInputId, LogicalFunctionRunStatus,
-    PhysicalFunctionRunStatus, VersionPos,
+    DependencyPos, GateType, InputIdx, LogicalFunctionRunInputId, RecoveryCount, VersionPos,
 };
 use td_queries::Queries;
 
@@ -57,34 +57,13 @@ async fn load_default_insert(db: TdPool) -> Result<(), TdError> {
 #[td_test::test(db)]
 async fn load_default_update(db: TdPool) -> Result<(), TdError> {
     let (h, profile, seeded) = seed(&db).await?;
-    let update = LogicalFunctionRunStatusUpdateDB {
-        status: LogicalFunctionRunStatus::Done,
+    let update = LogicalFunctionRunRecoveriesUpdateDB {
+        recoveries: RecoveryCount::try_from(1)?,
     };
     let t = Instant::now();
     let r = db.update(&update, &h.producer_lfrs[0]).await?;
     record(
         "default::update",
-        profile,
-        t,
-        r.rows_affected() as usize,
-        seeded,
-    );
-    Ok(())
-}
-
-#[td_test::test(db)]
-async fn load_scd2_update(db: TdPool) -> Result<(), TdError> {
-    let (h, profile, seeded) = seed(&db).await?;
-    let update = PhysicalFunctionRunUpdateDB {
-        dispatched_on: None,
-        started_on: None,
-        ended_on: None,
-        status: PhysicalFunctionRunStatus::Done,
-    };
-    let t = Instant::now();
-    let r = db.scd2().update(&update, &h.fr_ids[0]).await?;
-    record(
-        "scd2::update",
         profile,
         t,
         r.rows_affected() as usize,

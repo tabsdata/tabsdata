@@ -3,6 +3,7 @@
 //
 
 use crate::Queries;
+use crate::test_utils::force_transition;
 use crate::test_utils::seed::Seeds;
 use ta_objects::and;
 use td_error::TdError;
@@ -24,10 +25,7 @@ use td_objects::types::basic::{
 ///
 /// LFR identity is unique per `(execution_id, function_id)`. A repeat call
 /// with the same pair reuses the existing LFR and aligns its status with the
-/// requested one, so the caller's intent isn't silently ignored. Aligning
-/// hits the sticky-terminals trigger when the existing LFR is sticky and the
-/// new `status` differs — the right failure mode for a test trying to
-/// violate the invariant.
+/// requested one, so the caller's intent isn't silently ignored.
 pub(crate) async fn seed_logical_function_run(
     mut executor: impl Seeds,
     collection: &CollectionDB,
@@ -43,7 +41,7 @@ pub(crate) async fn seed_logical_function_run(
         Some(existing) => {
             if &existing.status != status {
                 let update = LogicalFunctionRunStatusUpdateDB { status: *status };
-                (&mut executor).update(&update, &existing.id).await?;
+                force_transition(&mut executor, &update, &[&existing.id]).await?;
             }
             existing.base.id
         }

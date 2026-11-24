@@ -3,31 +3,27 @@
 //
 
 use crate::execution::cancellation::function_stops;
-use crate::execution::update_status::{
-    abandon_requested_physical_runs, move_workers, update_function_run_status, update_worker_status,
-};
+use crate::execution::update_status::{RunReport, apply_run_report, auto_recover_runs};
 use crate::recovery::attempt_cap::count_recoveries;
 use crate::recovery::{
-    RecoveryActions, fail_lfrs_from_actions, fail_recovered_attempts,
-    fail_running_lfrs_for_recover, failed_worker_ids, finalize_recovery_actions,
+    RecoveryActions, fail_lfrs_from_actions, fail_recovered_attempts, finalize_recovery_actions,
     recover_lfrs_from_actions,
 };
-use crate::worker::retry::after_failure;
+use crate::worker::retry::record_failure;
 use itertools::Itertools;
 use ta_services::ctx_service::ReqCtx;
 use td_common::execution_status::WorkerCallbackStatus;
 use td_database::access::{Holds, InProject, LockInstant, ProjectLock};
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::TdError;
-use td_objects::dxo::worker::{WorkerDB, WorkerDBWithNames, WorkerExecutionUpdate, WorkerUpdateDB};
-use td_objects::types::basic::LogicalFunctionRunStatus;
+use td_objects::dxo::worker::{WorkerDB, WorkerDBWithNames, WorkerExecutionUpdate};
 use td_objects::types::basic::{AtTime, WorkerId};
 use td_queries::Queries;
 use tracing::instrument;
 
 /// One short write transaction for the surviving function actions: finalize
 /// re-reads run state (a concurrently-terminalized attempt drops out — the
-/// callback wins), then worker rows → Failed, attempts → Failed, and the LFRs
+/// callback wins), then attempts → Failed with their workers, and the LFRs
 /// recover or fail. Returns the actions that survived, whose workloads the
 /// caller stops once it commits.
 #[instrument(
@@ -44,10 +40,6 @@ pub async fn apply_recovery_actions(
 ) -> Result<RecoveryActions, TdError> {
     let actions = finalize_recovery_actions(conn, actions).await?;
 
-    // Worker rows → Failed (informational record).
-    let worker_ids = failed_worker_ids(&actions)?;
-    let workers: Vec<WorkerDB> = conn.chunked().fetch_all(&worker_ids, ()).await?;
-    move_workers(conn, &workers, &WorkerUpdateDB::failed_at(at)).await?;
     let unobserved: Vec<WorkerId> = actions
         .fn_actions
         .iter()
@@ -56,31 +48,20 @@ pub async fn apply_recovery_actions(
         .unique()
         .collect();
     let unobserved: Vec<WorkerDBWithNames> = conn.chunked().fetch_all(&unobserved, ()).await?;
-    let mut worker_stops = function_stops(conn, unobserved).await?;
+    let worker_stops = function_stops(conn, unobserved).await?;
 
-    // Attempts → Failed; late callbacks drop at the in-flight filter.
+    // Attempts → Failed, then their workers; late callbacks find the attempt
+    // ended and drop.
     fail_recovered_attempts(conn, at, &actions).await?;
 
-    // Running LFRs with a recover verdict → Failed first; ReScheduled is only
-    // reachable from Failed/OnHold/Requested.
-    let running = fail_running_lfrs_for_recover(&actions)?;
-    update_function_run_status(msgs, conn, &running, LogicalFunctionRunStatus::Failed).await?;
-
-    // Requested and just-failed LFRs with a recover verdict → ReScheduled.
+    // Requested and Running LFRs with a recover verdict → ReScheduled.
     let to_recover = recover_lfrs_from_actions(&actions)?;
     count_recoveries(conn, &to_recover).await?;
-    worker_stops.extend(abandon_requested_physical_runs(conn, at, &to_recover).await?);
-    update_function_run_status(
-        msgs,
-        conn,
-        &to_recover,
-        LogicalFunctionRunStatus::ReScheduled,
-    )
-    .await?;
+    auto_recover_runs(msgs, conn, &to_recover).await?;
 
     // The rest → Failed, with the downstream on-hold cascade.
     let to_fail = fail_lfrs_from_actions(&actions)?;
-    update_function_run_status(msgs, conn, &to_fail, LogicalFunctionRunStatus::Failed).await?;
+    apply_run_report(msgs, conn, &to_fail, RunReport::Fail).await?;
 
     fail_exited_streams(conn, at, &actions.stage_exits).await?;
     let cron_recreates = still_as_read(conn, &actions.cron_recreates).await?;
@@ -121,20 +102,18 @@ async fn fail_exited_streams(
     at: LockInstant,
     exited: &[WorkerDBWithNames],
 ) -> Result<(), TdError> {
-    let failed = WorkerUpdateDB::failed_at(at);
+    let now = AtTime::from(at);
     let exit = WorkerExecutionUpdate {
         started_on: None,
-        ended_on: Some(AtTime::from(at).into()),
+        ended_on: Some(now.into()),
         status: WorkerCallbackStatus::Failed,
     };
     for worker in exited {
-        let id = &worker.id;
-        let current: WorkerDB = conn.fetch_one(id).await?;
-        if current.status != worker.status || !update_worker_status(conn, &failed, id).await? {
+        let current: WorkerDB = conn.fetch_one(&worker.id).await?;
+        if current.status != worker.status || !conn.workers().reported(&current, &exit).await? {
             continue;
         }
-        let retry = after_failure(&current.failures, &exit, &AtTime::from(at));
-        conn.update(&retry, id).await?;
+        record_failure(conn, &current, &exit, &now).await?;
     }
     Ok(())
 }

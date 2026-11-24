@@ -4,7 +4,7 @@
 
 use crate::dispatcher::stats;
 use crate::execution::update_status::{
-    update_function_run_status, update_table_data_version_status, update_worker_status,
+    RunReport, apply_run_report, update_table_data_version_status,
 };
 use ta_services::ctx_service::ReqCtx;
 use ta_services::factory::service_factory;
@@ -23,11 +23,9 @@ use td_objects::dxo::logical::LogicalFunctionRunDB;
 use td_objects::dxo::physical_function_run::FunctionRunParam;
 use td_objects::dxo::physical_function_run::PhysicalFunctionRunDB;
 use td_objects::dxo::worker::{
-    WorkerDB, WorkerDestinationWriteUpdateDB, WorkerExecutionUpdate, WorkerParam, WorkerUpdateDB,
+    WorkerDB, WorkerDestinationWriteUpdateDB, WorkerExecutionUpdate, WorkerParam,
 };
-use td_objects::types::basic::{
-    AtTime, DestinationWrite, LogicalFunctionRunStatus, PhysicalFunctionRunStatus, WorkerId,
-};
+use td_objects::types::basic::{AtTime, DestinationWrite, PhysicalFunctionRunStatus, WorkerId};
 use td_queries::Queries;
 use tracing::debug;
 
@@ -100,7 +98,7 @@ fn is_current(physical_run: &PhysicalFunctionRunDB) -> bool {
     physical_run.interval.valid_to.at().is_none()
 }
 
-/// A status report moves the worker, the attempt and the run; the second
+/// A status report moves the attempt, then its worker and its run; the second
 /// value says whether it did.
 async fn apply_report(
     recorded: &mut ReqCtx,
@@ -114,32 +112,40 @@ async fn apply_report(
     let reported = PhysicalFunctionRunStatus::try_from(update.status.clone())?;
     let current = is_current(physical_run);
     let from = physical_run.status;
-    if !current || !from.can_move_to(&reported) {
+    let admitted =
+        PhysicalFunctionRunStatus::reported(&reported).is_some_and(|event| event.accepts(&from));
+    if !current || !admitted {
         debug!(%from, to = %reported, current, "execution.callback: stale report");
         return Ok((CallbackOutcome::Stale, false));
     }
-    if !PhysicalFunctionRunStatus::IN_FLIGHT.contains(&from) {
+    if from.is_ended() {
         debug!(%from, "execution.callback: the attempt's end, reported again");
         return Ok((CallbackOutcome::Applied, false));
     }
 
+    // The attempt first: it is the arbiter of the run's progress, so a report
+    // another unit made late (a cancel, recovery, an earlier report) moves
+    // nothing, and the unit rolls back untouched.
+    if !conn.physical_runs().reported(physical_run, &update).await? {
+        debug!(%from, to = %reported, "execution.callback: the attempt moved first");
+        return Ok((CallbackOutcome::Stale, false));
+    }
+    let worker: WorkerDB = conn.fetch_one(worker_id).await?;
+    conn.workers().reported(&worker, &update).await?;
+    update_table_data_version_status(conn, &physical_run.id, report, at).await?;
+
     let lfr: LogicalFunctionRunDB = conn
         .fetch_one(&physical_run.logical_function_run_id)
         .await?;
-    // Worker, attempt, then run: the order every unit writes them in, so
-    // two units never wait on each other's rows in a cycle.
-    let worker_update: WorkerUpdateDB = WorkerUpdateDB::try_from(&update)?;
-    update_worker_status(conn, &worker_update, worker_id).await?;
-    update_table_data_version_status(conn, &physical_run.id, report, at).await?;
-    let ended = conn.physical_runs().reported(physical_run, &update).await?;
-
-    // Canonical flow-control status update on the LFR (sticky-Committed gate
-    // applies inside `update_function_run_status`).
-    let lfr_status = LogicalFunctionRunStatus::try_from(update.status.clone())?;
-    update_function_run_status(recorded, conn, &vec![lfr], lfr_status).await?;
+    let report = match reported {
+        PhysicalFunctionRunStatus::Running => RunReport::Start,
+        PhysicalFunctionRunStatus::Done => RunReport::Finish,
+        _ => RunReport::Fail,
+    };
+    apply_run_report(recorded, conn, std::slice::from_ref(&lfr), report).await?;
 
     // The attempt's facts read the run and versions written above.
-    if ended {
+    if reported.is_ended() {
         conn.physical_runs()
             .ended(std::slice::from_ref(&physical_run.id))
             .await?;

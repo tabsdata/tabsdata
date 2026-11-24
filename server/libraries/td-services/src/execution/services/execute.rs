@@ -129,6 +129,7 @@ pub(crate) mod tests {
     use td_objects::types::composed::{TableDependencyDto, TableTriggerDto};
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
+    use td_queries::test_utils::force_transition;
 
     // Projects are silos with no inter-collection checks: triggering across
     // collections within the same project is always allowed for a
@@ -735,7 +736,7 @@ pub(crate) mod tests {
         let update = LogicalFunctionRunStatusUpdateDB {
             status: LogicalFunctionRunStatus::Canceled,
         };
-        db.scoped(p).update(&update, &middle_lfr.id).await?;
+        force_transition(&db.scoped(p), &update, &[&middle_lfr.id]).await?;
 
         let drifted = read_service.execution_read(read_request()).await?.data;
         assert_eq!(idxs(dep_edge(&drifted, 0)), vec![0, 1, 2]);

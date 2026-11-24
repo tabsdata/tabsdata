@@ -8,8 +8,14 @@
 
 use chrono::{DateTime, Duration, Utc};
 use td_common::datetime::Timestamp;
-use td_objects::dxo::worker::{WorkerExecutionUpdate, WorkerRetryUpdateDB};
+use td_database::access::{Holds, InProject, ProjectLock};
+use td_database::domain::{Apiserver, DomainConnection};
+use td_error::TdError;
+use td_objects::and;
+use td_objects::dxo::worker::{WorkerDB, WorkerExecutionUpdate, WorkerRetryUpdateDB};
+use td_objects::errors::SqlError;
 use td_objects::types::basic::{AtTime, Retry, WorkerFailures};
+use td_queries::Queries;
 
 const FIRST_RETRY: Duration = Duration::minutes(1);
 const LAST_RETRY: Duration = Duration::minutes(30);
@@ -35,6 +41,23 @@ pub(crate) fn after_failure(
         failures: WorkerFailures::try_from(failures).unwrap_or_default(),
         retry_at: Retry::from(AtTime::from(Timestamp::from(ended + backoff))),
     }
+}
+
+/// Records a stage trigger's failure count and next retry time, keyed on the
+/// failure count read so two concurrent failures never count once.
+pub(crate) async fn record_failure<M: Holds<ProjectLock>>(
+    conn: &mut DomainConnection<Apiserver, InProject, M>,
+    worker: &WorkerDB,
+    update: &WorkerExecutionUpdate,
+    now: &AtTime,
+) -> Result<(), TdError> {
+    let retry = after_failure(&worker.failures, update, now);
+    let moved = conn
+        .update(&retry, and!(&worker.id, &worker.failures))
+        .await?
+        .rows_affected();
+    SqlError::unless_all_moved::<WorkerDB>(moved, 1)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -77,5 +100,91 @@ mod tests {
     fn a_run_that_lasted_starts_the_count_over() {
         let long = failed(0, 30);
         assert_eq!(retry(7, &long), (1, at(31)));
+    }
+
+    #[td_test::test(db)]
+    async fn test_record_failure_rejects_stale_failure_count(
+        db: td_database::pool::TdPool,
+    ) -> Result<(), TdError> {
+        use crate::tests::fixtures::project_gate;
+        use std::error::Error;
+        use td_database::access::Grant;
+        use td_objects::dxo::function::FunctionRegister;
+        use td_objects::types::basic::{CollectionName, UserId, WorkerStatus, WorkerType};
+        use td_queries::test_utils::SeedEntry;
+
+        let p = db.seed().test_project().await?;
+        let collection = db
+            .scoped(p.project_id)
+            .seed()
+            .collection(
+                &CollectionName::try_from("c_stage_fail_cas")?,
+                &UserId::admin(),
+            )
+            .await?;
+        let function = db
+            .scoped(p.project_id)
+            .seed()
+            .function(
+                &collection,
+                &FunctionRegister::transformer("f_stage_fail_cas", &[]),
+            )
+            .await?;
+        let stale_worker = db
+            .scoped(p.project_id)
+            .seed()
+            .worker(
+                &collection,
+                &function,
+                &WorkerType::StageTrigger,
+                &WorkerStatus::Failed,
+            )
+            .await?;
+        assert_eq!(*stale_worker.failures, 0);
+
+        let now = AtTime::now();
+        let update = WorkerExecutionUpdate {
+            started_on: None,
+            ended_on: Some(now.into()),
+            status: WorkerCallbackStatus::Failed,
+        };
+
+        let (mut unit, _) = project_gate(&db, p.project_id).await?;
+        record_failure(
+            unit.get(Grant::asserted("first failure")),
+            &stale_worker,
+            &update,
+            &now,
+        )
+        .await?;
+        unit.commit().await?;
+
+        let (mut unit, _) = project_gate(&db, p.project_id).await?;
+        let err = record_failure(
+            unit.get(Grant::asserted("stale second failure")),
+            &stale_worker,
+            &update,
+            &now,
+        )
+        .await
+        .expect_err("stale failure count must fail with Moved");
+        let mut cause: Option<&(dyn Error + 'static)> = Some(&err);
+        let mut is_moved = false;
+        while let Some(current) = cause {
+            if matches!(
+                current.downcast_ref::<SqlError>(),
+                Some(SqlError::Moved(..))
+            ) {
+                is_moved = true;
+                break;
+            }
+            cause = current.source();
+        }
+        assert!(is_moved, "{err}");
+        drop(unit);
+
+        let after: WorkerDB = db.fetch_one(&stale_worker.id).await?;
+        assert_eq!(*after.failures, 1);
+        Ok(())
     }
 }

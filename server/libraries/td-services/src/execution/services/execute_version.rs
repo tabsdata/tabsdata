@@ -116,7 +116,7 @@ mod tests {
     };
     use td_objects::types::basic::{FunctionVersionId, TriggerType, WorkerConfig, WorkerTypeDto};
     use td_queries::Queries;
-    use td_queries::test_utils::SeedEntry;
+    use td_queries::test_utils::{SeedEntry, force_transition};
 
     // Tests in execute assert execution correctness; these only cover lookup.
     #[td_test::test(db)]
@@ -457,9 +457,12 @@ mod tests {
             .scoped(project)
             .fetch_one(and!(execution, &function.function_id))
             .await?;
-        db.scoped(project)
-            .update(&LogicalFunctionRunStatusUpdateDB { status }, &lfr.id)
-            .await?;
+        force_transition(
+            &db.scoped(project),
+            &LogicalFunctionRunStatusUpdateDB { status },
+            &[&lfr.id],
+        )
+        .await?;
         Ok(())
     }
 

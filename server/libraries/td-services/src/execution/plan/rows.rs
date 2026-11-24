@@ -265,8 +265,12 @@ pub async fn update_initial_function_run_status(
         if held.is_empty() {
             break;
         }
+        let planned: Vec<_> = held
+            .iter()
+            .map(|id| (id.clone(), LogicalFunctionRunStatus::Scheduled))
+            .collect();
         conn.logical_runs()
-            .set_status(&held, LogicalFunctionRunStatus::OnHold)
+            .apply(&LogicalFunctionRunStatus::HOLD, &planned)
             .await?;
         evaluator.mark_held();
         on_hold_count += held.len();

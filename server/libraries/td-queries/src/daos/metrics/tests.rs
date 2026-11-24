@@ -4,7 +4,9 @@
 
 use crate::Queries;
 use crate::daos::metrics::write::{attempts_ended, runs_reattempted, runs_status_changed};
-use crate::test_utils::{SeedEntry, begin_locked, derive_metrics_facts};
+use crate::test_utils::{
+    SeedEntry, begin_locked, derive_metrics_facts, force_scd2_transition, force_transition,
+};
 use std::collections::HashMap;
 use ta_objects::and;
 use td_common::id::Id;
@@ -296,7 +298,7 @@ async fn stamp_status_at(
 ) -> Result<(), TdError> {
     let current: PhysicalFunctionRunDB = db.timeline().fetch_one(&pfr.id).await?;
     let mut steps = path(
-        PhysicalFunctionRunStatus::TRANSITIONS,
+        &PhysicalFunctionRunStatus::transitions(),
         current.status,
         status,
     );
@@ -310,10 +312,7 @@ async fn stamp_status_at(
             ended_on: Some(in_window()?.into()),
             status,
         };
-        db.scoped(pfr.project_id)
-            .scd2()
-            .update(&update, &pfr.id)
-            .await?;
+        force_scd2_transition(&db.scoped(pfr.project_id), &update, &[&pfr.id]).await?;
     }
     Ok(())
 }
@@ -1073,7 +1072,7 @@ async fn test_a_recovered_run_supersedes_its_failed_attempt(db: TdPool) -> Resul
     stamp_status_at(&db, &retry, PhysicalFunctionRunStatus::Done).await?;
     bind_all_outputs(&db, &func, &lfr, &retry).await?;
     let recovered = path(
-        LogicalFunctionRunStatus::TRANSITIONS,
+        &LogicalFunctionRunStatus::transitions(),
         LogicalFunctionRunStatus::ReScheduled,
         LogicalFunctionRunStatus::Committed,
     );
@@ -1081,9 +1080,12 @@ async fn test_a_recovered_run_supersedes_its_failed_attempt(db: TdPool) -> Resul
         .into_iter()
         .chain(recovered)
     {
-        db.scoped(p.project_id)
-            .update(&LogicalFunctionRunStatusUpdateDB { status }, &lfr.id)
-            .await?;
+        force_transition(
+            &db.scoped(p.project_id),
+            &LogicalFunctionRunStatusUpdateDB { status },
+            &[&lfr.id],
+        )
+        .await?;
     }
     in_project(&db, p.project_id, async |conn| {
         attempts_ended(conn, std::slice::from_ref(&retry.id))

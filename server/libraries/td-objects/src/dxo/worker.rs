@@ -265,7 +265,7 @@ impl From<&CallbackRequest> for WorkerExecutionUpdate {
 }
 
 #[ta_objects::Dao]
-#[dao(table = "workers", ops(update(WorkerDB)), project_scoped)]
+#[dao(table = "workers", ops(transition(WorkerDB)), project_scoped)]
 pub struct WorkerUpdateDB {
     #[dao(immutable)]
     pub started_on: Option<Started<AtTime>>,

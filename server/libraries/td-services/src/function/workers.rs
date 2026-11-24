@@ -6,7 +6,6 @@
 //! the new version's start. Workers are not versioned rows, so they sit beside
 //! the SCD2 engine rather than in it.
 
-use crate::execution::update_status::move_workers;
 use std::collections::HashMap;
 use td_bridge::BridgeProviderHandle;
 use td_bridge::validator::WorkloadDefinition;
@@ -16,12 +15,13 @@ use td_database::access::{
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::{ApiError, TdError, api_error};
 use td_objects::dxo::function::FunctionInsertDB;
-use td_objects::dxo::worker::{WorkerDB, WorkerInsertDB, WorkerUpdateDB};
+use td_objects::dxo::worker::{WorkerDB, WorkerInsertDB};
+use td_objects::machine::Event;
 use td_objects::types::basic::{
     FunctionVersionId, WorkerConfig, WorkerId, WorkerStatus, WorkerType, WorkerTypeDto,
 };
 use td_objects::{and, or};
-use td_queries::Queries;
+use td_queries::{Queries, WorkerCommand};
 use tracing::{debug, error};
 
 pub fn validate_workers(
@@ -76,20 +76,32 @@ pub async fn stop_current_workers<M: Holds<ProjectLock>>(
     Ok(())
 }
 
-/// Stops cron and stage `workers`. One never started has no workload, so it
-/// ends at once; the rest wait for the tick to send their stop.
+/// Stops cron and stage `workers`: halts those never started, and schedules
+/// the stop of those whose workload may still exist; the rest are stopping
+/// or stopped already.
 pub async fn stop_triggers<M: Holds<ProjectLock>>(
     conn: &mut DomainConnection<Apiserver, InProject, M>,
     workers: &[WorkerDB],
     at: LockInstant,
 ) -> Result<u64, TdError> {
-    let (unstarted, started): (Vec<WorkerDB>, Vec<WorkerDB>) = workers
-        .iter()
-        .cloned()
-        .partition(|w| w.status == WorkerStatus::Scheduled);
-    let ended = move_workers(conn, &unstarted, &WorkerUpdateDB::stopped(at)).await?;
-    let stopping = move_workers(conn, &started, &WorkerUpdateDB::stop_scheduled()).await?;
-    Ok(ended + stopping)
+    let admitted = |event: &Event<WorkerStatus>| -> Vec<(WorkerId, WorkerStatus)> {
+        workers
+            .iter()
+            .filter(|w| event.admits(&w.status))
+            .map(|w| (w.id.clone(), w.status))
+            .collect()
+    };
+    let unstarted = admitted(&WorkerStatus::HALT);
+    let started: Vec<_> = admitted(&WorkerStatus::STOP)
+        .into_iter()
+        .filter(|(_, status)| !WorkerStatus::HALT.admits(status))
+        .collect();
+    let halted = conn
+        .workers()
+        .apply(WorkerCommand::Halt(at), &unstarted)
+        .await?;
+    let stopping = conn.workers().apply(WorkerCommand::Stop, &started).await?;
+    Ok(halted + stopping)
 }
 
 pub async fn build_workers<S: SeesProjectRows, M: AccessMode>(
