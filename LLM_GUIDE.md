@@ -17,7 +17,7 @@ The public surface lives in the `tabsdatak` namespace:
 |--------|----------|
 | `tabsdatak.api` | Decorators, triggers, `Secret`, `TableFrameSpec` / `TableFramesSpec` |
 | `tabsdatak.tableframe` | `TableFrame` |
-| `tabsdatak.tableframe.functions` | `col`, `lit`, `all`, `when`, `coalesce`, `struct`, `concat_list`, `any_horizontal`, `all_horizontal`, `len`, `int_range`, `concat` |
+| `tabsdatak.tableframe.functions` | `col`, `lit`, `all`, `when`, `coalesce`, `struct`, `concat_list`, `any_horizontal`, `all_horizontal`, `len`, `int_range`, `sha256`, `concat` |
 | `tabsdatak.conn.<name>` | One package per connector: `<Vendor>Src`, `<Vendor>Dest`, `<Vendor>SrcConn`, `<Vendor>DestConn` |
 | `tabsdatak.conn.common.types` | Credentials (`UserPassword`, `AwsAccessSecretKey`, `GCPJson`, `AzureAccountKey`, ...) |
 | `tabsdatak.dataquality` | `DataQuality`, classifiers, operators |
@@ -406,6 +406,9 @@ def orders_by_tier(orders: TableFrameSpec, customers: TableFrameSpec) -> TableFr
 - `coalesce(a, b)`, `struct(a, b)`, `concat_list(a, b)`, `any_horizontal(...)`,
   `all_horizontal(...)` — combine several columns into one, row by row
 - `len()` — count rows; `int_range(len())` numbers them
+- `sha256(expr)` — the SHA-256 digest of a string or binary value, as hex; the
+  same in every release, unlike `Expr.hash`, so use it for stored row hashes and
+  surrogate keys
 - `col("tags").list.len()`, `col("s").struct.field("x")`,
   `col("s").struct.json_encode()`, `col("b").bin.encode("hex")` — the `list`,
   `struct` and `bin` namespaces, beside `str` and `dt`

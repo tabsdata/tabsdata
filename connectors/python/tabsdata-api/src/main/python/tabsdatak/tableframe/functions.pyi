@@ -8,7 +8,8 @@ and `when` build `Expr` values consumed by `TableFrame.select` /
 `with_columns` / `filter` / `group_by(...).agg`. `coalesce`, `struct`,
 `concat_list`, `any_horizontal` and `all_horizontal` combine several
 columns into one, row by row; `len` and `int_range` count and number
-rows. `concat` stacks whole `TableFrame`s.
+rows; `sha256` gives a digest that stays the same across releases.
+`concat` stacks whole `TableFrame`s.
 """
 
 from __future__ import annotations
@@ -391,5 +392,36 @@ def when(
                 .when(col("v") > 10)
                 .then(lit("medium"))
                 .alias("size")
+            )
+    """
+
+def sha256(expr: IntoExprColumn) -> Expr:
+    """Return the SHA-256 digest of each string or binary value.
+
+    :categories: string
+
+    The digest is written as 64 lowercase hexadecimal characters, and a
+    null value gives null. A string is hashed as its UTF-8 bytes. The
+    result depends only on those bytes, so it is the same in every
+    release and on every platform: use it for the values that are stored
+    and compared across runs, such as row hashes and surrogate keys.
+    `Expr.hash` is faster, but its values can change between releases.
+
+    Args:
+        expr: A string or binary column or expression. Other types are
+            rejected; cast them, or combine several columns with `struct`
+            and encode it with `struct.json_encode`.
+
+    Examples:
+        .. code-block:: python
+
+            tf.with_columns(sha256(col("name")).alias("digest"))
+
+        A digest of several columns identifies a row by its contents:
+
+        .. code-block:: python
+
+            tf.with_columns(
+                sha256(struct("id", "g").struct.json_encode()).alias("row_hash")
             )
     """

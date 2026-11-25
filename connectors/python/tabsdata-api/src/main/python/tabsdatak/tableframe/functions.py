@@ -115,3 +115,9 @@ def int_range(*args, **kwargs):
 
 def when(*args, **kwargs):
     return wrap(pl.when(*unwrap(args), **unwrap(kwargs)))
+
+
+def sha256(expr):
+    from tabsdatak.tableframe._engine.column.digest import sha256 as digest
+
+    return wrap(digest(unwrap(expr)))

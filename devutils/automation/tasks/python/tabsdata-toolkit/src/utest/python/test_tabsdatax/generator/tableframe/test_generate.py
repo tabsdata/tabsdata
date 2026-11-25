@@ -427,6 +427,28 @@ def test_a_package_module_that_reads_a_shadowed_builtin_is_rejected():
     generate._check_shadowed_builtins("items = builtins.list(range(3))\n", ["list"])
 
 
+def test_our_own_functions_are_generated_beside_the_polars_ones(tmp_path):
+    code = tmp_path / "code" / "src" / "main" / "python"
+    tests = tmp_path / "tests" / "src" / "utest" / "python"
+    perform(_report(), ROOT, str(code), test_root=str(tests))
+    funcs = (code / "pkg" / "wrap" / "functions.py").read_text()
+    assert "def sha256(expr):" in funcs
+    assert f"from {ROOT}._engine.column.digest import sha256 as digest" in funcs
+    stub = (code / "pkg" / "wrap" / "functions.pyi").read_text()
+    assert "def sha256(expr: IntoExprColumn) -> Expr:" in stub
+    text = (tests / "test_functions.py").read_text()
+    assert "def test_sha256_runs():" in text
+    assert "def test_sha256_delegates" not in text
+
+
+def test_our_own_functions_need_the_functions_module(main_root):
+    report = _report()
+    report.symbols = [s for s in report.symbols if not s.id.startswith("functions.")]
+    result = perform(report, ROOT, str(main_root))
+    assert f"{ROOT}.functions" not in result.modules
+    assert not (main_root / "pkg" / "wrap" / "functions.py").exists()
+
+
 def test_a_then_is_an_expression(main_root):
     report = _report()
     report.symbols += [

@@ -166,6 +166,9 @@ def perform(
     whitelisted = [symbol for symbol in report.symbols if symbol.whitelisted]
     for symbol in whitelisted:
         by_module[symbol.target_module].append(symbol)
+    functions = f"{module}.{_FUNCTIONS_MODULE}"
+    if functions in by_module:
+        by_module[functions] += _own_functions(functions)
 
     # Hookable op names are the method names of hook-dispatching ops (across
     # modules, e.g. agg is a LazyGroupBy method). Used for _HOOKABLE_OPS.
@@ -749,6 +752,7 @@ _LIVE_ARGS: dict[str | tuple[str | None, str], str] = {
     (None, "concat_list"): '"a", "b"',
     (None, "int_range"): "_td.len()",
     (None, "lit"): "1",
+    (None, "sha256"): '_td.col("a").cast(pl.String)',
     (None, "struct"): '"a", "b"',
     (None, "when"): '_td.col("a") > 1',
 }
@@ -1216,6 +1220,19 @@ def _lazy_function_lines(name: str) -> list[str]:
     ]
 
 
+def _sha256_function_lines(root: str) -> list[str]:
+    # polars has no digest that stays the same across its versions (its hash
+    # does not), so sha256 is our own expression, in the tableframe plugin.
+    return [
+        "",
+        "def sha256(expr):",
+        f"    from {root}._engine.column.digest import sha256 as digest",
+        "",
+        "    return wrap(digest(unwrap(expr)))",
+        "",
+    ]
+
+
 # Free functions with a custom generated body, keyed by symbol id.
 _FUNCTION_BODIES = {
     "functions.all": _all_function_lines,
@@ -1232,11 +1249,35 @@ _FUNCTION_BODIES = {
     "functions.concat": lambda root: _concat_function_lines(),
     "functions.concat_list": lambda root: _inputs_function_lines("concat_list", root),
     "functions.int_range": lambda root: _lazy_function_lines("int_range"),
+    "functions.sha256": _sha256_function_lines,
     "functions.struct": lambda root: _inputs_function_lines("struct", root, lazy=True),
 }
 
+
+# Free functions of ours, which polars does not have and the manifest therefore
+# never lists (name -> signature); each has its body in _FUNCTION_BODIES.
+_FUNCTIONS_MODULE = "functions"
+_OWN_FUNCTIONS = {
+    "sha256": "(expr: 'IntoExprColumn') -> 'Expr'",
+}
+
 # Free functions whose body does not call the polars function of the same name.
-_FUNCTION_REPLACEMENTS = frozenset({"functions.all"})
+_FUNCTION_REPLACEMENTS = frozenset({"functions.all", "functions.sha256"})
+
+
+def _own_functions(module: str) -> list[Symbol]:
+    return [
+        Symbol(
+            id=f"{_FUNCTIONS_MODULE}.{name}",
+            polars_qualname="",
+            target_module=module,
+            target_class=None,
+            signature=signature,
+            returns="Expr",
+            is_property=False,
+        )
+        for name, signature in _OWN_FUNCTIONS.items()
+    ]
 
 
 def _render_value_class_py(symbols: list[Symbol], root: str) -> str:

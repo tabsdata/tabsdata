@@ -124,6 +124,7 @@ def test_tableframe_is_documented_once_with_stub_signatures(catalog):
         ("struct", "Combine several columns into one struct column"),
         ("coalesce", "Return the first value that is not null"),
         ("all", "Select every user and meta column"),
+        ("sha256", "Return the SHA-256 digest"),
         ("When.then", "Give the value of the rows where the condition holds"),
         ("Then.otherwise", "Give the value of the rows where the condition did not"),
         ("ChainedThen.when", "Add another condition"),

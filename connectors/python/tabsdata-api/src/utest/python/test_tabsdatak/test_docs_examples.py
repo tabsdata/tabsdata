@@ -39,6 +39,7 @@ from tabsdatak.tableframe.functions import (
     element,
     int_range,
     lit,
+    sha256,
     struct,
     when,
 )
@@ -231,6 +232,7 @@ def _namespace() -> dict:
         "concat_list": concat_list,
         "element": element,
         "int_range": int_range,
+        "sha256": sha256,
         "struct": struct,
         "concat": concat,
         "pl": pl,

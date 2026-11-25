@@ -175,3 +175,8 @@ def test_when_delegates(monkeypatch):
 def test_when_runs():
     result = _module.when(_td.col("a") > 1)
     _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
+
+
+def test_sha256_runs():
+    result = _module.sha256(_td.col("a").cast(pl.String))
+    _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
