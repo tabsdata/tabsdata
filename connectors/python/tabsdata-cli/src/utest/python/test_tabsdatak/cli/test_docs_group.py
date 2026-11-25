@@ -108,6 +108,7 @@ def test_tableframe_is_documented_once_with_stub_signatures(catalog):
     ("symbol", "summary"),
     [
         ("TableFrame.join", "Join this `TableFrame`"),
+        ("TableFrame.is_empty", "Return whether the TableFrame has no rows"),
         ("Expr.sum", "Return the sum"),
         ("Expr.over", "Compute this expression within groups of rows"),
         ("Expr.shift", "Move every element down"),

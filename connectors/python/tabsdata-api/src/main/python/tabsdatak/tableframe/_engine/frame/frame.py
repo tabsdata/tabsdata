@@ -546,6 +546,16 @@ class EngineFrame(BaseFrame):
             return self._on_empty("min_for", fail_if_empty)
         return df.row(0, named=True)
 
+    def is_empty(self) -> bool:
+        """Return whether the TableFrame has no rows.
+
+        It reads at most one row: it stops at the first one found, so it only
+        reads the whole input when nothing in it gets through (a filter that no
+        row passes) or when an operation needs every row first (a sort, a
+        group by).
+        """
+        return self._lf.limit(1).collect(engine="streaming").height == 0
+
     @staticmethod
     def _on_empty(op: str, fail_if_empty: bool) -> None:
         if not fail_if_empty:

@@ -1353,3 +1353,29 @@ class TableFrame(EngineFrame):
 
                 tf.filter(col("processed").not_()).min_for("id")
         """
+
+    def is_empty(self) -> bool:
+        """Return whether the `TableFrame` has no rows.
+
+        :categories: attributes
+
+        It reads at most one row: it stops at the first one found. It only
+        reads the whole input when no row gets through (a filter that nothing
+        passes) or when an operation needs every row first, such as a sort or
+        a `group_by`. Prefer it to counting the rows when only their presence
+        matters.
+
+        Returns:
+            `True` when there is no row, `False` otherwise.
+
+        Examples:
+            .. code-block:: python
+
+                tf.is_empty()
+
+            Skipping the work when nothing new arrived is the common use:
+
+            .. code-block:: python
+
+                tf.filter(col("processed").not_()).is_empty()
+        """
