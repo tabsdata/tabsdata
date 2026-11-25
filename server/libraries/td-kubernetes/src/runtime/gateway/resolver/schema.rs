@@ -2,11 +2,15 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
+use std::str::FromStr;
+
 use serde_yaml::Value;
 
 use crate::base::error::schema::SchemaError;
 use crate::runtime::gateway::resolver::kind::PlaceholderKind;
-use crate::runtime::gateway::resolver::walker::{Placeholder, Rule as PlaceholderRule};
+use crate::runtime::gateway::resolver::walker::{
+    Placeholder, Rule as PlaceholderRule, parse_bare_placeholder,
+};
 
 const DIRECTIVES_KEY: &str = "directives";
 const AT_KEY: &str = "at";
@@ -114,10 +118,18 @@ impl Schema {
     }
 
     pub fn rewrite_secrets(&self, value: &mut Value) {
+        self.rewrite_secrets_at(value, &[]);
+    }
+
+    pub fn rewrite_secrets_at(&self, value: &mut Value, path: &[String]) {
         if self.is_empty() {
             return;
         }
-        let mut path: Vec<String> = Vec::new();
+        if self.secret_at(path) {
+            rewrite_secret(value);
+            return;
+        }
+        let mut path = path.to_vec();
         self.rewrite_node(value, &mut path);
     }
 
@@ -131,7 +143,7 @@ impl Schema {
                     let segment = mapping_key_as_string(key);
                     path.push(segment);
                     if self.secret_at(path) {
-                        *child = secret_token();
+                        rewrite_secret(child);
                     } else {
                         self.rewrite_node(child, path);
                     }
@@ -151,13 +163,31 @@ impl Schema {
     }
 }
 
-pub fn secret_token() -> Value {
+fn secret_token() -> Value {
     let placeholder = Placeholder {
         kind: PlaceholderKind::Secret.as_str().to_owned(),
         category: None,
         rule: PlaceholderRule::Mandatory,
     };
     Value::String(placeholder.token())
+}
+
+fn rewrite_secret(value: &mut Value) {
+    if !is_secret_placeholder(value) {
+        *value = secret_token();
+    }
+}
+
+fn is_secret_placeholder(value: &Value) -> bool {
+    value
+        .as_str()
+        .and_then(parse_bare_placeholder)
+        .is_some_and(|placeholder| {
+            matches!(
+                PlaceholderKind::from_str(&placeholder.kind),
+                Ok(PlaceholderKind::Secret | PlaceholderKind::SecretAuto)
+            )
+        })
 }
 
 fn mapping_key_as_string(key: &Value) -> String {

@@ -1111,3 +1111,126 @@ fn a_secret_leaf_added_under_an_open_mapping_becomes_a_secret() {
         vec![("SERVICE__API_KEY".to_owned(), "k-1".to_owned())]
     );
 }
+
+const OPEN_BACKENDS_SCHEMA: &str = indoc! {"
+    directives:
+      - at: backends
+        treat: open
+      - at: backends.*
+        treat: open
+      - at: backends.*.token
+        treat: secret
+"};
+
+const OPEN_BACKENDS_TEMPLATE: &str = indoc! {"
+    backends:
+      primary:
+        url: https://primary
+        token: ${{secret:primary-token?}}
+"};
+
+#[test]
+fn an_install_keeps_shipped_named_secrets_and_holds_added_ones_as_secrets() {
+    let input = indoc! {"
+        backends:
+          primary:
+            url: https://primary
+            token: ${{secret:primary-token?}}
+          extra:
+            url: http://127.0.0.1:8080
+            token: extra-token
+    "};
+    let outcome =
+        resolved(OPEN_BACKENDS_TEMPLATE, input, Some(OPEN_BACKENDS_SCHEMA)).expect("resolves");
+    let rendered: Value = serde_yaml::from_str(&outcome.rendered).expect("yaml");
+    assert_eq!(
+        rendered["backends"]["primary"]["token"],
+        Value::String("${{secret:primary-token?}}".to_owned())
+    );
+    assert_eq!(
+        rendered["backends"]["extra"]["token"],
+        Value::String("${{secret}}".to_owned())
+    );
+    assert_eq!(
+        rendered["backends"]["extra"]["url"],
+        Value::String("http://127.0.0.1:8080".to_owned())
+    );
+    let secrets: BTreeMap<String, String> = outcome
+        .secrets
+        .into_iter()
+        .map(|secret| (secret.key, secret.value))
+        .collect();
+    assert_eq!(secrets["BACKENDS__EXTRA__TOKEN"], "extra-token");
+    assert_eq!(secrets["BACKENDS__PRIMARY__TOKEN"], "");
+}
+
+#[test]
+fn config_put_refills_an_added_entry_secret_and_holds_a_new_entry_secret() {
+    let edited = indoc! {"
+        backends:
+          primary:
+            url: https://primary
+            token: ${{secret:primary-token?}}
+          extra:
+            url: http://127.0.0.1:8080
+            token: ${{secret}}
+          other:
+            url: http://127.0.0.1:9090
+            token: other-token
+    "};
+    let input = tempfile::tempdir().expect("an edit folder");
+    write_family(
+        input.path(),
+        KPROFILE_CONFIGS_FAMILY.folder,
+        &[
+            ("service.yaml", edited),
+            ("service.yamls", OPEN_BACKENDS_SCHEMA),
+        ],
+    );
+    let profile = Profile {
+        pods: RenderedConfigmap::new(),
+        assets: RenderedConfigmap::new(),
+        configs: configs(&[
+            ("service.yaml", OPEN_BACKENDS_TEMPLATE),
+            ("service.yamls", OPEN_BACKENDS_SCHEMA),
+        ]),
+        manifest: Manifest::initial_install("2.5.0", chrono::Utc::now(), Vec::new()),
+    };
+    let server_secrets = HashMap::from([(
+        "service.yaml".to_owned(),
+        HashMap::from([
+            ("BACKENDS__PRIMARY__TOKEN".to_owned(), String::new()),
+            (
+                "BACKENDS__EXTRA__TOKEN".to_owned(),
+                "extra-token".to_owned(),
+            ),
+        ]),
+    )]);
+
+    let merged = merge(
+        &profile,
+        &SystemValues::default(),
+        input.path(),
+        &server_secrets,
+    )
+    .expect("merges");
+
+    let secrets: BTreeMap<&str, &str> = merged[0]
+        .secrets
+        .iter()
+        .map(|secret| (secret.key.as_str(), secret.value.as_str()))
+        .collect();
+    assert_eq!(secrets["BACKENDS__EXTRA__TOKEN"], "extra-token");
+    assert_eq!(secrets["BACKENDS__OTHER__TOKEN"], "other-token");
+    let rendered: Value = serde_yaml::from_str(&merged[0].rendered).expect("yaml");
+    assert_eq!(
+        rendered["backends"]["primary"]["token"],
+        Value::String("${{secret:primary-token?}}".to_owned())
+    );
+    for entry in ["extra", "other"] {
+        assert_eq!(
+            rendered["backends"][entry]["token"],
+            Value::String("${{secret}}".to_owned())
+        );
+    }
+}

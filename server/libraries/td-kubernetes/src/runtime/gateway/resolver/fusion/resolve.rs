@@ -12,7 +12,7 @@ use crate::base::constants::YAML_NULL;
 use crate::base::error::gateway::ResolverError;
 use crate::runtime::gateway::resolver::kind::{PlaceholderKind, Substitution};
 use crate::runtime::gateway::resolver::placeholder::{SystemValues, resolver_for};
-use crate::runtime::gateway::resolver::schema::{Schema, secret_token};
+use crate::runtime::gateway::resolver::schema::Schema;
 use crate::runtime::gateway::resolver::walker::{
     LiteralOrigin, PATH_SEPARATOR, Phase, Placeholder, ResolveContext, SecretEntry,
     contains_placeholder, parse_bare_placeholder, placeholder_occurrences, splice_placeholders,
@@ -214,11 +214,11 @@ impl ResolveSession<'_> {
     }
 
     fn added_template(&self, init: &Value, path: &[String]) -> Value {
-        if self.schema.is_some_and(|schema| schema.secret_at(path)) {
-            secret_token()
-        } else {
-            init.clone()
+        let mut template = init.clone();
+        if let Some(schema) = self.schema {
+            schema.rewrite_secrets_at(&mut template, path);
         }
+        template
     }
 
     fn resolve_keyed_sequence(

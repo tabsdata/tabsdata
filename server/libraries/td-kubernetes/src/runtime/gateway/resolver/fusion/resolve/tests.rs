@@ -1600,3 +1600,64 @@ fn the_secret_token_itself_still_counts_as_not_supplied() {
     let error = resolve_secret_uri("${{secret}}").expect_err("nothing supplied");
     assert!(matches!(error, ResolverError::MissingRequiredValue { .. }));
 }
+
+const OPEN_BACKENDS: &str = indoc! {"
+    directives:
+      - at: backends
+        treat: open
+      - at: backends.*.token
+        treat: secret
+"};
+
+#[test]
+fn an_entry_added_to_an_open_mapping_keeps_its_nested_secrets() {
+    let template = indoc! {"
+        backends:
+          primary:
+            url: https://primary
+            token: ${{secret:primary-token?}}
+    "};
+    let supplied = indoc! {"
+        backends:
+          primary:
+            url: https://primary
+            token: ${{secret:primary-token?}}
+          extra:
+            url: http://127.0.0.1:8080
+            token: extra-token
+            size: 64000
+    "};
+    let outcome = resolve_with_schema(template, supplied, OPEN_BACKENDS).expect("resolve");
+    let value: Value = serde_yaml::from_str(&outcome.rendered).expect("yaml");
+    let extra = &value["backends"]["extra"];
+    assert_eq!(extra["token"], Value::String("${{secret}}".to_owned()));
+    assert_eq!(
+        extra["url"],
+        Value::String("http://127.0.0.1:8080".to_owned())
+    );
+    assert_eq!(extra["size"], Value::Number(64000.into()));
+    assert!(!outcome.rendered.contains("extra-token"));
+    assert!(
+        outcome.secrets.iter().any(|secret| {
+            secret.key == "BACKENDS__EXTRA__TOKEN" && secret.value == "extra-token"
+        }),
+        "the nested secret must be collected"
+    );
+}
+
+#[test]
+fn an_entry_added_to_an_open_mapping_may_name_its_secret() {
+    let template = indoc! {"
+        backends:
+          primary:
+            token: ${{secret:primary-token?}}
+    "};
+    let supplied = indoc! {"
+        backends:
+          extra:
+            token: ${{secret:extra-token?}}
+    "};
+    let outcome = resolve_with_schema(template, supplied, OPEN_BACKENDS).expect("resolve");
+    assert!(!outcome.rendered.contains("primary"));
+    assert!(outcome.rendered.contains("${{secret:extra-token?}}"));
+}

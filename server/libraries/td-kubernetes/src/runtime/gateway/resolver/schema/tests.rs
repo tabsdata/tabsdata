@@ -236,3 +236,25 @@ fn open_treatment_matches_only_its_own_mapping() {
     assert!(!schema.optional_at(&path(&["storage", "mounts", "ROOT", "options"])));
     assert!(!schema.secret_at(&path(&["storage", "mounts", "ROOT", "options", "k"])));
 }
+
+#[test]
+fn rewrite_keeps_a_secret_placeholder_already_in_place() {
+    let schema = Schema::parse(
+        "x.yamls",
+        "directives:\n  - at: backends.*.token\n    treat: secret\n",
+    )
+    .expect("parse");
+    let mut value: serde_yaml::Value = serde_yaml::from_str(
+        "backends:\n  primary:\n    token: ${{secret:primary-token?}}\n  plain:\n    token: clear\n",
+    )
+    .expect("yaml");
+    schema.rewrite_secrets(&mut value);
+    assert_eq!(
+        value["backends"]["primary"]["token"].as_str(),
+        Some("${{secret:primary-token?}}")
+    );
+    assert_eq!(
+        value["backends"]["plain"]["token"].as_str(),
+        Some("${{secret}}")
+    );
+}
