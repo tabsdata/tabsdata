@@ -1302,11 +1302,15 @@ class DataQualityEngine:
 
     def _run(
         self,
-        expression: td_expr.Expr,
+        expression: pl.Expr,
         column: str,
     ) -> Self:
+        # The engine builds its verdicts in polars, as it works on the frame's
+        # polars plan elsewhere; wrapped, a verdict reaches the TableFrame as
+        # one of its own expressions, not as a polars one passed in by a user.
+        verdict = td_expr.Expr._wrap(expression.alias(column))
         return DataQualityEngine._new(
-            tf=self._tf.with_columns(expression.alias(column)),
+            tf=self._tf.with_columns(verdict),
             dq_i=self,
             schema=None,
             cols=None,
