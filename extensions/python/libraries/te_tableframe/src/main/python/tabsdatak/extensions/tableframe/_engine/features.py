@@ -38,8 +38,8 @@ def aggregations(op) -> list:
 
 # noinspection unused-parameter
 def _select_hook_during(call, lazyframes, op, views, params):
-    # A select of plain columns keeps each row's own system columns, so a stacked
-    # frame's rows keep their own version instead of the first input's.
+    # A select that leaves every row in place keeps each row's own system columns,
+    # so a stacked frame's rows keep their own version instead of the first input's.
     from tabsdatak.extensions.tableframe._engine.column.registry import registry
     from tabsdatak.tableframe._engine.column.selection import keep_system_columns
 
