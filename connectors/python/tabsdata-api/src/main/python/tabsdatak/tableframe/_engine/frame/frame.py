@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     import polars as pl
 
     from tabsdatak.tableframe._engine.taxonomy.frame import TableFrameOrigin
+    from tabsdatak.tableframe.context import TableFrameContext
     from tabsdatak.tableframe.datatypes import DataType
     from tabsdatak.tableframe.expr import Expr
     from tabsdatak.tableframe.grok import ColumnDefinition
@@ -60,6 +61,32 @@ class EngineFrame(BaseFrame):
     def _clone(self, lf) -> Self:
         state = self._state.clone() if self._state is not None else None
         return type(self)._wrap(lf, state)
+
+    @property
+    def context(self) -> TableFrameContext:
+        """The table version the frame was read from; its values are known
+        without reading the data."""
+        from tabsdatak.tableframe._engine.model.frame import DataVersion
+        from tabsdatak.tableframe.context import TableFrameContext
+
+        version = self._state.version if self._state is not None else None
+        if version is None:
+            return TableFrameContext()
+        # A frame not read from a table carries placeholders (the empty
+        # version's), which the context reports as unknown.
+        empty = DataVersion.empty()
+
+        def known(value, placeholder):
+            return None if value == placeholder else value
+
+        return TableFrameContext(
+            version_execution=known(version.execution, empty.execution),
+            version_transaction=known(version.transaction, empty.transaction),
+            version_physical=known(version.version, empty.version),
+            version_logical=version.logical,
+            version_created=version.created,
+            version_timestamp=known(version.timestamp, empty.timestamp),
+        )
 
     def _identity(self) -> str | None:
         genesis = self._state.genesis if self._state is not None else None

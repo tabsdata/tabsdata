@@ -28,6 +28,11 @@ class DataVersion:
     execution: str
     version: str
     timestamp: datetime
+    # The logical table data version read, and the one whose data it holds:
+    # the same version, or an earlier one when the run that made this one
+    # wrote no data for the table. Unknown for a frame not read from a table.
+    logical: str | None = None
+    created: str | None = None
 
     @classmethod
     def builder(cls) -> DataVersionBuilder:
@@ -48,6 +53,8 @@ class DataVersionBuilder:
         self.transaction: str | None = None
         self.version: str | None = None
         self.timestamp: datetime | None = None
+        self.logical: str | None = None
+        self.created: str | None = None
 
     def with_execution(self, execution: str) -> DataVersionBuilder:
         self.execution = execution
@@ -59,6 +66,14 @@ class DataVersionBuilder:
 
     def with_version(self, version: str) -> DataVersionBuilder:
         self.version = version
+        return self
+
+    def with_logical(self, logical: str | None) -> DataVersionBuilder:
+        self.logical = logical
+        return self
+
+    def with_created(self, created: str | None) -> DataVersionBuilder:
+        self.created = created
         return self
 
     def with_timestamp(self, timestamp: str | int | datetime) -> DataVersionBuilder:
@@ -120,6 +135,8 @@ class DataVersionBuilder:
             transaction=transaction,
             version=version,
             timestamp=timestamp,
+            logical=self.logical,
+            created=self.created,
         )
 
 

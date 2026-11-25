@@ -4,6 +4,7 @@
     "tabsdatak.api",
     "tabsdatak.tableframe",
     "tabsdatak.tableframe.binary",
+    "tabsdatak.tableframe.context",
     "tabsdatak.tableframe.datatypes",
     "tabsdatak.tableframe.datetime",
     "tabsdatak.tableframe.expr",

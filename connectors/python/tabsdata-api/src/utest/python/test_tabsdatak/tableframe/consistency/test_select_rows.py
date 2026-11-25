@@ -459,6 +459,8 @@ def _versioned(data: dict, idx: int, version: str) -> TableFrame:
         .with_execution(f"E{version}")
         .with_transaction(f"T{version}")
         .with_version(version)
+        .with_logical(f"L{version}")
+        .with_created(f"C{version}")
         .with_timestamp(datetime(2026, 1, 1, tzinfo=timezone.utc))
         .build()
     )
@@ -684,3 +686,20 @@ def test_stacked_rows_keep_their_own_version_through_a_select_of(expression, eng
     assert got.height == 2 * ROWS
     wrong = got.filter((pl.col("v") < ROWS) != (pl.col(VERSION) == "V1"))
     assert wrong.height == 0
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_stacked_rows_keep_their_own_read_and_created_versions_through_a_select(
+    engine,
+):
+    from tabsdatak.tableframe import functions as td
+
+    projection = (td.col("v"), (td.col("v") * 2).alias("double"), td.lit(1))
+    got = _stacked().select(*projection)._lf.collect(engine=engine)
+    first = pl.col("v") < ROWS
+    for column, prefix in (("$td.ver.logical", "L"), ("$td.ver.created", "C")):
+        expected = (
+            pl.when(first).then(pl.lit(f"{prefix}V1")).otherwise(pl.lit(f"{prefix}V2"))
+        )
+        assert got[column].null_count() == 0, column
+        assert got.filter(pl.col(column) != expected).height == 0, column

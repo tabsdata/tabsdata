@@ -344,6 +344,7 @@ def _tableframe() -> list[DocEntry]:
     import tabsdatak.tableframe.functions as functions
     from tabsdatak.tableframe import TableFrame
     from tabsdatak.tableframe.binary import ExprBinaryNameSpace
+    from tabsdatak.tableframe.context import TableFrameContext
     from tabsdatak.tableframe.datetime import ExprDateTimeNameSpace
     from tabsdatak.tableframe.expr import Expr
     from tabsdatak.tableframe.group_by import LazyGroupBy
@@ -369,6 +370,7 @@ def _tableframe() -> list[DocEntry]:
             ChainedThen,
         )
     ]
+    entries.append(_class_entry(TableFrameContext, "tableframe"))
     stubs = pyi_functions(functions)
     for name, obj in public_names(functions):
         if name in stubs and callable(obj):

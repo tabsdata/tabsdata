@@ -51,6 +51,7 @@ from tabsdatak.tableframe._typing import (
     PythonDataType,
     UniqueKeepStrategy,
 )
+from tabsdatak.tableframe.context import TableFrameContext
 from tabsdatak.tableframe.datatypes import DataType
 from tabsdatak.tableframe.expr import Expr
 from tabsdatak.tableframe.grok import ColumnDefinition
@@ -1352,6 +1353,32 @@ class TableFrame(EngineFrame):
             .. code-block:: python
 
                 tf.filter(col("processed").not_()).min_for("id")
+        """
+
+    @property
+    def context(self) -> TableFrameContext:
+        """The table version the `TableFrame` was read from.
+
+        :categories: attributes
+
+        Its values come with the input, so reading them reads no data. See
+        `TableFrameContext` for each value.
+
+        Returns:
+            The context; every value is `None` for a frame not read from a
+            table.
+
+        Examples:
+            .. code-block:: python
+
+                tf.context.version_logical
+
+            A version whose data an earlier version already delivered can be
+            skipped:
+
+            .. code-block:: python
+
+                carried = tf.context.version_created != tf.context.version_logical
         """
 
     def is_empty(self) -> bool:

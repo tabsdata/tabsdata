@@ -26,6 +26,8 @@ class InputRecord:
     execution_id: str | None = None
     transaction_id: str | None = None
     physical_table_data_version_id: str | None = None
+    logical_table_data_version_id: str | None = None
+    created_logical_table_data_version_id: str | None = None
     triggered_on: int | None = None
 
     @classmethod
@@ -38,6 +40,10 @@ class InputRecord:
             transaction_id=cls.text(table.transaction_id),
             physical_table_data_version_id=cls.text(
                 table.physical_table_data_version_id
+            ),
+            logical_table_data_version_id=cls.text(table.logical_table_data_version_id),
+            created_logical_table_data_version_id=cls.text(
+                table.created_logical_table_data_version_id
             ),
             triggered_on=table.triggered_on,
         )
@@ -64,6 +70,8 @@ class InputRecord:
             .with_execution(self.execution_id)
             .with_transaction(self.transaction_id)
             .with_version(self.physical_table_data_version_id)
+            .with_logical(self.logical_table_data_version_id)
+            .with_created(self.created_logical_table_data_version_id)
             .with_timestamp(self.triggered_on)
             .build()
         )

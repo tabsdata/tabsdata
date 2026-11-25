@@ -12,11 +12,13 @@ from tabsdatak.extensions.tableframe._engine.column.generator import (
 )
 from tabsdatak.tableframe import datatypes
 from tabsdatak.tableframe._engine.constant.column.names import (
+    TD_CREATED_SYSTEM_COLUMN_NAME,
     TD_EXECUTION_SYSTEM_COLUMN_NAME,
     # TD_FILE_LINE_SYSTEM_COLUMN_NAME,
     # TD_FILE_PATH_SYSTEM_COLUMN_NAME,
     TD_FUNCTION_TIMESTAMP_SYSTEM_COLUMN_NAME,
     TD_IDENTIFIER_SYSTEM_COLUMN_NAME,
+    TD_LOGICAL_SYSTEM_COLUMN_NAME,
     TD_OFFSET_SYSTEM_COLUMN_NAME,
     TD_SERVER_TIMESTAMP_SYSTEM_COLUMN_NAME,
     TD_TIMESTAMP_SYSTEM_COLUMN_NAME,
@@ -26,7 +28,9 @@ from tabsdatak.tableframe._engine.constant.column.names import (
     TD_VERSION_SYSTEM_COLUMN_NAME,
 )
 from tabsdatak.tableframe._engine.constant.emptiness import (
+    EMPTY_CREATED,
     EMPTY_EXECUTION,
+    EMPTY_LOGICAL,
     EMPTY_STRING,
     EMPTY_TIMESTAMP,
     EMPTY_TRANSACTION,
@@ -114,6 +118,30 @@ STANDARD: tuple[SystemColumn, ...] = (
         required=True,
         pristine=False,
         generator=ConstantVersionGenerator(DTYPE_TIMESTAMP, EMPTY_TIMESTAMP),
+        aggregation=None,
+    ),
+    SystemColumn(
+        name=TD_LOGICAL_SYSTEM_COLUMN_NAME,
+        category=SystemColumnCategory.STANDARD,
+        dtype=DTYPE_STRING,
+        default=EMPTY_LOGICAL,
+        language=Language.PYTHON,
+        inception=Inception.PROPAGATE,
+        required=True,
+        pristine=False,
+        generator=ConstantVersionGenerator(DTYPE_STRING, EMPTY_LOGICAL),
+        aggregation=None,
+    ),
+    SystemColumn(
+        name=TD_CREATED_SYSTEM_COLUMN_NAME,
+        category=SystemColumnCategory.STANDARD,
+        dtype=DTYPE_STRING,
+        default=EMPTY_CREATED,
+        language=Language.PYTHON,
+        inception=Inception.PROPAGATE,
+        required=True,
+        pristine=False,
+        generator=ConstantVersionGenerator(DTYPE_STRING, EMPTY_CREATED),
         aggregation=None,
     ),
 )

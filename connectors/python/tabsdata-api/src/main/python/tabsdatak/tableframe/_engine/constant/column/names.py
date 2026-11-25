@@ -13,6 +13,8 @@ TD_EXECUTION_SYSTEM_COLUMN_NAME = "$td.ver.execution"
 TD_TRANSACTION_SYSTEM_COLUMN_NAME = "$td.ver.transaction"
 TD_VERSION_SYSTEM_COLUMN_NAME = "$td.ver.version"
 TD_TIMESTAMP_SYSTEM_COLUMN_NAME = "$td.ver.timestamp"
+TD_LOGICAL_SYSTEM_COLUMN_NAME = "$td.ver.logical"
+TD_CREATED_SYSTEM_COLUMN_NAME = "$td.ver.created"
 
 TD_SERVER_TIMESTAMP_SYSTEM_COLUMN_NAME = "$td.opt.tst.srv"
 TD_USER_TIMESTAMP_SYSTEM_COLUMN_NAME = "$td.opt.tst.usr"

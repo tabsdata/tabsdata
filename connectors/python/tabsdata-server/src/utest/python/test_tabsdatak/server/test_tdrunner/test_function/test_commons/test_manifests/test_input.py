@@ -35,6 +35,8 @@ VERSIONED = InputRecord(
     execution_id="E",
     transaction_id="T",
     physical_table_data_version_id="V",
+    logical_table_data_version_id="L",
+    created_logical_table_data_version_id="C",
     triggered_on=TRIGGERED_ON,
 )
 
@@ -69,6 +71,8 @@ def test_write_produces_the_inputs_document(tmp_path):
                         "execution_id": None,
                         "transaction_id": None,
                         "physical_table_data_version_id": None,
+                        "logical_table_data_version_id": None,
+                        "created_logical_table_data_version_id": None,
                         "triggered_on": None,
                     },
                     {
@@ -79,6 +83,8 @@ def test_write_produces_the_inputs_document(tmp_path):
                         "execution_id": None,
                         "transaction_id": None,
                         "physical_table_data_version_id": None,
+                        "logical_table_data_version_id": None,
+                        "created_logical_table_data_version_id": None,
                         "triggered_on": None,
                     },
                 ],
@@ -126,6 +132,7 @@ def test_version_of_a_versioned_record():
         "T",
         "V",
     )
+    assert (version.logical, version.created) == ("L", "C")
     assert version.timestamp == datetime.fromtimestamp(
         TRIGGERED_ON / 1000, tz=timezone.utc
     )
@@ -142,3 +149,39 @@ def test_version_of_a_versioned_record():
 )
 def test_version_needs_every_version_field(field):
     assert replace(VERSIONED, **{field: None}).version() is None
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["logical_table_data_version_id", "created_logical_table_data_version_id"],
+)
+def test_version_leaves_a_missing_logical_version_unknown(field):
+    version = replace(VERSIONED, **{field: None}).version()
+    assert version is not None
+    assert None in (version.logical, version.created)
+
+
+def test_a_request_table_carries_the_version_that_created_its_data():
+    from tabsdatak.server._tdrunner.function._commons.document.message.request import (
+        InputTable,
+    )
+
+    table = InputTable.model_validate({
+        "collection_id": 1,
+        "collection": "c",
+        "table_id": "T-1",
+        "table": "t",
+        "table_version_id": "TV-1",
+        "execution_id": "E",
+        "transaction_id": "T",
+        "triggered_on": TRIGGERED_ON,
+        "logical_table_data_version_id": "L2",
+        "created_logical_table_data_version_id": "L1",
+        "physical_table_data_version_id": "P2",
+        "location": {"uri": "file:///a.parquet", "env_prefix": "ROOT"},
+        "input_idx": 0,
+        "table_pos": 0,
+        "version_pos": 1,
+    })
+    version = InputRecord.of(table).version()
+    assert (version.version, version.logical, version.created) == ("P2", "L2", "L1")
