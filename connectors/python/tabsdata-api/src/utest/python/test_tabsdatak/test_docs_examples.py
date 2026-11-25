@@ -29,7 +29,19 @@ import pytest
 import tabsdatak.dataquality as dq
 import tabsdatak.tableframe.datatypes as datatypes
 from tabsdatak.tableframe import TableFrame
-from tabsdatak.tableframe.functions import col, concat, lit, when
+from tabsdatak.tableframe.functions import (
+    all_horizontal,
+    any_horizontal,
+    coalesce,
+    col,
+    concat,
+    concat_list,
+    element,
+    int_range,
+    lit,
+    struct,
+    when,
+)
 import tabsdatak.tableframe.grok as grok
 import tabsdatak.tableframe.udf as udf
 from tabsdatak.tableframe.grok import ColumnDefinition
@@ -213,6 +225,13 @@ def _namespace() -> dict:
         "col": col,
         "lit": lit,
         "when": when,
+        "all_horizontal": all_horizontal,
+        "any_horizontal": any_horizontal,
+        "coalesce": coalesce,
+        "concat_list": concat_list,
+        "element": element,
+        "int_range": int_range,
+        "struct": struct,
         "concat": concat,
         "pl": pl,
         "pd": pd,

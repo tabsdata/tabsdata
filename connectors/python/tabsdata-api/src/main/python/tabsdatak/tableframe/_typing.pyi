@@ -91,6 +91,7 @@ PythonLiteral: TypeAlias = NonNestedLiteral | list[Any]
 RankMethod: TypeAlias = Literal["average", "min", "max", "dense", "ordinal", "random"]
 Roll: TypeAlias = Literal["raise", "forward", "backward"]
 RoundMode: TypeAlias = Literal["half_to_even", "half_away_from_zero", "to_zero"]
+SchemaDict: TypeAlias = Mapping[str, PolarsDataType]
 SelectorType: TypeAlias = Any
 TemporalLiteral: TypeAlias = date | time | datetime | timedelta
 TimeUnit: TypeAlias = Literal["ns", "us", "ms"]

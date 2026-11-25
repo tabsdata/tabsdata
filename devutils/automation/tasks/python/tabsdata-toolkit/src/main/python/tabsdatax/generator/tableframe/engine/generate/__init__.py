@@ -574,6 +574,8 @@ _VALUE_LIVE = {
 
 _LIVE_DATA = {
     None: 'pl.LazyFrame({"a": [1.0], "b": [2.0]})',
+    # element() stands for the item inside list.eval; it has no column to read.
+    (None, "element"): "None",
     "Expr": 'pl.LazyFrame({"a": [1, 2]})',
     "ExprStringNameSpace": 'pl.LazyFrame({"a": ["x1", "y2"]})',
     "ExprDateTimeNameSpace": (
@@ -726,9 +728,15 @@ _LIVE_ARGS: dict[str | tuple[str | None, str], str] = {
     ("TableFrame", "fill_null"): "0",
     ("TableFrame", "slice"): "0, 1",
     ("TableFrame", "sort"): '"a"',
+    (None, "all_horizontal"): '_td.col("a") > 0, _td.col("b") > 0',
+    (None, "any_horizontal"): '_td.col("a") > 0, _td.col("b") > 0',
+    (None, "coalesce"): '"a", "b"',
     (None, "col"): '"a"',
     (None, "concat"): "[_live_frame(), _live_frame()]",
+    (None, "concat_list"): '"a", "b"',
+    (None, "int_range"): "_td.len()",
     (None, "lit"): "1",
+    (None, "struct"): '"a", "b"',
     (None, "when"): '_td.col("a") > 1',
 }
 
@@ -887,19 +895,20 @@ def _render_functions_test(symbols: list[Symbol], root: str) -> str:
     for symbol in symbols:
         name = _member(symbol)
         safe = _safe(name)
-        lines += [
-            "",
-            f"def test_{safe}_delegates(monkeypatch):",
-            f"    spy = MagicMock(wraps=pl.{name})",
-            f"    monkeypatch.setattr(pl, {name!r}, spy)",
-            f"    {_live_call('_module', symbol)}",
-            "    spy.assert_called()",
-        ]
+        if symbol.id not in _FUNCTION_REPLACEMENTS:
+            lines += [
+                "",
+                f"def test_{safe}_delegates(monkeypatch):",
+                f"    spy = MagicMock(wraps=pl.{name})",
+                f"    monkeypatch.setattr(pl, {name!r}, spy)",
+                f"    {_live_call('_module', symbol)}",
+                "    spy.assert_called()",
+            ]
         lines += _live_test(
             safe,
             "runs",
             f"result = {_live_call('_module', symbol)}",
-            _LIVE_DATA[None],
+            _LIVE_DATA.get((None, name), _LIVE_DATA[None]),
         )
     return "\n".join(lines) + "\n"
 
@@ -1000,11 +1009,9 @@ def _render_functions_py(symbols: list[Symbol], root: str) -> str:
     ]
     for symbol in symbols:
         name = _member(symbol)
-        if name == "concat":
-            lines += _concat_function_lines()
-            continue
-        if name == "col":
-            lines += _col_function_lines(root)
+        custom = _FUNCTION_BODIES.get(symbol.id)
+        if custom is not None:
+            lines += custom(root)
             continue
         lines += [
             "",
@@ -1045,8 +1052,22 @@ _API_SPEC_TYPES = ("TableFrameSpec", "TableFramesSpec")
 # ours rather than the polars signature the manifest records. concat takes the
 # TableFrame None/empty contract, so it is typed with our table specs. join only
 # accepts the parameters its hook forwards (see _HOOK_SHAPES["join"]). when
-# returns our When, which polars annotates through its package alias.
+# returns our When, which polars annotates through its package alias. coalesce,
+# int_range and struct are lazy-only: polars returns a Series when eager is
+# true, which has no wrapper, so eager is dropped.
 _SIGNATURE_OVERRIDES = {
+    "functions.coalesce": (
+        "(exprs: 'IntoExpr | Iterable[IntoExpr]', *more_exprs: 'IntoExpr') -> 'Expr'"
+    ),
+    "functions.int_range": (
+        "(start: 'int | IntoExprColumn' = 0, end: 'int | IntoExprColumn | None' ="
+        " None, step: 'int' = 1, *, dtype: 'PolarsIntegerType | DataTypeExpr' ="
+        " Int64) -> 'Expr'"
+    ),
+    "functions.struct": (
+        "(*exprs: 'IntoExpr | Iterable[IntoExpr]', schema: 'SchemaDict | None' ="
+        " None, **named_exprs: 'IntoExpr') -> 'Expr'"
+    ),
     "functions.when": (
         "(*predicates: 'IntoExprColumn | Iterable[IntoExprColumn] | bool',"
         " **constraints: 'Any') -> 'When'"
@@ -1119,6 +1140,72 @@ def _concat_function_lines() -> list[str]:
         "        ),",
         "    )",
     ]
+
+
+def _all_function_lines(root: str) -> list[str]:
+    # all is col("*"), so a pattern leaves out the internal columns as in col;
+    # with names it is the AND of those columns, as in polars.
+    return [
+        "",
+        "def all(*names, ignore_nulls=True):",
+        f"    from {root}._engine.column.selection import hide_internal_columns",
+        "",
+        '    u_names = unwrap(names) or ("*",)',
+        "    columns = hide_internal_columns(pl.col(*u_names), u_names)",
+        "    if not names:",
+        "        return wrap(columns)",
+        "    return wrap(columns.all(ignore_nulls=ignore_nulls))",
+        "",
+    ]
+
+
+def _inputs_function_lines(name: str, root: str, lazy: bool = False) -> list[str]:
+    # A function that takes columns as its inputs reads a string as pl.col, so a
+    # pattern given as a string leaves out the internal columns, as in col.
+    # lazy forces eager off, for the functions that would return a Series.
+    eager = ", eager=False" if lazy else ""
+    return [
+        "",
+        f"def {name}(*args, **kwargs):",
+        f"    from {root}._engine.column.scope import user_inputs",
+        "",
+        "    u_args = user_inputs(unwrap(args))",
+        "    u_kwargs = user_inputs(unwrap(kwargs))",
+        f"    return wrap(pl.{name}(*u_args, **u_kwargs{eager}))",
+        "",
+    ]
+
+
+def _lazy_function_lines(name: str) -> list[str]:
+    return [
+        "",
+        f"def {name}(*args, **kwargs):",
+        f"    return wrap(pl.{name}(*unwrap(args), **unwrap(kwargs), eager=False))",
+        "",
+    ]
+
+
+# Free functions with a custom generated body, keyed by symbol id.
+_FUNCTION_BODIES = {
+    "functions.all": _all_function_lines,
+    "functions.all_horizontal": lambda root: _inputs_function_lines(
+        "all_horizontal", root
+    ),
+    "functions.any_horizontal": lambda root: _inputs_function_lines(
+        "any_horizontal", root
+    ),
+    "functions.coalesce": lambda root: _inputs_function_lines(
+        "coalesce", root, lazy=True
+    ),
+    "functions.col": _col_function_lines,
+    "functions.concat": lambda root: _concat_function_lines(),
+    "functions.concat_list": lambda root: _inputs_function_lines("concat_list", root),
+    "functions.int_range": lambda root: _lazy_function_lines("int_range"),
+    "functions.struct": lambda root: _inputs_function_lines("struct", root, lazy=True),
+}
+
+# Free functions whose body does not call the polars function of the same name.
+_FUNCTION_REPLACEMENTS = frozenset({"functions.all"})
 
 
 def _render_value_class_py(symbols: list[Symbol], root: str) -> str:

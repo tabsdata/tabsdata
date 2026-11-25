@@ -26,7 +26,8 @@ Each distribution keeps its code in `src/main/python/tabsdatak/`.
   `stream_publisher`, `CronTrigger`, `TablesTrigger`, `AllTablesTrigger`,
   `Secret`, the `Src` / `Dest` / `StreamSrc` bases, the `*Spec` type aliases
 - `tableframe/` → `TableFrame`; `tableframe/functions.py` → `col()`, `lit()`,
-  `when()`, `concat()`
+  `when()`, `struct()`, `coalesce()`, `concat()` and the other expression
+  functions
 - `dataquality/` → `DataQuality`, classifiers, operators
 - `error.py` → `TabsdataException`, `ApiException`, `ApiErrorCode`
 - `_connectors.py` → connector discovery: `avail_srcs()`,

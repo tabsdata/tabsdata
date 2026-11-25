@@ -28,6 +28,59 @@ def _live_frame():
     return TableFrame.from_dict({"a": [1.0], "b": [2.0]})
 
 
+def test_all_horizontal_delegates(monkeypatch):
+    spy = MagicMock(wraps=pl.all_horizontal)
+    monkeypatch.setattr(pl, "all_horizontal", spy)
+    _module.all_horizontal(_td.col("a") > 0, _td.col("b") > 0)
+    spy.assert_called()
+
+
+def test_all_horizontal_runs():
+    result = _module.all_horizontal(_td.col("a") > 0, _td.col("b") > 0)
+    _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
+
+
+def test_any_horizontal_delegates(monkeypatch):
+    spy = MagicMock(wraps=pl.any_horizontal)
+    monkeypatch.setattr(pl, "any_horizontal", spy)
+    _module.any_horizontal(_td.col("a") > 0, _td.col("b") > 0)
+    spy.assert_called()
+
+
+def test_any_horizontal_runs():
+    result = _module.any_horizontal(_td.col("a") > 0, _td.col("b") > 0)
+    _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
+
+
+def test_all_runs():
+    result = _module.all()
+    _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
+
+
+def test_concat_list_delegates(monkeypatch):
+    spy = MagicMock(wraps=pl.concat_list)
+    monkeypatch.setattr(pl, "concat_list", spy)
+    _module.concat_list("a", "b")
+    spy.assert_called()
+
+
+def test_concat_list_runs():
+    result = _module.concat_list("a", "b")
+    _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
+
+
+def test_struct_delegates(monkeypatch):
+    spy = MagicMock(wraps=pl.struct)
+    monkeypatch.setattr(pl, "struct", spy)
+    _module.struct("a", "b")
+    spy.assert_called()
+
+
+def test_struct_runs():
+    result = _module.struct("a", "b")
+    _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
+
+
 def test_col_delegates(monkeypatch):
     spy = MagicMock(wraps=pl.col)
     monkeypatch.setattr(pl, "col", spy)
@@ -52,6 +105,42 @@ def test_concat_runs():
     _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
 
 
+def test_element_delegates(monkeypatch):
+    spy = MagicMock(wraps=pl.element)
+    monkeypatch.setattr(pl, "element", spy)
+    _module.element()
+    spy.assert_called()
+
+
+def test_element_runs():
+    result = _module.element()
+    _evaluate(result, None)
+
+
+def test_coalesce_delegates(monkeypatch):
+    spy = MagicMock(wraps=pl.coalesce)
+    monkeypatch.setattr(pl, "coalesce", spy)
+    _module.coalesce("a", "b")
+    spy.assert_called()
+
+
+def test_coalesce_runs():
+    result = _module.coalesce("a", "b")
+    _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
+
+
+def test_len_delegates(monkeypatch):
+    spy = MagicMock(wraps=pl.len)
+    monkeypatch.setattr(pl, "len", spy)
+    _module.len()
+    spy.assert_called()
+
+
+def test_len_runs():
+    result = _module.len()
+    _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
+
+
 def test_lit_delegates(monkeypatch):
     spy = MagicMock(wraps=pl.lit)
     monkeypatch.setattr(pl, "lit", spy)
@@ -61,6 +150,18 @@ def test_lit_delegates(monkeypatch):
 
 def test_lit_runs():
     result = _module.lit(1)
+    _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
+
+
+def test_int_range_delegates(monkeypatch):
+    spy = MagicMock(wraps=pl.int_range)
+    monkeypatch.setattr(pl, "int_range", spy)
+    _module.int_range(_td.len())
+    spy.assert_called()
+
+
+def test_int_range_runs():
+    result = _module.int_range(_td.len())
     _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
 
 

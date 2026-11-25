@@ -77,3 +77,24 @@ def user_cast(schema: pl_.Schema, user: list[str], dtypes) -> dict:
             ):
                 mapping[name] = target
     return mapping
+
+
+def user_inputs(values):
+    """The inputs of an expression function, with every pattern given as a
+    string (a wildcard or a regular expression) narrowed as ``col`` narrows it,
+    without the internal columns. Polars reads a string as ``pl.col``, so a
+    ``"*"`` handed to ``struct`` or ``coalesce`` would otherwise bring the
+    internal columns into the result."""
+    if isinstance(values, Mapping):
+        return {name: _user_input(value) for name, value in values.items()}
+    return [_user_input(value) for value in values]
+
+
+def _user_input(value):
+    from tabsdatak.tableframe._engine.column.selection import hide_internal_patterns
+
+    if isinstance(value, str):
+        return hide_internal_patterns((value,))[0]
+    if isinstance(value, (list, tuple)):
+        return list(hide_internal_patterns(tuple(value)))
+    return value

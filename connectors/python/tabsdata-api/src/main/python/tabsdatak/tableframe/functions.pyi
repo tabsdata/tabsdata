@@ -3,10 +3,12 @@
 
 """Free functions that build column expressions and combine frames.
 
-Import these from `tabsdatak.tableframe.functions`. `col`, `lit` and
-`when` build `Expr` values consumed by `TableFrame.select` /
-`with_columns` / `filter` / `group_by(...).agg`; `concat` stacks whole
-`TableFrame`s.
+Import these from `tabsdatak.tableframe.functions`. `col`, `lit`, `all`
+and `when` build `Expr` values consumed by `TableFrame.select` /
+`with_columns` / `filter` / `group_by(...).agg`. `coalesce`, `struct`,
+`concat_list`, `any_horizontal` and `all_horizontal` combine several
+columns into one, row by row; `len` and `int_range` count and number
+rows. `concat` stacks whole `TableFrame`s.
 """
 
 from __future__ import annotations
@@ -33,12 +35,150 @@ from typing import (
 from tabsdatak.api import TableFrameSpec, TableFramesSpec
 from tabsdatak.tableframe._typing import (
     ConcatMethod,
+    IntoExpr,
     IntoExprColumn,
     PolarsDataType,
+    PolarsIntegerType,
     PythonDataType,
+    SchemaDict,
 )
 from tabsdatak.tableframe.expr import Expr
 from tabsdatak.tableframe.whenthen import When
+
+def all_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
+    """Return whether every given boolean expression holds, row by row.
+
+    :categories: logic
+
+    A null among the inputs gives null, unless another input is false.
+
+    Args:
+        exprs: Boolean columns or expressions, as positional arguments or
+            iterables. A string is read as a column name; `"*"` or a
+            regular expression matches the user and meta columns, never
+            the internal ones, as in `col`.
+
+    Examples:
+        .. code-block:: python
+
+            tf.filter(all_horizontal(col("v") > 0, col("v") < 100))
+    """
+
+def any_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr:
+    """Return whether any given boolean expression holds, row by row.
+
+    :categories: logic
+
+    A null among the inputs gives null, unless another input is true.
+
+    Args:
+        exprs: Boolean columns or expressions, as positional arguments or
+            iterables. A string is read as a column name; `"*"` or a
+            regular expression matches the user and meta columns, never
+            the internal ones, as in `col`.
+
+    Examples:
+        .. code-block:: python
+
+            tf.filter(any_horizontal(col("v").is_null(), col("g").is_null()))
+
+        A wildcard checks every user and meta column at once:
+
+        .. code-block:: python
+
+            tf.with_columns(any_horizontal(col("*").is_null()).alias("incomplete"))
+    """
+
+def all(*names: str, ignore_nulls: bool = True) -> Expr:
+    """Select every user and meta column, or AND the given boolean columns.
+
+    :categories: projection
+
+    Without names it is `col("*")`: every user and `@td.*` meta column,
+    never the `$td.*` internal columns. With names it reduces each of
+    those boolean columns to whether all of its values are true.
+
+    Args:
+        names: Boolean columns to reduce. When given, the result is an
+            aggregation of each of them.
+        ignore_nulls: With names, ignore null values (default). When false,
+            a null among otherwise true values gives null.
+
+    It shares its name with a Python built-in, so import the module and
+    call it through it, as the examples do.
+
+    Examples:
+        .. code-block:: python
+
+            from tabsdatak.tableframe import functions as f
+
+            tf.select(f.all())
+            tf.with_columns(f.struct(f.all()).alias("row"))
+
+        With names, it reduces boolean columns:
+
+        .. code-block:: python
+
+            from tabsdatak.tableframe import functions as f
+
+            tf.with_columns((f.col("v") > 0).alias("positive")).select(f.all("positive"))
+    """
+
+def concat_list(exprs: IntoExpr | Iterable[IntoExpr], *more_exprs: IntoExpr) -> Expr:
+    """Combine several columns into one list column, row by row.
+
+    :categories: manipulation
+
+    Each row gets a list holding the value of every input, in order. An
+    input that is already a list contributes its items.
+
+    Args:
+        exprs: Columns or expressions to combine. A string is read as a
+            column name; `"*"` or a regular expression matches the user
+            and meta columns, never the internal ones.
+        more_exprs: Additional columns or expressions, as positional
+            arguments.
+
+    Examples:
+        .. code-block:: python
+
+            tf.with_columns(concat_list("v", col("v") * 2).alias("pair"))
+    """
+
+def struct(
+    *exprs: IntoExpr | Iterable[IntoExpr],
+    schema: SchemaDict | None = None,
+    **named_exprs: IntoExpr,
+) -> Expr:
+    """Combine several columns into one struct column, row by row.
+
+    :categories: manipulation
+
+    Each input becomes a field of the struct, named after its column. A
+    struct of the user and meta columns is a common way to treat a whole
+    row as one value, for example to hash it or encode it as JSON.
+
+    Args:
+        exprs: Columns or expressions to combine. A string is read as a
+            column name; `"*"` or a regular expression matches the user
+            and meta columns, never the internal ones.
+        schema: The field names and data types of the struct, to cast the
+            fields to.
+        named_exprs: Additional fields, named by their keyword.
+
+    Examples:
+        .. code-block:: python
+
+            tf.with_columns(struct("id", "g").alias("key"))
+
+        Keyword arguments name the fields, and a wildcard takes every user
+        column:
+
+        .. code-block:: python
+
+            tf.with_columns(struct(double=col("v") * 2, group="g").alias("s"))
+            tf.with_columns(struct(col("*")).alias("row"))
+    """
 
 def col(
     name: str
@@ -106,6 +246,59 @@ def concat(items: TableFramesSpec, *, how: ConcatMethod = "vertical") -> TableFr
     """
     # devguide-ref: concat schema alignment
 
+def element() -> Expr:
+    """Refer to each item inside an expression evaluated over a list.
+
+    :categories: projection
+
+    It stands for the items of a list wherever an expression is run on
+    them. It is not a column and cannot be used on its own.
+
+    Examples:
+        .. code-block:: python
+
+            positive = element() > 0
+    """
+
+def coalesce(exprs: IntoExpr | Iterable[IntoExpr], *more_exprs: IntoExpr) -> Expr:
+    """Return the first value that is not null among several columns, row by row.
+
+    :categories: manipulation
+
+    Args:
+        exprs: Columns or expressions, tried in order. A string is read as
+            a column name; `"*"` or a regular expression matches the user
+            and meta columns, never the internal ones. Wrap a literal
+            fallback in `lit`.
+        more_exprs: Additional columns or expressions, as positional
+            arguments.
+
+    Examples:
+        .. code-block:: python
+
+            tf.with_columns(coalesce("v", lit(0.0)).alias("filled"))
+    """
+
+def len() -> Expr:
+    """Return the number of rows.
+
+    :categories: aggregation
+
+    In a `select` it counts the rows of the `TableFrame`, and in an `agg`
+    the rows of each group. Null values are counted.
+
+    It shares its name with a Python built-in, so import the module and
+    call it through it, as the examples do.
+
+    Examples:
+        .. code-block:: python
+
+            from tabsdatak.tableframe import functions as f
+
+            tf.select(f.len().alias("rows"))
+            tf.group_by("g").agg(f.len().alias("rows"))
+    """
+
 def lit(
     value: Any, dtype: PolarsDataType | None = None, *, allow_object: bool = False
 ) -> Expr:
@@ -127,6 +320,34 @@ def lit(
 
             tf.with_columns(lit(7).alias("c"))
             tf.select(lit(1.5).alias("r"))
+    """
+
+def int_range(
+    start: int | IntoExprColumn = 0,
+    end: int | IntoExprColumn | None = None,
+    step: int = 1,
+    *,
+    dtype: PolarsIntegerType = Int64,
+) -> Expr:
+    """Generate a column of consecutive integers.
+
+    :categories: generation
+
+    With a single argument the range starts at 0 and ends before it, so
+    a range up to `len()` numbers the rows from 0.
+
+    Args:
+        start: First value, or the end when it is the only argument.
+        end: Value the range stops before.
+        step: Distance between consecutive values.
+        dtype: Integer data type of the result.
+
+    Examples:
+        .. code-block:: python
+
+            from tabsdatak.tableframe import functions as f
+
+            tf.with_columns(f.int_range(f.len()).alias("position"))
     """
 
 def when(

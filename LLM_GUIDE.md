@@ -17,7 +17,7 @@ The public surface lives in the `tabsdatak` namespace:
 |--------|----------|
 | `tabsdatak.api` | Decorators, triggers, `Secret`, `TableFrameSpec` / `TableFramesSpec` |
 | `tabsdatak.tableframe` | `TableFrame` |
-| `tabsdatak.tableframe.functions` | `col`, `lit`, `when`, `concat` |
+| `tabsdatak.tableframe.functions` | `col`, `lit`, `all`, `when`, `coalesce`, `struct`, `concat_list`, `any_horizontal`, `all_horizontal`, `len`, `int_range`, `concat` |
 | `tabsdatak.conn.<name>` | One package per connector: `<Vendor>Src`, `<Vendor>Dest`, `<Vendor>SrcConn`, `<Vendor>DestConn` |
 | `tabsdatak.conn.common.types` | Credentials (`UserPassword`, `AwsAccessSecretKey`, `GCPJson`, `AzureAccountKey`, ...) |
 | `tabsdatak.dataquality` | `DataQuality`, classifiers, operators |
@@ -403,6 +403,11 @@ def orders_by_tier(orders: TableFrameSpec, customers: TableFrameSpec) -> TableFr
 - `lit(42)` — create a literal value in expressions
 - `when(cond).then(a).otherwise(b)` — choose a value per row; without
   `otherwise` the other rows are null
+- `coalesce(a, b)`, `struct(a, b)`, `concat_list(a, b)`, `any_horizontal(...)`,
+  `all_horizontal(...)` — combine several columns into one, row by row
+- `len()` — count rows; `int_range(len())` numbers them
+- `all()` — every user and meta column, like `col("*")`: a wildcard never
+  matches the `$td.*` internal columns
 - `concat([df1, df2])` — concatenate several TableFrames, skipping `None`;
   `None` when none is left
 

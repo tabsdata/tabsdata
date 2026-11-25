@@ -9,6 +9,48 @@ from tabsdatak.tableframe._core.hooks import compute
 from tabsdatak.tableframe._core.translate import unwrap, wrap
 
 
+def all_horizontal(*args, **kwargs):
+    from tabsdatak.tableframe._engine.column.scope import user_inputs
+
+    u_args = user_inputs(unwrap(args))
+    u_kwargs = user_inputs(unwrap(kwargs))
+    return wrap(pl.all_horizontal(*u_args, **u_kwargs))
+
+
+def any_horizontal(*args, **kwargs):
+    from tabsdatak.tableframe._engine.column.scope import user_inputs
+
+    u_args = user_inputs(unwrap(args))
+    u_kwargs = user_inputs(unwrap(kwargs))
+    return wrap(pl.any_horizontal(*u_args, **u_kwargs))
+
+
+def all(*names, ignore_nulls=True):
+    from tabsdatak.tableframe._engine.column.selection import hide_internal_columns
+
+    u_names = unwrap(names) or ("*",)
+    columns = hide_internal_columns(pl.col(*u_names), u_names)
+    if not names:
+        return wrap(columns)
+    return wrap(columns.all(ignore_nulls=ignore_nulls))
+
+
+def concat_list(*args, **kwargs):
+    from tabsdatak.tableframe._engine.column.scope import user_inputs
+
+    u_args = user_inputs(unwrap(args))
+    u_kwargs = user_inputs(unwrap(kwargs))
+    return wrap(pl.concat_list(*u_args, **u_kwargs))
+
+
+def struct(*args, **kwargs):
+    from tabsdatak.tableframe._engine.column.scope import user_inputs
+
+    u_args = user_inputs(unwrap(args))
+    u_kwargs = user_inputs(unwrap(kwargs))
+    return wrap(pl.struct(*u_args, **u_kwargs, eager=False))
+
+
 def col(*args, **kwargs):
     from tabsdatak.tableframe._engine.column.selection import hide_internal_columns
 
@@ -47,8 +89,28 @@ def concat(items=None, how="vertical"):
     )
 
 
+def element(*args, **kwargs):
+    return wrap(pl.element(*unwrap(args), **unwrap(kwargs)))
+
+
+def coalesce(*args, **kwargs):
+    from tabsdatak.tableframe._engine.column.scope import user_inputs
+
+    u_args = user_inputs(unwrap(args))
+    u_kwargs = user_inputs(unwrap(kwargs))
+    return wrap(pl.coalesce(*u_args, **u_kwargs, eager=False))
+
+
+def len(*args, **kwargs):
+    return wrap(pl.len(*unwrap(args), **unwrap(kwargs)))
+
+
 def lit(*args, **kwargs):
     return wrap(pl.lit(*unwrap(args), **unwrap(kwargs)))
+
+
+def int_range(*args, **kwargs):
+    return wrap(pl.int_range(*unwrap(args), **unwrap(kwargs), eager=False))
 
 
 def when(*args, **kwargs):

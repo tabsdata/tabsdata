@@ -5026,7 +5026,7 @@
       "signature": "(*exprs: 'IntoExpr | Iterable[IntoExpr]') -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -5037,7 +5037,7 @@
       "signature": "(*exprs: 'IntoExpr | Iterable[IntoExpr]') -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -5103,7 +5103,7 @@
       "signature": "(*names: 'str', ignore_nulls: 'bool' = True) -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -5213,7 +5213,7 @@
       "signature": "(exprs: 'IntoExpr | Iterable[IntoExpr]', *more_exprs: 'IntoExpr') -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -5246,7 +5246,7 @@
       "signature": "(*exprs: 'IntoExpr | Iterable[IntoExpr]', schema: 'SchemaDict | None' = None, eager: 'bool' = False, **named_exprs: 'IntoExpr') -> 'Expr | Series'",
       "returns": "Expr | Series",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -5400,7 +5400,7 @@
       "signature": "() -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -5763,7 +5763,7 @@
       "signature": "(exprs: 'IntoExpr | Iterable[IntoExpr]', *more_exprs: 'IntoExpr', eager: 'bool' = False) -> 'Expr | Series'",
       "returns": "Expr | Series",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -5829,7 +5829,7 @@
       "signature": "() -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -5917,7 +5917,7 @@
       "signature": "(start: 'int | IntoExprColumn' = 0, end: 'int | IntoExprColumn | None' = None, step: 'int' = 1, *, dtype: 'PolarsIntegerType | DataTypeExpr' = Int64, eager: 'bool' = False) -> 'Expr | Series'",
       "returns": "Expr | Series",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {

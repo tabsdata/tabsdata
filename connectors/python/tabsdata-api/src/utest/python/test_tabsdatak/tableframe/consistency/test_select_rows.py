@@ -530,6 +530,8 @@ LEAVES = {
     "v": lambda: td.col("v"),
     "k": lambda: td.col("k"),
     "lit": lambda: td.lit(2),
+    "row": lambda: td.int_range(td.len()),
+    "len": lambda: td.len(),
 }
 IN_PLACE = {
     "abs": lambda e: e.abs(),
@@ -554,6 +556,11 @@ TWO_INPUTS = {
     "times": lambda a, b: a * b,
     "greater": lambda a, b: a > b,
     "when": lambda a, b: td.when(a > 3).then(a).otherwise(b),
+    "coalesce": lambda a, b: td.coalesce(a, b),
+    "struct": lambda a, b: td.struct(a.alias("a"), b.alias("b")),
+    "concat_list": lambda a, b: td.concat_list(a, b),
+    "any_horizontal": lambda a, b: td.any_horizontal(a > 3, b > 3),
+    "all_horizontal": lambda a, b: td.all_horizontal(a > 3, b > 3),
 }
 
 

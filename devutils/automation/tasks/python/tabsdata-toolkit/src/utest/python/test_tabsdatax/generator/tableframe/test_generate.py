@@ -331,6 +331,45 @@ def test_multiple_classes_in_one_module(main_root):
     assert "@register(_PlWhen)" in text and "@register(_PlThen)" in text
 
 
+def _function(name: str, signature: str = "() -> 'Expr'") -> Symbol:
+    return Symbol(
+        f"functions.{name}",
+        f"polars.functions.{name}",
+        f"{ROOT}.functions",
+        None,
+        signature,
+        "Expr",
+        False,
+    )
+
+
+def test_functions_that_take_columns_read_patterns_as_col_does(main_root):
+    report = _report()
+    report.symbols += [_function("struct"), _function("any_horizontal")]
+    perform(report, ROOT, str(main_root))
+    funcs = (main_root / "pkg" / "wrap" / "functions.py").read_text()
+    assert f"from {ROOT}._engine.column.scope import user_inputs" in funcs
+    assert "return wrap(pl.struct(*u_args, **u_kwargs, eager=False))" in funcs
+    assert "return wrap(pl.any_horizontal(*u_args, **u_kwargs))" in funcs
+    stub = (main_root / "pkg" / "wrap" / "functions.pyi").read_text()
+    assert "eager" not in stub
+
+
+def test_all_leaves_out_the_internal_columns_and_has_no_delegation_test(tmp_path):
+    code = tmp_path / "code" / "src" / "main" / "python"
+    tests = tmp_path / "tests" / "src" / "utest" / "python"
+    report = _report()
+    report.symbols += [_function("all"), _function("element")]
+    perform(report, ROOT, str(code), test_root=str(tests))
+    funcs = (code / "pkg" / "wrap" / "functions.py").read_text()
+    assert "def all(*names, ignore_nulls=True):" in funcs
+    assert "hide_internal_columns(pl.col(*u_names), u_names)" in funcs
+    text = (tests / "test_functions.py").read_text()
+    assert "def test_all_runs():" in text
+    assert "def test_all_delegates" not in text
+    assert "def test_element_delegates" in text
+
+
 def test_a_then_is_an_expression(main_root):
     report = _report()
     report.symbols += [
