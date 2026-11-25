@@ -2,6 +2,24 @@
 # Copyright 2026 Tabsdata Inc.
 #
 
+"""Selects that move their rows, run as that move on the whole frame.
+
+The row operation of each expression, what it moves, its predicate or keys
+and its options are read from the JSON form polars serializes expressions in,
+and the rest of the expression is rebuilt from that form with
+``Expr.deserialize``: selection.py describes that dependency on polars, its
+limits and the alternative to it. Every expression goes through the read
+back here, so one nested deeper than polars reads back is not moved, and its
+system columns are restated.
+
+After a polars upgrade, the tests of test_select_rows.py under "what the move
+takes from polars" say what changed: the name and the fields of each row
+operation, every option the move reads from it, the leaves that read the
+frame, and the depth an expression is read back at. A field or an option
+polars adds to a row operation fails them until the move either honours it
+or refuses the operation.
+"""
+
 from __future__ import annotations
 
 import io
@@ -164,7 +182,7 @@ def _reads(node) -> bool:
     if node == "Len":
         return True
     if isinstance(node, dict):
-        if {"Column", "Selector", "Nth"} & set(node):
+        if {"Column", "Selector"} & set(node):
             return True
         return any(_reads(value) for value in node.values())
     if isinstance(node, list):

@@ -9,6 +9,7 @@ import io
 import itertools
 import logging
 import random
+import warnings
 
 import polars as pl
 import pytest
@@ -18,12 +19,15 @@ from tabsdatak.tableframe import functions as td
 from tabsdatak.tableframe._core.translate import unwrap
 from tabsdatak.tableframe._engine.column.moving import (
     _move_of,
+    _reads,
     _tree,
     move_rows_first,
 )
 from tabsdatak.tableframe._engine.column.selection import (
     DEEP,
     READ_BACK_DEPTH,
+    _POSITIONAL,
+    _RENAMES,
     _depth,
     _operation,
     _with_placeholder_columns,
@@ -454,6 +458,56 @@ def test_a_deep_expression_that_is_not_read_back_does_not_warn(caplog):
     assert not caplog.records
 
 
+# What the check takes from polars: one of these failing after a polars
+# upgrade names the part of selection.py to bring up to date.
+PLACEHOLDERS = {
+    "Selector": pl.all(),
+    "IntRange": pl.int_range(pl.len()),
+    "Eval": ITEMS.list.eval(pl.element() * 2),
+}
+READ_BACK_CALLS = 32
+POLARS_CHECKED = "2.1.0"
+
+
+def test_what_the_check_takes_from_polars_was_checked_with_this_polars():
+    assert pl.__version__ == POLARS_CHECKED, (
+        "selection.py and moving.py read the form polars serializes expressions"
+        " in, which may change with any version: once the other tests of this"
+        " module pass with the new one, name it here and in their docstrings."
+    )
+
+
+def test_every_operation_the_check_trusts_by_name_is_pinned():
+    assert _POSITIONAL | _RENAMES <= set(OPERATIONS)
+
+
+@pytest.mark.parametrize("name", sorted(_POSITIONAL))
+def test_polars_counts_each_trusted_operation_as_keeping_the_length(name):
+    assert OPERATIONS[name].meta.is_length_preserving()
+
+
+def test_polars_writes_and_reads_back_an_expression_as_json_without_a_warning():
+    expression = pl.when(A.shift(1) > B).then(pl.all().first()).otherwise(0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        text = expression.meta.serialize(format="json")
+        read_back = pl.Expr.deserialize(io.StringIO(text), format="json")
+    assert read_back.meta.eq(expression)
+
+
+@pytest.mark.parametrize(("marker", "expression"), list(PLACEHOLDERS.items()))
+def test_polars_marks_what_needs_a_placeholder(marker, expression):
+    assert f'"{marker}"' in (expression + 1).meta.serialize(format="json")
+
+
+@pytest.mark.parametrize("expression", **_named(PLACEHOLDERS))
+def test_an_expression_that_is_read_back_keeps_the_rows_many_calls_deep(expression):
+    nested = functools.reduce(
+        lambda inner, _: inner.abs(), range(READ_BACK_CALLS), expression
+    )
+    assert keeps_rows(["k", nested])
+
+
 def _versioned(data: dict, idx: int, version: str) -> TableFrame:
     from datetime import datetime, timezone
 
@@ -871,6 +925,8 @@ def test_stacked_rows_keep_their_own_version_through_a_select_that_moves_them(
     assert wrong.height == 0
 
 
+# What the move takes from polars: one of these failing after a polars upgrade
+# names the part of moving.py to bring up to date.
 SORT_OPTIONS = {
     "descending": True,
     "nulls_last": True,
@@ -981,6 +1037,61 @@ def test_a_select_warns_once_of_a_deep_expression_the_check_and_the_move_read(ca
     assert not keeps_rows([expression])
     assert move_rows_first(data, [expression], pl.Schema({"literal": pl.Int64})) is None
     assert len(caplog.records) == 1
+
+
+FIELDS = {
+    "filter": (V.filter(pl.col("k")), "Filter", {"input", "by"}),
+    "slice": (V.slice(2, 5), "Slice", {"input", "offset", "length"}),
+    "sort": (V.sort(), "Sort", {"expr", "options"}),
+    "sort_by": (V.sort_by("k"), "SortBy", {"expr", "by", "sort_options"}),
+    "reverse": (V.reverse(), "Function", {"input", "function"}),
+    "drop_nulls": (V.drop_nulls(), "Function", {"input", "function"}),
+    "diff dropping rows": (
+        V.diff(1, null_behavior="drop"),
+        "Function",
+        {"input", "function"},
+    ),
+}
+READING = {
+    "column": V,
+    "wildcard": pl.all(),
+    "column by index": pl.nth(0),
+    "first column": pl.first(),
+    "row count": pl.len(),
+    "aggregate": V.sum() + 1,
+}
+CONSTANT = {
+    "literal": pl.lit(1),
+    "literal operation": pl.lit(1) + 2,
+    "literal series": pl.lit(pl.Series([1, 2, 3])),
+}
+
+
+@pytest.mark.parametrize(("expression", "name", "fields"), **_named(FIELDS))
+def test_polars_gives_each_row_operation_no_field_the_move_does_not_read(
+    expression, name, fields
+):
+    tree = _tree(expression)
+    assert list(tree) == [name]
+    assert set(tree[name]) == fields
+
+
+@pytest.mark.parametrize("expression", **_named(READING))
+def test_polars_serializes_what_reads_the_frame_as_the_move_reads_it(expression):
+    assert _reads(_tree(expression))
+
+
+@pytest.mark.parametrize("expression", **_named(CONSTANT))
+def test_polars_serializes_a_constant_as_reading_nothing(expression):
+    assert not _reads(_tree(expression))
+
+
+def test_a_select_that_moves_rows_is_moved_first_many_calls_deep():
+    data = _moving_data()
+    nested = functools.reduce(
+        lambda inner, _: inner.abs(), range(READ_BACK_CALLS), V.sort()
+    )
+    assert move_rows_first(data, [nested], data.select(nested).collect_schema())
 
 
 # A select never runs where polars would fail it, and never gives other values
