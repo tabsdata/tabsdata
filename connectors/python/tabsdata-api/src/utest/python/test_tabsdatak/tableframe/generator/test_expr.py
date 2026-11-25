@@ -25,6 +25,16 @@ def _evaluate(result, data):
         data.select(inner).collect()
 
 
+def test_bin_delegates():
+    inner = MagicMock()
+    getattr(Expr._wrap(inner), "bin")
+
+
+def test_bin_runs():
+    result = Expr._wrap(pl.col("a")).bin
+    _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
+
+
 def test_dt_delegates():
     inner = MagicMock()
     getattr(Expr._wrap(inner), "dt")
@@ -35,6 +45,16 @@ def test_dt_runs():
     _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
 
 
+def test_list_delegates():
+    inner = MagicMock()
+    getattr(Expr._wrap(inner), "list")
+
+
+def test_list_runs():
+    result = Expr._wrap(pl.col("a")).list
+    _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
+
+
 def test_str_delegates():
     inner = MagicMock()
     getattr(Expr._wrap(inner), "str")
@@ -42,6 +62,16 @@ def test_str_delegates():
 
 def test_str_runs():
     result = Expr._wrap(pl.col("a")).str
+    _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
+
+
+def test_struct_delegates():
+    inner = MagicMock()
+    getattr(Expr._wrap(inner), "struct")
+
+
+def test_struct_runs():
+    result = Expr._wrap(pl.col("a")).struct
     _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
 
 

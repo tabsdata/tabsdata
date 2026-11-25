@@ -28,6 +28,7 @@ consumer registers via ``set_hook``/``chain``.
 from __future__ import annotations
 
 import ast
+import builtins
 import datetime
 import subprocess
 import sys
@@ -565,8 +566,11 @@ _VALUE_LIVE = {
         'ChainedWhen._wrap(pl.when(pl.col("a") > 1).then(1).when(pl.col("a") > 0))'
     ),
     "Expr": 'Expr._wrap(pl.col("a"))',
+    "ExprBinaryNameSpace": 'ExprBinaryNameSpace._wrap(pl.col("a").bin)',
     "ExprDateTimeNameSpace": 'ExprDateTimeNameSpace._wrap(pl.col("a").dt)',
+    "ExprListNameSpace": 'ExprListNameSpace._wrap(pl.col("a").list)',
     "ExprStringNameSpace": 'ExprStringNameSpace._wrap(pl.col("a").str)',
+    "ExprStructNameSpace": 'ExprStructNameSpace._wrap(pl.col("a").struct)',
     "Schema": 'Schema._wrap(pl.Schema({"a": pl.Float64(), "b": pl.String()}))',
     "Then": 'Then._wrap(pl.when(pl.col("a") > 1).then(1))',
     "When": 'When._wrap(pl.when(pl.col("a") > 1))',
@@ -577,7 +581,10 @@ _LIVE_DATA = {
     # element() stands for the item inside list.eval; it has no column to read.
     (None, "element"): "None",
     "Expr": 'pl.LazyFrame({"a": [1, 2]})',
+    "ExprBinaryNameSpace": 'pl.LazyFrame({"a": [b"x1", b"y2"]})',
+    "ExprListNameSpace": 'pl.LazyFrame({"a": [[True, None], [False]]})',
     "ExprStringNameSpace": 'pl.LazyFrame({"a": ["x1", "y2"]})',
+    "ExprStructNameSpace": 'pl.LazyFrame({"a": [{"x": 1, "y": "u"}]})',
     "ExprDateTimeNameSpace": (
         "pl.LazyFrame({"
         '"a": [datetime.datetime(2024, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)],'
@@ -682,6 +689,7 @@ _LIVE_ARGS: dict[str | tuple[str | None, str], str] = {
     ("Expr", "round_sig_figs"): "2",
     ("Expr", "slice"): "0, 1",
     ("Expr", "sort_by"): '"a"',
+    ("ExprBinaryNameSpace", "encode"): '"hex"',
     ("ExprDateTimeNameSpace", "add_business_days"): "1",
     ("ExprDateTimeNameSpace", "cast_time_unit"): '"ms"',
     ("ExprDateTimeNameSpace", "combine"): "datetime.time(1, 2)",
@@ -690,6 +698,7 @@ _LIVE_ARGS: dict[str | tuple[str | None, str], str] = {
     ("ExprDateTimeNameSpace", "replace_time_zone"): "None",
     ("ExprDateTimeNameSpace", "strftime"): '"%Y-%m-%d"',
     ("ExprDateTimeNameSpace", "truncate"): '"1h"',
+    ("ExprListNameSpace", "eval"): "_td.element().is_null()",
     ("ExprStringNameSpace", "contains"): '"x"',
     ("ExprStringNameSpace", "contains_any"): '["x", "y"]',
     ("ExprStringNameSpace", "count_matches"): 'r"\\d"',
@@ -706,12 +715,14 @@ _LIVE_ARGS: dict[str | tuple[str | None, str], str] = {
     ("ExprStringNameSpace", "starts_with"): '"x"',
     ("ExprStringNameSpace", "strip_prefix"): '"x"',
     ("ExprStringNameSpace", "strip_suffix"): '"1"',
+    ("ExprStringNameSpace", "strptime"): 'pl.Date, "%Y", strict=False',
     ("ExprStringNameSpace", "tail"): "1",
     ("ExprStringNameSpace", "to_date"): "strict=False",
     ("ExprStringNameSpace", "to_datetime"): "strict=False",
     ("ExprStringNameSpace", "to_integer"): "strict=False",
     ("ExprStringNameSpace", "to_time"): "strict=False",
     ("ExprStringNameSpace", "zfill"): "4",
+    ("ExprStructNameSpace", "field"): '"x"',
     **{("Schema", name): '{"a": pl.Float64()}' for name in _SCHEMA_BINARY},
     ("Schema", "__contains__"): '"a"',
     ("Schema", "__getitem__"): '"a"',
@@ -1300,6 +1311,8 @@ def _render_tableframe_py(
         _py_header(),
         "from __future__ import annotations",
         "",
+        "import builtins",
+        "",
         f"from {root}._core.hooks import compute",
         f"from {root}._core.translate import {', '.join(translate)}",
         f"from {root}._engine.frame.frame import EngineFrame",
@@ -1337,7 +1350,26 @@ def _render_tableframe_py(
         "",
         "register_loader(_load_registry)",
     ]
-    return "\n".join(lines) + "\n"
+    text = "\n".join(lines) + "\n"
+    _check_shadowed_builtins(text, submodules)
+    return text
+
+
+def _check_shadowed_builtins(text: str, submodules: list[str]) -> None:
+    """Importing a submodule binds its name in the package module, so a
+    submodule named like a built-in (list) replaces it there once the registry
+    loads. The package module must reach such a built-in through ``builtins``."""
+    shadowed = {name for name in submodules if hasattr(builtins, name)}
+    read = sorted({
+        node.id
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.Name) and node.id in shadowed
+    })
+    if read:
+        raise ValueError(
+            f"The package module reads the built-ins {read}, which its submodules "
+            "of the same name replace; use builtins.<name> in the generated body."
+        )
 
 
 # Group-by reductions that reduce column VALUES: they must run over user columns
@@ -1710,7 +1742,7 @@ def _unique_body() -> list[str]:
         "        if u_subset is None:",
         "            u_subset = self._user_columns()",
         "        u_kwargs = unwrap(kwargs)",
-        "        if isinstance(u_subset, (list, tuple)) and not u_subset:",
+        "        if isinstance(u_subset, (builtins.list, tuple)) and not u_subset:",
         "            import polars as pl",
         "",
         '            keep = u_kwargs.get("keep", "any")',
@@ -1777,7 +1809,7 @@ def _getitem_body() -> list[str]:
         "        u_item = unwrap(item)",
         "        if isinstance(u_item, str):",
         "            return self.select(u_item)",
-        "        if isinstance(u_item, list) and all("
+        "        if isinstance(u_item, builtins.list) and all("
         "isinstance(name, str) for name in u_item):",
         "            return self.select(*u_item)",
         "        return compute("

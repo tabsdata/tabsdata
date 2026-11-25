@@ -45,8 +45,11 @@ from tabsdatak.tableframe._typing import (
     TemporalLiteral,
     WindowMappingStrategy,
 )
+from tabsdatak.tableframe.binary import ExprBinaryNameSpace
 from tabsdatak.tableframe.datetime import ExprDateTimeNameSpace
+from tabsdatak.tableframe.list import ExprListNameSpace
 from tabsdatak.tableframe.string import ExprStringNameSpace
+from tabsdatak.tableframe.struct import ExprStructNameSpace
 
 class Expr:
     """A lazy column expression evaluated against a `TableFrame`.
@@ -66,6 +69,18 @@ class Expr:
             tf.with_columns((col("a") * 2).alias("doubled"))
             tf.group_by("g").agg(col("a").sum().alias("total"))
     """
+    @property
+    def bin(self) -> ExprBinaryNameSpace:
+        """Namespace of binary operations for binary columns.
+
+        :categories: manipulation
+
+        Examples:
+            .. code-block:: python
+
+                tf.select(col("name").cast(Binary).bin.encode("hex").alias("hex"))
+        """
+
     # devguide-ref: expression composition and lazy evaluation; polars-equivalence
     @property
     def dt(self) -> ExprDateTimeNameSpace:
@@ -80,6 +95,18 @@ class Expr:
         """
 
     @property
+    def list(self) -> ExprListNameSpace:
+        """Namespace of list operations for list columns.
+
+        :categories: manipulation
+
+        Examples:
+            .. code-block:: python
+
+                tf.select(concat_list("a", "b").list.len().alias("items"))
+        """
+
+    @property
     def str(self) -> ExprStringNameSpace:
         """Namespace of string operations for string columns.
 
@@ -89,6 +116,18 @@ class Expr:
             .. code-block:: python
 
                 tf.select(col("name").str.to_uppercase().alias("upper"))
+        """
+
+    @property
+    def struct(self) -> ExprStructNameSpace:
+        """Namespace of struct operations for struct columns.
+
+        :categories: manipulation
+
+        Examples:
+            .. code-block:: python
+
+                tf.select(col("s").struct.field("x"))
         """
 
     def __abs__(self) -> Expr:

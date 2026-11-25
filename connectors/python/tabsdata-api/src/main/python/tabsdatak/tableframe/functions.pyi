@@ -252,12 +252,13 @@ def element() -> Expr:
     :categories: projection
 
     It stands for the items of a list wherever an expression is run on
-    them. It is not a column and cannot be used on its own.
+    them, as in `list.eval`. It is not a column and cannot be used on its
+    own.
 
     Examples:
         .. code-block:: python
 
-            positive = element() > 0
+            tf.select(concat_list("a", "b").list.eval(element() * 2).alias("doubled"))
     """
 
 def coalesce(exprs: IntoExpr | Iterable[IntoExpr], *more_exprs: IntoExpr) -> Expr:

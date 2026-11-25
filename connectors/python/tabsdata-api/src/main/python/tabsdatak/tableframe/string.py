@@ -20,6 +20,9 @@ class ExprStringNameSpace(BaseWrapper):
     def to_time(self, *args, **kwargs):
         return wrap(self._inner.to_time(*unwrap(args), **unwrap(kwargs)))
 
+    def strptime(self, *args, **kwargs):
+        return wrap(self._inner.strptime(*unwrap(args), **unwrap(kwargs)))
+
     def len_bytes(self, *args, **kwargs):
         return wrap(self._inner.len_bytes(*unwrap(args), **unwrap(kwargs)))
 

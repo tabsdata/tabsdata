@@ -71,6 +71,7 @@ NumericLiteral: TypeAlias = int | float | Decimal
 PlanStage: TypeAlias = Literal["ir", "physical"]
 PolarsDataType: TypeAlias = DataType
 PolarsIntegerType: TypeAlias = type[Any]
+PolarsTemporalType: TypeAlias = type[Any]
 PythonDataType: TypeAlias = (
     type[int]
     | type[float]
@@ -95,5 +96,6 @@ SchemaDict: TypeAlias = Mapping[str, PolarsDataType]
 SelectorType: TypeAlias = Any
 TemporalLiteral: TypeAlias = date | time | datetime | timedelta
 TimeUnit: TypeAlias = Literal["ns", "us", "ms"]
+TransferEncoding: TypeAlias = Literal["hex", "base64"]
 UniqueKeepStrategy: TypeAlias = Literal["first", "last", "any", "none"]
 WindowMappingStrategy: TypeAlias = Literal["group_to_rows", "join", "explode"]

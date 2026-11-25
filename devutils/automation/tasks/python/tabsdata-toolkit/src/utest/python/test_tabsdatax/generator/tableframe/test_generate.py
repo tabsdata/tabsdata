@@ -389,6 +389,44 @@ def test_methods_that_take_columns_read_patterns_as_user_columns(main_root):
     assert "return wrap(self._inner.over(*u_args, **u_kwargs))" in expr
 
 
+def _namespace_method(namespace: str, leaf: str, name: str) -> Symbol:
+    return Symbol(
+        f"{namespace}.{name}",
+        f"polars.expr.{leaf}.{namespace}.{name}",
+        f"{ROOT}.{leaf}",
+        namespace,
+        "(self) -> 'Expr'",
+        "Expr",
+        False,
+    )
+
+
+def test_the_package_module_reaches_a_shadowed_builtin_through_builtins(main_root):
+    report = _report()
+    report.symbols += [
+        Symbol(
+            "LazyFrame.unique",
+            "polars.lazyframe.frame.LazyFrame.unique",
+            ROOT,
+            "TableFrame",
+            "(self, subset=None)",
+            "LazyFrame",
+            False,
+        ),
+        _namespace_method("ExprListNameSpace", "list", "len"),
+    ]
+    perform(report, ROOT, str(main_root))
+    text = (main_root / "pkg" / "wrap" / "__init__.py").read_text()
+    assert '"list")' in text
+    assert "isinstance(u_subset, (builtins.list, tuple))" in text
+
+
+def test_a_package_module_that_reads_a_shadowed_builtin_is_rejected():
+    with pytest.raises(ValueError, match="built-ins \\['list'\\]"):
+        generate._check_shadowed_builtins("items = list(range(3))\n", ["list", "expr"])
+    generate._check_shadowed_builtins("items = builtins.list(range(3))\n", ["list"])
+
+
 def test_a_then_is_an_expression(main_root):
     report = _report()
     report.symbols += [

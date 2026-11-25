@@ -1495,7 +1495,7 @@
       "signature": "(self, encoding: 'TransferEncoding') -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -2188,7 +2188,7 @@
       "signature": "(self) -> 'ExprBinaryNameSpace'",
       "returns": "ExprBinaryNameSpace",
       "is_property": true,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -2221,7 +2221,7 @@
       "signature": "(self) -> 'ExprListNameSpace'",
       "returns": "ExprListNameSpace",
       "is_property": true,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -2276,7 +2276,7 @@
       "signature": "(self) -> 'ExprStructNameSpace'",
       "returns": "ExprStructNameSpace",
       "is_property": true,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -6269,7 +6269,7 @@
       "signature": "(self, *, ignore_nulls: 'bool' = True) -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -6280,7 +6280,7 @@
       "signature": "(self) -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -6291,7 +6291,7 @@
       "signature": "(self) -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -6665,7 +6665,7 @@
       "signature": "(self, expr: 'Expr', *, parallel: 'bool' = False) -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -7644,7 +7644,7 @@
       "signature": "(self, dtype: 'PolarsTemporalType', format: 'str | None' = None, *, strict: 'bool' = True, exact: 'bool' = True, cache: 'bool' = True, ambiguous: 'Ambiguous | Expr' = 'raise') -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -8161,7 +8161,7 @@
       "signature": "(self, name: 'str | list[str]', *more_names: 'str') -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -8205,7 +8205,7 @@
       "signature": "(self) -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {

@@ -36,6 +36,7 @@ from tabsdatak.tableframe._typing import (
     IntoExpr,
     IntoExprColumn,
     PolarsIntegerType,
+    PolarsTemporalType,
     TimeUnit,
 )
 from tabsdatak.tableframe.datatypes import Int64
@@ -136,6 +137,41 @@ class ExprStringNameSpace:
             .. code-block:: python
 
                 tf.select(col("clock").str.to_time("%H:%M:%S").alias("time"))
+        """
+
+    def strptime(
+        self,
+        dtype: PolarsTemporalType,
+        format: str | None = None,
+        *,
+        strict: bool = True,
+        exact: bool = True,
+        cache: bool = True,
+        ambiguous: Ambiguous | Expr = "raise",
+    ) -> Expr:
+        """Parse each string into a date, datetime or time.
+
+        :categories: type-casting
+
+        The result type is given as an argument, where `to_date`,
+        `to_datetime` and `to_time` each parse into one.
+
+        Args:
+            dtype: The type to parse into: `Date`, `Datetime` or `Time`.
+            format: chrono-style format (e.g. `%Y-%m-%d`); inferred when
+                omitted.
+            strict: If `True`, raise on an unparseable string; if
+                `False`, set it to null.
+            exact: If `True`, the whole string must match; if `False`,
+                match a value found anywhere in it.
+            cache: Cache parsing of repeated strings.
+            ambiguous: Policy for ambiguous local times: `earliest`,
+                `latest`, `raise` or `null`.
+
+        Examples:
+            .. code-block:: python
+
+                tf.select(col("day").str.strptime(Date, "%Y-%m-%d").alias("date"))
         """
 
     def len_bytes(self) -> Expr:

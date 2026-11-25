@@ -343,10 +343,13 @@ def _engine_class(cls) -> DocEntry:
 def _tableframe() -> list[DocEntry]:
     import tabsdatak.tableframe.functions as functions
     from tabsdatak.tableframe import TableFrame
+    from tabsdatak.tableframe.binary import ExprBinaryNameSpace
     from tabsdatak.tableframe.datetime import ExprDateTimeNameSpace
     from tabsdatak.tableframe.expr import Expr
     from tabsdatak.tableframe.group_by import LazyGroupBy
+    from tabsdatak.tableframe.list import ExprListNameSpace
     from tabsdatak.tableframe.string import ExprStringNameSpace
+    from tabsdatak.tableframe.struct import ExprStructNameSpace
     from tabsdatak.tableframe.whenthen import ChainedThen, ChainedWhen, Then, When
 
     entries = [
@@ -357,6 +360,9 @@ def _tableframe() -> list[DocEntry]:
             LazyGroupBy,
             ExprStringNameSpace,
             ExprDateTimeNameSpace,
+            ExprListNameSpace,
+            ExprStructNameSpace,
+            ExprBinaryNameSpace,
             When,
             Then,
             ChainedWhen,

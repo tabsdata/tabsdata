@@ -58,6 +58,19 @@ def test_to_time_runs():
     _evaluate(result, pl.LazyFrame({"a": ["x1", "y2"]}))
 
 
+def test_strptime_delegates():
+    inner = MagicMock()
+    getattr(ExprStringNameSpace._wrap(inner), "strptime")()
+    getattr(inner, "strptime").assert_called()
+
+
+def test_strptime_runs():
+    result = ExprStringNameSpace._wrap(pl.col("a").str).strptime(
+        pl.Date, "%Y", strict=False
+    )
+    _evaluate(result, pl.LazyFrame({"a": ["x1", "y2"]}))
+
+
 def test_len_bytes_delegates():
     inner = MagicMock()
     getattr(ExprStringNameSpace._wrap(inner), "len_bytes")()

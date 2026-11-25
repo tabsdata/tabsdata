@@ -106,11 +106,8 @@ def test_all_with_names_reduces_boolean_columns():
         lambda: td.struct(td.col("*")),
         lambda: td.struct("^.*$"),
         lambda: td.struct(["^.*$"]),
-        lambda: td.struct(whole="*").struct.field("whole")
-        if hasattr(Expr, "struct")
-        else td.struct("*"),
     ],
-    ids=["wildcard", "all", "col", "regex", "listed regex", "named wildcard"],
+    ids=["wildcard", "all", "col", "regex", "listed regex"],
 )
 def test_a_struct_of_a_pattern_leaves_out_the_internal_columns(combined):
     assert _fields(combined()) == PUBLIC

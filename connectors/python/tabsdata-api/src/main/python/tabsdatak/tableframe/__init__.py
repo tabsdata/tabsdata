@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import builtins
+
 from tabsdatak.tableframe._core.hooks import compute
 from tabsdatak.tableframe._core.translate import register_loader, unwrap
 from tabsdatak.tableframe._engine.frame.frame import EngineFrame
@@ -29,7 +31,9 @@ class TableFrame(EngineFrame):
         u_item = unwrap(item)
         if isinstance(u_item, str):
             return self.select(u_item)
-        if isinstance(u_item, list) and all(isinstance(name, str) for name in u_item):
+        if isinstance(u_item, builtins.list) and all(
+            isinstance(name, str) for name in u_item
+        ):
             return self.select(*u_item)
         return compute(
             "__getitem__", (self,), {}, call=lambda lf: lf.__getitem__(u_item)
@@ -240,7 +244,7 @@ class TableFrame(EngineFrame):
         if u_subset is None:
             u_subset = self._user_columns()
         u_kwargs = unwrap(kwargs)
-        if isinstance(u_subset, (list, tuple)) and not u_subset:
+        if isinstance(u_subset, (builtins.list, tuple)) and not u_subset:
             import polars as pl
 
             keep = u_kwargs.get("keep", "any")
@@ -289,13 +293,16 @@ def _load_registry() -> None:
     import polars as pl
 
     for submodule in (
+        "binary",
         "datatypes",
         "datetime",
         "expr",
         "functions",
         "group_by",
+        "list",
         "schema",
         "string",
+        "struct",
         "whenthen",
     ):
         importlib.import_module(f"{__name__}.{submodule}")

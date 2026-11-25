@@ -12,12 +12,24 @@ from tabsdatak.tableframe._core.translate import register, unwrap, wrap
 @register(_PlExpr)
 class Expr(BaseWrapper):
     @property
+    def bin(self):
+        return wrap(self._inner.bin)
+
+    @property
     def dt(self):
         return wrap(self._inner.dt)
 
     @property
+    def list(self):
+        return wrap(self._inner.list)
+
+    @property
     def str(self):
         return wrap(self._inner.str)
+
+    @property
+    def struct(self):
+        return wrap(self._inner.struct)
 
     def __abs__(self, *args, **kwargs):
         return wrap(self._inner.__abs__(*unwrap(args), **unwrap(kwargs)))
