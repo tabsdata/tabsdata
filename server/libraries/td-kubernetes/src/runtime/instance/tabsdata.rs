@@ -45,8 +45,7 @@ pub struct ServiceConfig {
     pub embedder: ComponentConfig,
     #[serde(rename = "catalog-classify")]
     pub catalog_classify: ComponentConfig,
-    #[serde(rename = "connection-explorer")]
-    pub connection_explorer: ComponentConfig,
+    pub explorer: ComponentConfig,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, EnumString, AsRefStr)]
@@ -59,8 +58,7 @@ pub enum Component {
     Embedder,
     #[strum(serialize = "catalog-classify")]
     CatalogClassify,
-    #[strum(serialize = "connection-explorer")]
-    ConnectionExplorer,
+    Explorer,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -223,7 +221,7 @@ impl ServiceConfig {
             Component::Aitdk => &self.aitdk,
             Component::Embedder => &self.embedder,
             Component::CatalogClassify => &self.catalog_classify,
-            Component::ConnectionExplorer => &self.connection_explorer,
+            Component::Explorer => &self.explorer,
         }
     }
 }

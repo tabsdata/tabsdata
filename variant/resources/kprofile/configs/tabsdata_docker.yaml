@@ -52,7 +52,7 @@ pods:
       placement:
         selectors: {}
         tolerations: []
-    connection-explorer:
+    explorer:
       resources:
         cpu: "0.5"
         memory: 2Gi

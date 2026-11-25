@@ -170,7 +170,7 @@ fn shipped_configs_parse() {
         );
         assert!(
             !config
-                .component("connection-explorer", Some("regular"))
+                .component("explorer", Some("regular"))
                 .resources
                 .is_empty(),
             "{provider} connection explorer"

@@ -75,7 +75,7 @@ pods:
           - key: virtual-kubelet.io/provider
             operator: Exists
             effect: NoSchedule
-    connection-explorer:
+    explorer:
       resources:
         cpu: "0.5"
         memory: 2Gi

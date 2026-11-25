@@ -293,7 +293,7 @@ configs:
       changes:
         - op: insert-sibling-if-existing
           leaf: pods.service.apiserver
-          sibling: connection-explorer
+          sibling: explorer
           placement: after
           value:
             resources:
@@ -313,7 +313,7 @@ configs:
       changes:
         - op: insert-sibling-if-existing
           leaf: pods.service.apiserver
-          sibling: connection-explorer
+          sibling: explorer
           placement: after
           value:
             resources:
@@ -332,7 +332,7 @@ configs:
       changes:
         - op: insert-sibling-if-existing
           leaf: pods.service.apiserver
-          sibling: connection-explorer
+          sibling: explorer
           placement: after
           value:
             resources:
@@ -351,7 +351,7 @@ configs:
       changes:
         - op: insert-sibling-if-existing
           leaf: pods.service.apiserver
-          sibling: connection-explorer
+          sibling: explorer
           placement: after
           value:
             resources:
@@ -370,7 +370,7 @@ configs:
       changes:
         - op: insert-sibling-if-existing
           leaf: pods.service.apiserver
-          sibling: connection-explorer
+          sibling: explorer
           placement: after
           value:
             resources:
@@ -390,7 +390,7 @@ configs:
       changes:
         - op: insert-sibling-if-existing
           leaf: pods.service.apiserver
-          sibling: connection-explorer
+          sibling: explorer
           placement: after
           value:
             resources:
@@ -421,30 +421,6 @@ pods:
       action: replace
     apiserver_kminus.yaml:
       action: replace
-  connection-explorer-endpoint.yaml:
-    connection-explorer-endpoint_aks.yaml:
-      action: create
-    connection-explorer-endpoint_docker.yaml:
-      action: create
-    connection-explorer-endpoint_eks.yaml:
-      action: create
-    connection-explorer-endpoint_fargate.yaml:
-      action: create
-    connection-explorer-endpoint_gke.yaml:
-      action: create
-  connection-explorer.yaml:
-    connection-explorer_aks.yaml:
-      action: create
-    connection-explorer_docker.yaml:
-      action: create
-    connection-explorer_eks.yaml:
-      action: create
-    connection-explorer_fargate.yaml:
-      action: create
-    connection-explorer_gke.yaml:
-      action: create
-    connection-explorer_kminus.yaml:
-      action: create
   connection-probe.yaml:
     connection-probe_aks.yaml:
       action: delete
@@ -458,6 +434,30 @@ pods:
       action: delete
     connection-probe_kminus.yaml:
       action: delete
+  explorer-endpoint.yaml:
+    explorer-endpoint_aks.yaml:
+      action: create
+    explorer-endpoint_docker.yaml:
+      action: create
+    explorer-endpoint_eks.yaml:
+      action: create
+    explorer-endpoint_fargate.yaml:
+      action: create
+    explorer-endpoint_gke.yaml:
+      action: create
+  explorer.yaml:
+    explorer_aks.yaml:
+      action: create
+    explorer_docker.yaml:
+      action: create
+    explorer_eks.yaml:
+      action: create
+    explorer_fargate.yaml:
+      action: create
+    explorer_gke.yaml:
+      action: create
+    explorer_kminus.yaml:
+      action: create
   tdmanager.yaml:
     tdmanager_aks.yaml:
       action: replace

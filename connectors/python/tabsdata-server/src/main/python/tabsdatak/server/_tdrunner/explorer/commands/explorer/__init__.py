@@ -19,11 +19,9 @@ from tabsdatak.server._tdrunner.function._commons.run.version import version
 
 VERSION = version()
 GENERATION = 2
-INFORMATION = (
-    "connection-explorer — serve connection checks and samples, sweep schema reads"
-)
+INFORMATION = "explorer — serve connection checks and samples, sweep schema reads"
 MANUAL = (
-    "connection-explorer --listen-port <PORT> --service-token <TOKEN> "
+    "explorer --listen-port <PORT> --service-token <TOKEN> "
     "[--listen-address <ADDRESS>] [--max-concurrent-samples <N>] "
     "[--max-concurrent-metadata <N>] [--apiserver-url <URL>] "
     "[--sweep-interval <SECONDS>] [--logging-configuration <PATH>]\n\n"
@@ -50,7 +48,7 @@ MANUAL = (
 
 def build_command_parser() -> ArgumentsParser:
     return ConnectionExplorerArguments.parser(
-        program="connection-explorer",
+        program="explorer",
         description="Serve connection checks and samples, and sweep schema reads.",
         version=VERSION,
         information=INFORMATION,
@@ -58,7 +56,7 @@ def build_command_parser() -> ArgumentsParser:
     )
 
 
-@command(name="td-connection-explorer", parser=build_command_parser, reports=False)
+@command(name="td-explorer", parser=build_command_parser, reports=False)
 def main(arguments: ConnectionExplorerArguments) -> int:
     setup_logging(arguments.logging_configuration)
     return ConnectionExplorerRunner(arguments).run()

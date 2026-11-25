@@ -41,7 +41,7 @@ def parse(*values: str):
 
 def test_main_carries_tabsdata_command_metadata():
     assert getattr(main, "tabsdata_command", False) is True
-    assert getattr(main, "tabsdata_command_name", None) == "td-connection-explorer"
+    assert getattr(main, "tabsdata_command_name", None) == "td-explorer"
 
 
 def test_the_options_default_to_a_local_listener_and_the_default_limits():

@@ -14,7 +14,7 @@ metadata:
     app.kubernetes.io/name: tabsdata
     app.kubernetes.io/instance: tabsdata
     app.kubernetes.io/version: "${{system:tdk_tabsdata_version}}"
-    app.kubernetes.io/component: connection-explorer
+    app.kubernetes.io/component: explorer
     app.kubernetes.io/part-of: tabsdata
     app.kubernetes.io/managed-by: tdkserver
     tabsdata.com/tier: regular
@@ -26,7 +26,7 @@ spec:
     matchLabels:
       app.kubernetes.io/name: tabsdata
       app.kubernetes.io/instance: tabsdata
-      app.kubernetes.io/component: connection-explorer
+      app.kubernetes.io/component: explorer
   template:
     metadata:
       annotations:
@@ -35,7 +35,7 @@ spec:
         app.kubernetes.io/name: tabsdata
         app.kubernetes.io/instance: tabsdata
         app.kubernetes.io/version: "${{system:tdk_tabsdata_version}}"
-        app.kubernetes.io/component: connection-explorer
+        app.kubernetes.io/component: explorer
         app.kubernetes.io/part-of: tabsdata
         app.kubernetes.io/managed-by: tdkserver
         tabsdata.com/tier: regular
@@ -60,6 +60,8 @@ spec:
             set -eu
             curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
                --output /tabsdata/certs/ca-mozilla.pem https://curl.se/ca/cacert.pem
+            curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+               --output /tabsdata/certs/ca-azure.pem https://cacerts.digicert.com/DigiCertGlobalRootG2.crt.pem
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -75,6 +77,8 @@ spec:
             - $(CONTAINER_ROOT)/tabsdata/assets/venvloader.sh
             - --output
             - ${{system:tdk_runtimes_root}}
+            - --image
+            - tdvenvs-${{system:tdk_cluster_name}}-${{system:tdk_namespace_name}}.tar.zst
             - --venv
             - fn
             - --storage-config
@@ -101,13 +105,11 @@ spec:
               readOnly: true
             - name: runtimes
               mountPath: /tabsdata/runtimes
-            - name: storage
-              mountPath: /tabsdata/repository/storage
       containers:
         - name: 1000-explorer
           image: ubuntu:24.04
           imagePullPolicy: IfNotPresent
-          command: ["${{system:tdk_pyenv_fn_root}}/bin/td-connection-explorer"]
+          command: ["${{system:tdk_pyenv_fn_root}}/bin/td-explorer"]
           args:
             - --listen-address
             - 0.0.0.0
@@ -220,10 +222,6 @@ spec:
                   name: td-app-apiserver-config-apiserver.storage.yaml
         - name: runtimes
           emptyDir: {}
-        - name: storage
-          hostPath:
-            path: ${{system:tdk_storage_path}}
-            type: DirectoryOrCreate
         - name: tmp
           emptyDir:
             sizeLimit: 512Mi

@@ -243,14 +243,11 @@ fn the_classifier_takes_its_own_entry_not_the_service_defaults() {
 #[test]
 fn the_explorer_takes_its_own_entry_not_the_service_defaults() {
     let mut config = TabsdataConfig::default();
-    config.pods.service.connection_explorer.resources.cpu = Some("0.5".to_owned());
+    config.pods.service.explorer.resources.cpu = Some("0.5".to_owned());
     config.pods.service.defaults.resources.cpu = Some("2".to_owned());
 
     assert_eq!(
-        config
-            .component("connection-explorer", Some("regular"))
-            .resources
-            .cpu,
+        config.component("explorer", Some("regular")).resources.cpu,
         Some("0.5".to_owned())
     );
 }

@@ -834,7 +834,7 @@ fn only_the_database_pods_are_given_the_privileged_server_configuration() {
     }
 }
 
-const EXPLORER_COMPONENT: &str = "connection-explorer";
+const EXPLORER_COMPONENT: &str = "explorer";
 const EXPLORER_TOKEN_KEY: &str = "EXPLORER_TOKEN";
 
 #[tokio::test]
