@@ -33,9 +33,9 @@ from tabsdatak.cli._docs._introspect import (
 _WORD_RANK = 100
 
 _ROLE_GROUP = {
-    "source": "sources",
-    "stream_source": "sources",
-    "destination": "destinations",
+    "source": "@sources",
+    "stream_source": "@sources",
+    "destination": "@destinations",
 }
 _STATUS_ALIASES = {
     "execution": ("plan",),

@@ -152,8 +152,8 @@ mod tests {
     use td_objects::dxo::project::ProjectParam;
     use td_objects::types::basic::GroupLabel;
     use td_objects::types::basic::{
-        AccessTokenId, AtTime, CollectionName, CollectionType, Description, GroupName, ProjectId,
-        ProjectIdName, ProjectName, UserId, UserLabel, UserName,
+        AccessTokenId, AtTime, CollectionName, CollectionType, Description, GroupIdName, GroupName,
+        ProjectId, ProjectIdName, ProjectName, UserId, UserLabel, UserName,
     };
     use td_queries::Queries;
     use td_queries::test_utils::SeedEntry;
@@ -179,7 +179,7 @@ mod tests {
         let create = CollectionCreate {
             name: name.clone(),
             description: description.clone(),
-            group: GroupName::default_group(),
+            group: GroupIdName::default_group(),
             base_path: None,
             connection: None,
             secrets: None,
@@ -227,7 +227,7 @@ mod tests {
         let create = CollectionCreate {
             name: CollectionName::try_from("ds0")?,
             description: Description::try_from("DS0")?,
-            group: GroupName::default_group(),
+            group: GroupIdName::default_group(),
             base_path: None,
             connection: None,
             secrets: None,
@@ -259,7 +259,7 @@ mod tests {
         let create = CollectionCreate {
             name: name.clone(),
             description: Description::try_from("DS").unwrap(),
-            group: GroupName::try_from("analytics").unwrap(),
+            group: GroupIdName::Name(GroupName::try_from("analytics").unwrap()),
             base_path: None,
             connection: None,
             secrets: None,
@@ -373,7 +373,7 @@ mod tests {
         let payload = CollectionCreate {
             name: CollectionName::try_from("nameless").unwrap(),
             description: Description::try_from("d").unwrap(),
-            group: GroupName::source(),
+            group: GroupIdName::source(),
             base_path: None,
             connection: Some(serde_json::json!({"type": "mysqlSrcConn"})),
             secrets: Some(vec![]),
@@ -401,7 +401,7 @@ mod tests {
         let create = CollectionCreate {
             name: CollectionName::try_from("bare_src").unwrap(),
             description: Description::try_from("d").unwrap(),
-            group: GroupName::source(),
+            group: GroupIdName::source(),
             base_path: None,
             connection: None,
             secrets: None,
@@ -422,7 +422,7 @@ mod tests {
         let create = CollectionCreate {
             name: CollectionName::try_from("fac_conn").unwrap(),
             description: Description::try_from("d").unwrap(),
-            group: GroupName::default_group(),
+            group: GroupIdName::default_group(),
             base_path: None,
             connection: Some(document("fac_conn", "mysqlSrcConn")),
             secrets: Some(secrets()),
@@ -450,7 +450,7 @@ mod tests {
         let create = CollectionCreate {
             name: CollectionName::try_from("src_fail").unwrap(),
             description: Description::try_from("d").unwrap(),
-            group: GroupName::source(),
+            group: GroupIdName::source(),
             base_path: None,
             connection: Some(document("src_fail", "mysqlSrcConn")),
             secrets: Some(secrets()),
@@ -496,7 +496,7 @@ mod tests {
             let create = CollectionCreate {
                 name: CollectionName::try_from(name).unwrap(),
                 description: Description::try_from("d").unwrap(),
-                group: GroupName::default_group(),
+                group: GroupIdName::default_group(),
                 base_path: None,
                 connection: None,
                 secrets: None,
@@ -541,7 +541,7 @@ mod tests {
         let create = CollectionCreate {
             name: CollectionName::try_from("dev_df").unwrap(),
             description: Description::try_from("d").unwrap(),
-            group: GroupName::default_group(),
+            group: GroupIdName::default_group(),
             base_path: None,
             connection: None,
             secrets: None,
@@ -557,7 +557,7 @@ mod tests {
         let create = CollectionCreate {
             name: CollectionName::try_from("dev_src").unwrap(),
             description: Description::try_from("d").unwrap(),
-            group: GroupName::source(),
+            group: GroupIdName::source(),
             base_path: None,
             connection: Some(document("dev_src", "mysqlSrcConn")),
             secrets: Some(secrets()),
@@ -570,5 +570,152 @@ mod tests {
             .await
             .expect_err("develop_project must not suffice for a source collection");
         assert_eq!(err.api_error(), ApiError::Forbidden);
+    }
+
+    async fn rename_group(db: &TdPool, project: ProjectId, group: GroupIdName, name: &str) {
+        use td_objects::dxo::group::{GroupParam, GroupUpdate};
+        let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
+            .update(
+                GroupParam { group },
+                GroupUpdate {
+                    name: Some(GroupName::try_from(name).unwrap()),
+                    description: None,
+                },
+            )
+            .in_project(project);
+        Services::with_defaults(db.clone())
+            .update_group(request)
+            .await
+            .unwrap();
+    }
+
+    #[td_test::test(db)]
+    async fn test_create_collection_in_renamed_system_groups_by_kind(db: TdPool) {
+        let p = db.seed().test_project().await.unwrap();
+        rename_group(&db, p.project_id, GroupIdName::source(), "ingest").await;
+        rename_group(&db, p.project_id, GroupIdName::destination(), "egest").await;
+
+        for (name, group, conn_type, group_name, collection_type) in [
+            (
+                "in_src",
+                GroupIdName::source(),
+                "mysqlSrcConn",
+                "ingest",
+                CollectionType::Source,
+            ),
+            (
+                "out_dst",
+                GroupIdName::destination(),
+                "mysqlDestConn",
+                "egest",
+                CollectionType::Destination,
+            ),
+        ] {
+            let create = CollectionCreate {
+                name: CollectionName::try_from(name).unwrap(),
+                description: Description::try_from("d").unwrap(),
+                group,
+                base_path: None,
+                connection: Some(document(name, conn_type)),
+                secrets: Some(secrets()),
+            };
+            let created = Services::with_defaults(db.clone())
+                .create_collection(request(p.project_id, create))
+                .await
+                .unwrap()
+                .data;
+            assert_eq!(created.collection_type, collection_type, "{name}");
+            assert_eq!(
+                created.group,
+                GroupLabel::new(GroupName::try_from(group_name).unwrap()),
+                "{name}"
+            );
+        }
+
+        let create = CollectionCreate {
+            name: CollectionName::try_from("by_new_name").unwrap(),
+            description: Description::try_from("d").unwrap(),
+            group: GroupIdName::Name(GroupName::try_from("ingest").unwrap()),
+            base_path: None,
+            connection: Some(document("by_new_name", "mysqlSrcConn")),
+            secrets: Some(secrets()),
+        };
+        let created = Services::with_defaults(db.clone())
+            .create_collection(request(p.project_id, create))
+            .await
+            .unwrap()
+            .data;
+        assert_eq!(created.collection_type, CollectionType::Source);
+    }
+
+    #[td_test::test(db)]
+    async fn test_custom_group_taking_a_freed_system_name_is_not_a_source(db: TdPool) {
+        let p = db.seed().test_project().await.unwrap();
+        rename_group(&db, p.project_id, GroupIdName::source(), "ingest").await;
+        db.scoped(p.project_id)
+            .seed()
+            .group(
+                GroupName::source(),
+                Description::try_from("a custom group named sources").unwrap(),
+            )
+            .await
+            .unwrap();
+
+        let create = CollectionCreate {
+            name: CollectionName::try_from("impostor").unwrap(),
+            description: Description::try_from("d").unwrap(),
+            group: GroupIdName::Name(GroupName::source()),
+            base_path: None,
+            connection: Some(document("impostor", "mysqlSrcConn")),
+            secrets: Some(secrets()),
+        };
+        let err = Services::with_defaults(db.clone())
+            .create_collection(request(p.project_id, create))
+            .await
+            .expect_err("a custom group named sources is a DataFactory group");
+        assert!(err.to_string().contains("cannot carry"), "got: {err}");
+
+        let create = CollectionCreate {
+            name: CollectionName::try_from("real_src").unwrap(),
+            description: Description::try_from("d").unwrap(),
+            group: GroupIdName::source(),
+            base_path: None,
+            connection: Some(document("real_src", "mysqlSrcConn")),
+            secrets: Some(secrets()),
+        };
+        let created = Services::with_defaults(db.clone())
+            .create_collection(request(p.project_id, create))
+            .await
+            .unwrap()
+            .data;
+        assert_eq!(created.collection_type, CollectionType::Source);
+        assert_eq!(
+            created.group,
+            GroupLabel::new(GroupName::try_from("ingest").unwrap())
+        );
+    }
+
+    #[td_test::test(db)]
+    async fn test_create_collection_without_group_joins_renamed_default(db: TdPool) {
+        let p = db.seed().test_project().await.unwrap();
+        rename_group(&db, p.project_id, GroupIdName::default_group(), "staging").await;
+
+        let create: CollectionCreate =
+            serde_json::from_value(serde_json::json!({"name": "no_group", "description": "d"}))
+                .unwrap();
+        assert!(matches!(
+            create.group,
+            GroupIdName::Kind(td_objects::types::basic::SystemGroupKind::Default)
+        ));
+        let created = Services::with_defaults(db.clone())
+            .create_collection(request(p.project_id, create))
+            .await
+            .unwrap()
+            .data;
+        assert_eq!(created.collection_type, CollectionType::DataFactory);
+        assert_eq!(
+            created.group,
+            GroupLabel::new(GroupName::try_from("staging").unwrap())
+        );
     }
 }

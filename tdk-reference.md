@@ -211,7 +211,8 @@ collection list               [--proj PROJECT] [--all-projects] [-o]
 ```
 
 `--conn-file` takes a `connectionDef` YAML document (`-` reads stdin); `tdk
-connection template` writes one to fill in. A collection's connection and its
+connection template` writes one to fill in. `--group` defaults to `@default`,
+or with `--conn-file` to the connection's `@sources` or `@destinations`. A collection's connection and its
 catalog are under `tdk connection`.
 
 ## `tdk group`
@@ -223,6 +224,11 @@ group delete --name NAME [--proj PROJECT] [--confirm delete]
 group get    --name NAME [--proj PROJECT] [-o]   # with its `tags`
 group list               [--proj PROJECT] [-o]
 ```
+
+Every project has three system groups, which cannot be deleted: `default`
+(collections that name no group), `sources` and `destinations`. Wherever a group
+is named, `@default`, `@sources` and `@destinations` name them by kind, whatever
+they are called, since all three can be renamed.
 
 ## `tdk user` *(system-scoped — no `--proj`)*
 

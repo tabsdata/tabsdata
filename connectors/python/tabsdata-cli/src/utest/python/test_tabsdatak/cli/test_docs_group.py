@@ -77,7 +77,7 @@ def test_bare_name_resolves_to_the_connector_class(catalog):
     assert entry.qualified_name == "tabsdatak.conn.postgres.PostgresSrc"
     assert entry.category == "connectors"
     assert entry.extra["role"] == "source"
-    assert entry.extra["collection_group"] == "sources"
+    assert entry.extra["collection_group"] == "@sources"
     assert entry.connection_types == ["postgres-sql-in"]
     assert "tdk connection template -t postgres-sql-in -f conn.yaml" in entry.see_also
     queries = next(p for p in entry.parameters if p["name"] == "queries")
@@ -246,12 +246,17 @@ def test_search_stops_at_max_result_and_says_so(tmp_path):
 
 
 def test_category_narrows_resolution(tmp_path):
-    result = _invoke(["docs", "show", "--name", "TableFrame", "--category", "api", "--machine"], tmp_path)
+    result = _invoke(
+        ["docs", "show", "--name", "TableFrame", "--category", "api", "--machine"],
+        tmp_path,
+    )
     assert result.exit_code == ExitCode.NOT_FOUND, result.output
 
 
 def test_ambiguous_symbol_is_a_usage_error(tmp_path):
-    result = _invoke(["docs", "show", "--name", "CredentialsSpec", "--machine"], tmp_path)
+    result = _invoke(
+        ["docs", "show", "--name", "CredentialsSpec", "--machine"], tmp_path
+    )
     assert result.exit_code == ExitCode.USAGE, result.output
     error = _document(result)["error"]
     assert error["type"] == "usage"
@@ -259,7 +264,9 @@ def test_ambiguous_symbol_is_a_usage_error(tmp_path):
 
 
 def test_unknown_symbol_is_not_found(tmp_path):
-    result = _invoke(["docs", "show", "--name", "NoSuchSymbolAnywhere", "--machine"], tmp_path)
+    result = _invoke(
+        ["docs", "show", "--name", "NoSuchSymbolAnywhere", "--machine"], tmp_path
+    )
     assert result.exit_code == ExitCode.NOT_FOUND, result.output
     error = _document(result)["error"]
     assert error["type"] == "not_found"

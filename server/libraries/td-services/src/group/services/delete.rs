@@ -93,18 +93,22 @@ mod tests {
     #[td_test::test(db)]
     async fn test_delete_system_group_rejected(db: TdPool) -> Result<(), TdError> {
         let p = db.seed().test_project().await?;
-        let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
-            .delete(GroupParam {
-                group: GroupIdName::from_str(SOURCE_GROUP)?,
-            })
-            .in_project(p.project_id);
-
         let service = Services::with_defaults(db.clone());
-        let res = service.delete_group(request).await;
-        assert!(res.is_err());
-        let err = res.err().unwrap();
-        let err = err.domain_err::<GroupError>();
-        assert!(matches!(err, GroupError::SystemGroup(_)));
+        for group in [SOURCE_GROUP, "@sources", "@destinations", "@default"] {
+            let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
+                .delete(GroupParam {
+                    group: GroupIdName::from_str(group)?,
+                })
+                .in_project(p.project_id);
+
+            let res = service.delete_group(request).await;
+            let err = res.expect_err("a system group cannot be deleted");
+            let err = err.domain_err::<GroupError>();
+            assert!(
+                matches!(err, GroupError::SystemGroup(_)),
+                "{group}: {err:?}"
+            );
+        }
         Ok(())
     }
 

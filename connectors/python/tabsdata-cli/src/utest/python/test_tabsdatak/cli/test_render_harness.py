@@ -820,6 +820,15 @@ CASES: tuple[RenderCase, ...] = (
         ("grp-a", "first group", "2026-01-01", "admin", "coll-a", "team=blue-team"),
     ),
     RenderCase(
+        "group-get-by-kind",
+        ["group", "get", "-n", "@sources"],
+        _set_group_info,
+        {**_GROUP_INFO, "tags": {"team": "blue-team"}},
+        # `@sources` names the group by kind; its collections are matched by
+        # the name the server returned.
+        ("grp-a", "first group", "coll-a", "team=blue-team"),
+    ),
+    RenderCase(
         "project-list",
         ["project", "list"],
         _set_project_list,
@@ -978,7 +987,11 @@ CASES: tuple[RenderCase, ...] = (
         "fnrun-get",
         ["fnrun", "get", "--fnrun", "fr20260301-1"],
         _set_run_info,
-        {"function_run": _FUNCTION_RUNS_OUT[0], "workers": _WORKERS_OUT, "warnings": []},
+        {
+            "function_run": _FUNCTION_RUNS_OUT[0],
+            "workers": _WORKERS_OUT,
+            "warnings": [],
+        },
         (
             "fr20260301-1",
             "proj-a",

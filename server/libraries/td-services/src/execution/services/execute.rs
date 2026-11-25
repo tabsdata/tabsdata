@@ -119,7 +119,7 @@ pub(crate) mod tests {
     use td_objects::types::basic::TableType;
     use td_objects::types::basic::{
         AccessTokenId, BundleId, CollectionName, Decorator, Description, Enabled, ExecutionName,
-        ExecutionStatus, FunctionName, FunctionOnly, GateType, GroupName, InputIdx,
+        ExecutionStatus, FunctionName, FunctionOnly, GateType, GroupIdName, GroupName, InputIdx,
         LogicalFunctionRunId, LogicalFunctionRunStatus, LogicalTableDataVersionId,
         OverrideDisabledTrigger, PhysicalFunctionRunId, PhysicalTableDataVersionId, ProjectId,
         ProjectName, SkipIfRunning, TableName, TableNameDto, TransactionId, TransactionKey,
@@ -275,7 +275,7 @@ pub(crate) mod tests {
                         CollectionCreate {
                             name: collection_name.clone(),
                             description: Description::try_from("c")?,
-                            group: GroupName::default_group(),
+                            group: GroupIdName::default_group(),
                             base_path: None,
                             connection: None,
                             secrets: None,

@@ -10,14 +10,15 @@
 //! `Create` / `Update` DTOs are the API request surface.
 //!
 //! System rows (the seeded `default`, `sources`, `destinations` groups)
-//! carry `system = true` and are rejected by `update` and `delete` at
-//! the service layer; `kind` says which one a row is.
+//! carry `system = true`: `delete` rejects them, while `update` can rename
+//! them. `kind` says which one a row is, and `@<kind>` names it in a
+//! [`GroupIdName`] whatever it is called.
 
 use crate::dxo::crudl::RequestContext;
 use crate::dxo::scd2_interval::Scd2Interval;
 use crate::types::basic::{
     AtTime, Description, GroupId, GroupIdName, GroupKind, GroupName, GroupVersionId, ProjectId,
-    Scd2ValidFrom, System, UserId, UserLabel,
+    Scd2ValidFrom, System, SystemGroupKind, UserId, UserLabel,
 };
 use ta_objects::FromDao;
 use td_error::TdError;
@@ -70,6 +71,17 @@ pub struct GroupDB {
     pub project_id: ProjectId,
     #[dao(flatten)]
     pub interval: Scd2Interval,
+}
+
+// `@<kind>` resolves on the `kind` column. It addresses one group: each
+// project is seeded with one group of each system kind, they are never
+// deleted, and the API creates only `custom` ones.
+impl ta_objects::HasColumn<SystemGroupKind> for GroupDB {
+    const COL: Self::Iden = <Self as ta_objects::HasColumn<GroupKind>>::COL;
+}
+
+impl ta_objects::HasColumn<SystemGroupKind> for GroupDBWithNames {
+    const COL: Self::Iden = <Self as ta_objects::HasColumn<GroupKind>>::COL;
 }
 
 impl GroupDB {

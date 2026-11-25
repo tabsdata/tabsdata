@@ -230,9 +230,9 @@ tdk login
 tdk project create --name example
 tdk set --proj example
 
-tdk collection create --name input --group sources --conn-file conn-mysql.yaml
+tdk collection create --name input --group @sources --conn-file conn-mysql.yaml
 tdk collection create --name dataprod --group default
-tdk collection create --name output --group destinations --conn-file conn-s3.yaml
+tdk collection create --name output --group @destinations --conn-file conn-s3.yaml
 
 tdk fn register --coll input --path input.py::pub
 tdk fn register --coll dataprod --path transform.py::tfr

@@ -113,7 +113,7 @@ mod tests {
     use td_objects::dxo::connection::KeyValue;
     use td_objects::dxo::service_token::{TokenCreate, TokenSlotParam};
     use td_objects::types::basic::{
-        AccessTokenId, CollectionName, ConnectionId, Description, ExpiresInDays, GroupName,
+        AccessTokenId, CollectionName, ConnectionId, Description, ExpiresInDays, GroupIdName,
         ServiceToken, TokenSlot, UserId,
     };
     use td_queries::test_utils::SeedEntry;
@@ -152,7 +152,7 @@ mod tests {
                             CollectionCreate {
                                 name: CollectionName::try_from("crm").unwrap(),
                                 description: Description::try_from("d").unwrap(),
-                                group: GroupName::source(),
+                                group: GroupIdName::source(),
                                 base_path: None,
                                 connection: Some(json!({
                                     "kind": "connectionDef", "apiVersion": "1.0", "name": "crm",

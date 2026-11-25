@@ -2,7 +2,7 @@
 // Copyright 2026 Tabsdata Inc.
 //
 
-use crate::group::{assert_group_rename_available, assert_not_system};
+use crate::group::assert_group_rename_available;
 use ta_services::factory::service_factory;
 use ta_services::service::Ctx;
 use td_authz::AuthzContext;
@@ -33,9 +33,6 @@ async fn update_group(
     // A group deleted meanwhile has no open version: not found, never
     // reopened.
     let current: GroupDB = conn.scd2().fetch_one(&param.group).await?;
-    // Reject mutation of the seeded system groups via the `system`
-    // flag — `default` / `source` / `destination` carry it.
-    assert_not_system(&current)?;
     // A rename to a name already taken by another group in the project
     // reports a clean "already exists" error instead of the raw
     // unique-constraint violation from the write.
@@ -55,7 +52,6 @@ async fn update_group(
 mod tests {
     use super::*;
     use crate::Services;
-    use crate::group::GroupError;
     use std::str::FromStr;
     use td_database::pool::TdPool;
     use td_database::pool::scoped::ScopedExt as _;
@@ -151,29 +147,75 @@ mod tests {
         });
     }
 
-    #[td_test::test(db)]
-    async fn test_update_system_group_rejected(db: TdPool) -> Result<(), TdError> {
-        let p = db.seed().test_project().await?;
-        let update = GroupUpdate {
-            name: None,
-            description: Some(Description::try_from("trying to mutate a system row")?),
-        };
-
+    async fn rename(
+        db: &TdPool,
+        project: td_objects::types::basic::ProjectId,
+        group: &str,
+        name: &str,
+    ) -> Result<Group, TdError> {
         let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
             .update(
                 GroupParam {
-                    group: GroupIdName::from_str("default")?,
+                    group: GroupIdName::from_str(group)?,
                 },
-                update,
+                GroupUpdate {
+                    name: Some(GroupName::try_from(name)?),
+                    description: None,
+                },
             )
-            .in_project(p.project_id);
+            .in_project(project);
+        Ok(Services::with_defaults(db.clone())
+            .update_group(request)
+            .await?
+            .data)
+    }
 
-        let service = Services::with_defaults(db.clone());
-        let res = service.update_group(request).await;
-        assert!(res.is_err());
-        let err = res.err().unwrap();
-        let err = err.domain_err::<GroupError>();
-        assert!(matches!(err, GroupError::SystemGroup(_)));
+    #[td_test::test(db)]
+    async fn test_rename_system_groups(db: TdPool) -> Result<(), TdError> {
+        use td_objects::types::basic::{GroupKind, SystemGroupKind};
+
+        let p = db.seed().test_project().await?;
+        for (by, name, kind) in [
+            ("sources", "ingest", SystemGroupKind::Sources),
+            ("@destinations", "egest", SystemGroupKind::Destinations),
+            ("@default", "staging", SystemGroupKind::Default),
+        ] {
+            let renamed = rename(&db, p.project_id, by, name).await?;
+            assert_eq!(renamed.name, GroupName::try_from(name)?);
+            assert!(*renamed.system);
+            assert_eq!(renamed.kind, GroupKind::from(kind.clone()));
+
+            let scoped = db.scoped(p.project_id);
+            let by_kind = scoped
+                .scd2()
+                .fetch_one::<GroupDB>(&GroupIdName::Kind(kind))
+                .await?;
+            assert_eq!(by_kind.group_id, renamed.group_id);
+            assert_eq!(by_kind.name, renamed.name);
+            assert!(
+                scoped
+                    .scd2()
+                    .fetch_optional::<GroupDB>(&GroupIdName::from_str(by.trim_start_matches('@'))?)
+                    .await?
+                    .is_none(),
+                "the old name is free after the rename"
+            );
+        }
+
+        let back = rename(&db, p.project_id, "@sources", "sources").await?;
+        assert_eq!(back.name, GroupName::source());
         Ok(())
+    }
+
+    #[td_test::test(db)]
+    async fn test_rename_sources_to_taken_name_rejected(db: TdPool) {
+        let p = db.seed().test_project().await.unwrap();
+        assert_service_error(
+            rename(&db, p.project_id, "@sources", "destinations").await,
+            |err| match err {
+                td_objects::errors::SqlError::EntityAlreadyExists(_, _) => {}
+                other => panic!("Expected 'EntityAlreadyExists', got {other:?}"),
+            },
+        );
     }
 }

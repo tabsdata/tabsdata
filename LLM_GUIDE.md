@@ -472,7 +472,7 @@ With the `tdk` CLI (`tdk-reference.md` lists every command):
 tdk login --server http://127.0.0.1:2457 --user admin --password tabsdata
 tdk project create --name quickstart_dev
 tdk set --proj quickstart_dev
-tdk collection create --name input --group sources --conn-file conn-input.yaml
+tdk collection create --name input --group @sources --conn-file conn-input.yaml
 tdk fn register --coll input --path input.py::qs_pub
 tdk fn trigger --coll input --name qs_pub
 ```

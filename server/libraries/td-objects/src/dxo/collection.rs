@@ -11,8 +11,8 @@ use crate::dxo::crudl::RequestContext;
 use crate::dxo::scd2_interval::Scd2Interval;
 use crate::types::basic::{
     AtTime, BasePath, CollectionId, CollectionIdName, CollectionLabel, CollectionName,
-    CollectionType, CollectionVersionId, ConnectionId, Description, GroupId, GroupLabel, GroupName,
-    ProjectId, ProjectLabel, Scd2ValidFrom, UserId, UserLabel,
+    CollectionType, CollectionVersionId, ConnectionId, Description, GroupId, GroupIdName,
+    GroupLabel, ProjectId, ProjectLabel, Scd2ValidFrom, UserId, UserLabel,
 };
 use crate::types::label::Label;
 use ta_objects::FromDao;
@@ -107,9 +107,10 @@ pub struct CollectionDBWithNames {
 pub struct CollectionCreate {
     pub name: CollectionName,
     pub description: Description,
-    // Name of the group to assign. Defaults to the default group.
-    #[serde(default = "GroupName::default_group")]
-    pub group: GroupName,
+    // The group to assign, by name, `~<id>` or `@<kind>`. Defaults to the
+    // default group (`@default`).
+    #[serde(default = "GroupIdName::default_group")]
+    pub group: GroupIdName,
     // Logical storage prefix for the collection's artifacts.
     // Omitted (`None`) inherits the owning project's base_path.
     #[serde(default)]

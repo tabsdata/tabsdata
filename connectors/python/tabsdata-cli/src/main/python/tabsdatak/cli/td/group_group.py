@@ -80,7 +80,7 @@ def create(ctx: click.Context, name: str, description: str):
     "--name",
     "-n",
     prompt="Name of the group to delete",
-    help="Name of the group to delete.",
+    help="Name of the group to delete. System groups cannot be deleted.",
 )
 @click.option(
     "--confirm",
@@ -116,7 +116,10 @@ def delete(ctx: click.Context, name: str, confirm: str):
     "--name",
     "-n",
     prompt="Name of the group to display",
-    help="Name of the group to display.",
+    help=(
+        "Name of the group to display, or @default, @sources or @destinations "
+        "for a system group whatever it is named."
+    ),
 )
 @record_fields_option
 @click.pass_context
@@ -125,11 +128,11 @@ def get(ctx: click.Context, name: str):
     try:
         server: TabsdataServer = ctx.obj["tabsdataserver"]
         grp = server.get_group(name)
-        tags = tags_of(server, group=name)
+        tags = tags_of(server, group=grp.name)
         collection_names = sorted(
             c.name
             for c in server.list_collections()
-            if (c._data or {}).get("group") == name
+            if (c._data or {}).get("group") == grp.name
         )
 
         def _view():
@@ -139,6 +142,7 @@ def get(ctx: click.Context, name: str):
                     ("Name", grp.name),
                     ("Description", present(grp.description)),
                     ("System", "Yes" if grp.system else "No"),
+                    ("Kind", present((grp._data or {}).get("kind"))),
                     ("Defined by", present(grp.defined_by)),
                     ("Defined on", present(grp.defined_on_str)),
                     ("Collections", present(", ".join(collection_names))),
@@ -209,7 +213,10 @@ def list_groups(ctx: click.Context):
     "--name",
     "-n",
     prompt="Name of the group to update",
-    help="Name of the group to update.",
+    help=(
+        "Name of the group to update, or @default, @sources or @destinations "
+        "for a system group whatever it is named."
+    ),
 )
 @click.option("--new-name", help="New name for the group.")
 @click.option("--description", help="New description for the group.")
@@ -220,7 +227,7 @@ def update(
     new_name: str,
     description: str,
 ):
-    """Update a group by name. System groups cannot be updated."""
+    """Update a group by name. System groups can be renamed too."""
     progress(ctx, f"Updating group: {name}")
     progress(ctx, "-" * 10)
     try:

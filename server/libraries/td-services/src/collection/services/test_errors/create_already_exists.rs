@@ -9,7 +9,7 @@ use td_error::assert_service_error;
 use td_objects::dxo::collection::CollectionCreate;
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::errors::SqlError;
-use td_objects::types::basic::{AccessTokenId, CollectionName, Description, GroupName, UserId};
+use td_objects::types::basic::{AccessTokenId, CollectionName, Description, GroupIdName, UserId};
 use td_queries::test_utils::SeedEntry;
 
 #[td_test::test(db)]
@@ -27,7 +27,7 @@ async fn test_create_already_existing(db: TdPool) {
     let create = CollectionCreate {
         name,
         description: Description::default(),
-        group: GroupName::default_group(),
+        group: GroupIdName::default_group(),
         base_path: None,
         connection: None,
         secrets: None,

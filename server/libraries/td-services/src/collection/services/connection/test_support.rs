@@ -26,7 +26,8 @@ use td_objects::dxo::connection::{
 use td_objects::dxo::crudl::{CreateRequest, RequestContext, UpdateRequest, WithinProject};
 use td_objects::types::basic::{
     AccessTokenId, CollectionId, CollectionIdName, CollectionName, ConnectionId, Description,
-    EntityId, GroupName, PermissionType, ProjectId, RoleName, UserEnabled, UserId, UserName,
+    EntityId, GroupIdName, GroupName, PermissionType, ProjectId, RoleName, UserEnabled, UserId,
+    UserName,
 };
 use td_queries::Queries;
 use td_queries::test_utils::SeedEntry;
@@ -172,7 +173,7 @@ pub fn create_request(
     let mut create = CollectionCreate {
         name: CollectionName::try_from(name).unwrap(),
         description: Description::try_from("d").unwrap(),
-        group: GroupName::default_group(),
+        group: GroupIdName::default_group(),
         base_path: None,
         connection: None,
         secrets: None,
@@ -187,7 +188,7 @@ pub fn create_request(
             create.connection = Some(document(name, kind));
             create.secrets = Some(secrets());
         }
-        create.group = group;
+        create.group = GroupIdName::Name(group);
     }
     RequestContext::with(AccessTokenId::default(), UserId::admin())
         .create((), create)

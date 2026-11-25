@@ -57,7 +57,7 @@ mod tests {
     use td_objects::dxo::function::FunctionRegister;
     use td_objects::dxo::query_filters::DimensionFilter;
     use td_objects::types::basic::{
-        AccessTokenId, CollectionName, Description, GroupName, LogicalFunctionRunStatus,
+        AccessTokenId, CollectionName, Description, GroupIdName, LogicalFunctionRunStatus,
         ProjectName, TransactionKey, UserId,
     };
     use td_queries::Queries;
@@ -226,7 +226,7 @@ mod tests {
                         CollectionCreate {
                             name: coll_b_name.clone(),
                             description: Description::try_from("d")?,
-                            group: GroupName::default_group(),
+                            group: GroupIdName::default_group(),
                             base_path: None,
                             connection: None,
                             secrets: None,

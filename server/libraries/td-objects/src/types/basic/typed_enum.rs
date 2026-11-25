@@ -73,6 +73,28 @@ pub enum GroupKind {
     Custom,
 }
 
+/// A system group's kind, which names that group in a group reference
+/// (`@sources`) whatever the group is called; `custom` names no single group.
+#[derive(TypedEnum, TypedSerde, TypedSqlx, TypedOpenApi, Eq, PartialEq)]
+pub enum SystemGroupKind {
+    #[typed_enum(rename = "default")]
+    Default,
+    #[typed_enum(rename = "sources")]
+    Sources,
+    #[typed_enum(rename = "destinations")]
+    Destinations,
+}
+
+impl From<SystemGroupKind> for GroupKind {
+    fn from(kind: SystemGroupKind) -> Self {
+        match kind {
+            SystemGroupKind::Default => GroupKind::Default,
+            SystemGroupKind::Sources => GroupKind::Sources,
+            SystemGroupKind::Destinations => GroupKind::Destinations,
+        }
+    }
+}
+
 /// Flavour of a collection, inferred from its group at creation time and then
 /// immutable. `DataFactory` is the default; `Source`/`Destination` collections
 /// carry connection info.

@@ -89,4 +89,31 @@ mod tests {
         assert_eq!(response.name, GroupName::default_group());
         Ok(())
     }
+
+    #[td_test::test(db)]
+    async fn test_read_system_group_by_kind(db: TdPool) -> Result<(), TdError> {
+        use td_objects::types::basic::GroupKind;
+
+        let p = db.seed().test_project().await?;
+        let service = Services::with_defaults(db.clone());
+        for (by, name, kind) in [
+            ("@default", GroupName::default_group(), GroupKind::Default),
+            ("@sources", GroupName::source(), GroupKind::Sources),
+            (
+                "@destinations",
+                GroupName::destination(),
+                GroupKind::Destinations,
+            ),
+        ] {
+            let request = RequestContext::with(AccessTokenId::default(), UserId::admin())
+                .read(GroupParam {
+                    group: GroupIdName::from_str(by)?,
+                })
+                .in_project(p.project_id);
+            let response = service.read_group(request).await?.data;
+            assert_eq!(response.name, name, "{by}");
+            assert_eq!(response.kind, kind, "{by}");
+        }
+        Ok(())
+    }
 }

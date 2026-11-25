@@ -65,7 +65,7 @@ def test_load_connection_document_dehydrates(tmp_path):
     connection, group, secrets = collection_group._load_connection_document(
         _CTX, _write(tmp_path, _MYSQL_SRC_YAML), None
     )
-    assert group == "sources"
+    assert group == "@sources"
     # The secret values are harvested out of the document, into the payload.
     assert {kv["value"] for kv in secrets} == {"etl", "hunter2"}
     # The connection sent is dehydrated YAML: secret leaves reduced to ":secret:",
@@ -173,11 +173,24 @@ def test_load_connection_document_env_secret_ref_missing_var(tmp_path, monkeypat
     not _installed("mysql-sql-in", "src"), reason="mysql connector not installed"
 )
 def test_load_connection_document_group_mismatch(tmp_path):
-    # kind implies 'sources'; --group says 'destinations'.
-    with pytest.raises(click.ClickException, match="sources"):
+    # kind implies '@sources'; --group says '@destinations'.
+    with pytest.raises(click.ClickException, match="@sources"):
         collection_group._load_connection_document(
-            _CTX, _write(tmp_path, _MYSQL_SRC_YAML), "destinations"
+            _CTX, _write(tmp_path, _MYSQL_SRC_YAML), "@destinations"
         )
+
+
+@pytest.mark.skipif(
+    not _installed("mysql-sql-in", "src"), reason="mysql connector not installed"
+)
+@pytest.mark.parametrize("group", ["@sources", "sources", "ingest", "destinations"])
+def test_load_connection_document_keeps_a_named_group(tmp_path, group):
+    # A system group may be renamed, so a name is sent as given and the server
+    # refuses one of the wrong kind.
+    _, sent, _ = collection_group._load_connection_document(
+        _CTX, _write(tmp_path, _MYSQL_SRC_YAML), group
+    )
+    assert sent == group
 
 
 def test_load_connection_document_invalid_yaml(tmp_path):
@@ -192,7 +205,7 @@ def test_load_connection_document_invalid_yaml(tmp_path):
 )
 def test_group_for_conn():
     # The group is resolved from the registry binding (source/stream-source ->
-    # sources, destination -> destinations), since every connection now shares
+    # @sources, destination -> @destinations), since every connection now shares
     # the uniform ``connectionDef`` kind.
     from tabsdatak.conn.mysql import (
         MySQLCdcStreamSrcConn,
@@ -200,9 +213,9 @@ def test_group_for_conn():
         MySQLSrcConn,
     )
 
-    assert collection_group._group_for_conn(MySQLSrcConn) == "sources"
-    assert collection_group._group_for_conn(MySQLDestConn) == "destinations"
-    assert collection_group._group_for_conn(MySQLCdcStreamSrcConn) == "sources"
+    assert collection_group._group_for_conn(MySQLSrcConn) == "@sources"
+    assert collection_group._group_for_conn(MySQLDestConn) == "@destinations"
+    assert collection_group._group_for_conn(MySQLCdcStreamSrcConn) == "@sources"
 
     class _Unregistered:
         pass
@@ -278,3 +291,32 @@ def test_update_conn_file_with_rename_updates_both(tmp_path):
     client.update_collection.assert_called_once()
     client.update_collection_connection.assert_called_once()
     assert client.update_collection_connection.call_args.args[0] == "c2"
+
+
+@pytest.mark.skipif(
+    not _installed("mysql-sql-in", "src"), reason="mysql connector not installed"
+)
+def test_create_conn_file_sends_the_system_group_by_kind(tmp_path):
+    conn = _write(tmp_path, _MYSQL_SRC_YAML)
+    client = _mock_client()
+    result = _invoke(
+        ["collection", "create", "-n", "c", "--conn-file", conn],
+        client=client,
+        tmp_path=tmp_path,
+    )
+    assert result.exit_code == 0, result.output
+    client.create_collection.assert_called_once()
+    assert client.create_collection.call_args.kwargs["group"] == "@sources"
+
+
+@pytest.mark.parametrize("group", ["sources", "@sources", "@destinations"])
+def test_create_connected_group_needs_conn_file(tmp_path, group):
+    client = _mock_client()
+    result = _invoke(
+        ["collection", "create", "-n", "c", "--group", group],
+        client=client,
+        tmp_path=tmp_path,
+    )
+    assert result.exit_code != 0
+    assert "--conn-file" in result.output
+    client.create_collection.assert_not_called()

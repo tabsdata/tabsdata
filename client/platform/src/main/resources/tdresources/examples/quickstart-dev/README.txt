@@ -48,9 +48,9 @@ README file is.
 
   # Collections: a source (input), a transformation (dataprod), a destination (output)
 
-  tdk collection create --name input --group sources --conn-file conn-input.yaml
+  tdk collection create --name input --group @sources --conn-file conn-input.yaml
   tdk collection create --name dataprod --group default
-  tdk collection create --name output --group destinations --conn-file conn-output.yaml
+  tdk collection create --name output --group @destinations --conn-file conn-output.yaml
 
 
   # Register one function per collection

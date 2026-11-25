@@ -176,8 +176,8 @@ mod tests {
     };
     use td_objects::types::addresses::NonEmptyAuthorities;
     use td_objects::types::basic::{
-        AccessTokenId, CollectionName, Description, GroupName, ProjectId, ServiceToken, TokenScope,
-        UserEnabled, UserId, UserName,
+        AccessTokenId, CollectionName, Description, GroupIdName, ProjectId, ServiceToken,
+        TokenScope, UserEnabled, UserId, UserName,
     };
     use td_queries::test_utils::{SeedEntry, seed_project_viewer};
     use td_services::connection_catalog::{ConnectionCatalog, Explorer};
@@ -218,7 +218,7 @@ mod tests {
                             CollectionCreate {
                                 name: CollectionName::try_from("crm").unwrap(),
                                 description: Description::try_from("d").unwrap(),
-                                group: GroupName::source(),
+                                group: GroupIdName::source(),
                                 base_path: None,
                                 connection: Some(json!({
                                     "kind": "connectionDef", "apiVersion": "1.0", "name": "crm",

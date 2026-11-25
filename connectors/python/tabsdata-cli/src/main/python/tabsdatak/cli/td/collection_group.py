@@ -74,8 +74,10 @@ def collection():
 @click.option(
     "--group",
     help=(
-        "Name of the group to assign. Defaults to 'default' when omitted. "
-        "Use 'tdk group list' to see available groups."
+        "Group to assign, by name, or a system group by kind whatever it is "
+        "named: @default, @sources or @destinations. Defaults to @default, or "
+        "with --conn-file to the connection's @sources or @destinations. Use "
+        "'tdk group list' to see available groups."
     ),
 )
 @click.option(
@@ -112,7 +114,7 @@ def create(
     secrets = None
     if conn_file:
         connection, group, secrets = _load_connection_document(ctx, conn_file, group)
-    elif group in ("sources", "destinations"):
+    elif group in _CONNECTED_GROUPS:
         raise click.ClickException(
             f"a {group} collection is created WITH its connection; pass --conn-file"
         )
@@ -140,16 +142,19 @@ def create(
 
 
 _DIRECTION_TO_GROUP = {
-    "src": "sources",
-    "stream-src": "sources",
-    "dest": "destinations",
+    "src": "@sources",
+    "stream-src": "@sources",
+    "dest": "@destinations",
 }
+
+_CONNECTED_GROUPS = ("sources", "destinations", "@sources", "@destinations")
 
 
 def _group_for_conn(conn_cls) -> str:
     """The collection group a connection belongs to, resolved from the SPI
-    registry: a connection bound to a (stream) source -> ``sources``, one
-    bound to a destination -> ``destinations``.
+    registry: a connection bound to a (stream) source -> ``@sources``, one
+    bound to a destination -> ``@destinations``, which name the project's
+    system groups by kind, whatever they are called.
 
     Every connection now shares the uniform ``connectionDef`` kind, so the
     direction is taken from the registered binding rather than parsed out of
@@ -235,9 +240,11 @@ def _load_connection_document(ctx, conn_file, group):
     """Read the connection YAML, validate it as a `Conn`, and dehydrate it.
 
     Returns ``(connection_yaml, group, secrets)``: the dehydrated connection
-    re-serialized as YAML (secret leaves reduced to ``secret:``), the group its
-    kind implies, and the harvested secret values. No secret value is sent
-    inside the connection document — they ride in the secret payload.
+    re-serialized as YAML (secret leaves reduced to ``secret:``), the group
+    (``--group`` as given, else the ``@<kind>`` its type implies; the server
+    refuses a group of another kind), and the harvested secret values. No
+    secret value is sent inside the connection document — they ride in the
+    secret payload.
     """
     # noinspection PyProtectedMember
     from tabsdatak.cli import template
@@ -248,12 +255,12 @@ def _load_connection_document(ctx, conn_file, group):
     except template.TemplateError as e:
         raise click.ClickException(str(e))
     implied = _group_for_conn(template.resolve_class(document["type"]))
-    if group is not None and group != implied:
+    if group is not None and group.startswith("@") and group != implied:
         raise click.ClickException(
             f"connection type {document['type']!r} makes this a {implied} "
             f"collection, but --group says '{group}'"
         )
-    return template.to_yaml(dehydrated), implied, secrets
+    return template.to_yaml(dehydrated), group or implied, secrets
 
 
 @capability("development", "destructive")

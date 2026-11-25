@@ -10,7 +10,7 @@ pub mod services;
 
 #[td_error]
 pub enum GroupError {
-    #[error("The group [{0}] is a system group and cannot be updated or deleted")]
+    #[error("The group [{0}] is a system group and cannot be deleted")]
     SystemGroup(GroupName) = 0,
 
     #[error("The group [{0}] still has collections and cannot be deleted")]
@@ -25,9 +25,8 @@ use td_objects::dxo::group::{GroupDB, GroupUpdate};
 use td_objects::errors::SqlError;
 use td_queries::Queries;
 
-/// Rejects mutation of a row whose `system` flag is true. The seeded
-/// `default` / `source` / `destination` groups are protected from
-/// update and delete by this guard.
+/// Rejects deleting a row whose `system` flag is true: the seeded `default`,
+/// `sources` and `destinations` groups never go.
 pub fn assert_not_system(group: &GroupDB) -> Result<(), TdError> {
     if *group.system {
         Err(GroupError::SystemGroup(group.name.clone()))?

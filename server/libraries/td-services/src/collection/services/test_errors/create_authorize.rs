@@ -10,7 +10,7 @@ use td_error::assert_service_error;
 use td_objects::dxo::collection::CollectionCreate;
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::types::basic::{
-    AccessTokenId, CollectionName, Description, GroupName, RoleName, UserEnabled, UserName,
+    AccessTokenId, CollectionName, Description, GroupIdName, RoleName, UserEnabled, UserName,
 };
 use td_queries::test_utils::SeedEntry;
 
@@ -40,7 +40,7 @@ async fn test_not_allowed_to_create_collection(db: TdPool) {
     let create = CollectionCreate {
         name,
         description,
-        group: GroupName::default_group(),
+        group: GroupIdName::default_group(),
         base_path: None,
         connection: None,
         secrets: None,

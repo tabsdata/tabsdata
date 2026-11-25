@@ -21,7 +21,7 @@ use td_objects::dxo::collection::{
 use td_objects::dxo::crudl::RequestContext;
 use td_objects::dxo::group::GroupDB;
 use td_objects::types::basic::{
-    AccessTokenId, CollectionIdName, CollectionName, GroupName, UserId,
+    AccessTokenId, CollectionIdName, CollectionName, GroupIdName, GroupName, UserId,
 };
 use td_queries::Queries;
 use td_queries::test_utils::{SeedEntry, assert_consistent};
@@ -100,7 +100,7 @@ async fn test_a_create_planned_before_its_group_is_deleted_creates_nothing(
     let create = CollectionCreate {
         name: name.clone(),
         description: "d".try_into()?,
-        group: GroupName::default_group(),
+        group: GroupIdName::default_group(),
         base_path: None,
         connection: None,
         secrets: None,

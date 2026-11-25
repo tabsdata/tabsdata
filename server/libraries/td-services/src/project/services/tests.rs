@@ -17,7 +17,7 @@ use td_objects::dxo::role::RoleDB;
 use td_objects::dxo::user_role::UserRoleDB;
 use td_objects::errors::SqlError;
 use td_objects::types::basic::{
-    AccessTokenId, BasePath, Description, EntityId, GroupName, PermissionEntityType,
+    AccessTokenId, BasePath, Description, EntityId, GroupIdName, PermissionEntityType,
     PermissionType, ProjectId, ProjectIdName, ProjectName, RoleKind, RoleName, UserEnabled, UserId,
     UserName,
 };
@@ -622,7 +622,7 @@ mod delete_guards {
         let coll = CollectionCreate {
             name: CollectionName::try_from("c0")?,
             description: Description::try_from("c0")?,
-            group: GroupName::default_group(),
+            group: GroupIdName::default_group(),
             base_path: None,
             connection: None,
             secrets: None,
