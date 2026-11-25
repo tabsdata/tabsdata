@@ -8,6 +8,7 @@ import polars as pl
 import pytest
 
 from tabsdatak.tableframe import TableFrame
+from tabsdatak.tableframe.functions import col
 from tabsdatak.tableframe._core.hooks import (
     FrameView,
     chain,
@@ -34,7 +35,7 @@ def frame() -> TableFrame:
 
 
 def test_default_is_transparent(hooks_isolated):
-    result = frame().filter(pl.col("a") > 1)
+    result = frame().filter(col("a") > 1)
     assert tableframe_to_eager(result)["a"].to_list() == [2, 3]
 
 
@@ -43,7 +44,7 @@ def test_before_injects_into_input(hooks_isolated):
         return [lazyframe.filter(pl.col("a") > 1) for lazyframe in lazyframes]
 
     set_hook(TableFrame, "filter", before, phase="before")
-    result = frame().filter(pl.col("b") < 30)
+    result = frame().filter(col("b") < 30)
     assert tableframe_to_eager(result)["a"].to_list() == [2]
 
 
@@ -52,7 +53,7 @@ def test_during_owns_the_call(hooks_isolated):
         return lazyframes[0].head(1)
 
     set_hook(TableFrame, "filter", during, phase="during")
-    result = frame().filter(pl.col("a") > 1)
+    result = frame().filter(col("a") > 1)
     assert tableframe_to_eager(result)["a"].to_list() == [1]
 
 
@@ -61,7 +62,7 @@ def test_after_appends_to_result(hooks_isolated):
         return lazyframe.with_columns((pl.col("a") * 100).alias("a"))
 
     set_hook(TableFrame, "filter", after, phase="after")
-    result = frame().filter(pl.col("a") > 1)
+    result = frame().filter(col("a") > 1)
     assert tableframe_to_eager(result)["a"].to_list() == [200, 300]
 
 
@@ -73,7 +74,7 @@ def test_state_transforms_the_built_state(hooks_isolated):
         return built
 
     set_hook(TableFrame, "filter", state, phase="state")
-    result = frame().filter(pl.col("a") > 1)
+    result = frame().filter(col("a") > 1)
     assert result._state.aspects["marker"] is marker
 
 
@@ -86,7 +87,7 @@ def test_view_is_an_immutable_snapshot(hooks_isolated):
 
     set_hook(TableFrame, "filter", before, phase="before")
     source = frame()
-    source.filter(pl.col("a") > 1)
+    source.filter(col("a") > 1)
     view = captured["view"]
     assert isinstance(view, FrameView)
     assert view.state is not source._state
@@ -102,7 +103,7 @@ def test_chain_threads_the_working_value(hooks_isolated):
         return lazyframe.with_columns((pl.col("a") * 2).alias("a"))
 
     set_hook(TableFrame, "filter", chain(add_ten, times_two), phase="after")
-    result = frame().filter(pl.col("a") > 0)
+    result = frame().filter(col("a") > 0)
     assert tableframe_to_eager(result)["a"].to_list() == [22, 24, 26]
 
 

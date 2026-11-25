@@ -482,7 +482,7 @@ def _stacked() -> TableFrame:
         lambda td: ((td.col("v") * 1).alias("v"),),
         lambda td: (td.col("v"), td.lit(1).alias("one")),
         lambda td: (td.col("v").cast(pl.Int64), td.col("v").sum().alias("total")),
-        lambda td: (td.col("v"), pl.int_range(pl.len()).alias("position")),
+        lambda td: (td.col("v"), td.int_range(td.len()).alias("position")),
     ],
     ids=["computed", "literal", "aggregate", "row numbers"],
 )
@@ -499,15 +499,18 @@ def test_stacked_rows_keep_their_own_version_through_a_computed_select(
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_select_of_struct_fields_runs_and_restates_the_version(engine):
+    from tabsdatak.tableframe import functions as td
+
     frame = _versioned({"pair": [{"x": 1, "y": 2}, {"x": 3, "y": 4}]}, 0, "V1")
-    got = frame.select(pl.col("pair").struct.unnest())._lf.collect(engine=engine)
+    fields = td.col("pair").struct.field("x", "y")
+    got = frame.select(fields)._lf.collect(engine=engine)
     assert got.select("x", "y").rows() == [(1, 2), (3, 4)]
     assert got[VERSION].unique().to_list() == ["V1"]
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_a_select_that_reorders_the_rows_restates_the_version(engine):
-    reordered = _stacked().select(pl.col("v").sort(descending=True))
+    reordered = _stacked().select(td.col("v").sort_by("v", descending=True))
     got = reordered._lf.collect(engine=engine)
     assert got.height == 2 * ROWS
     assert got[VERSION].n_unique() == 1
@@ -669,13 +672,15 @@ def test_a_select_of_a_diff_that_drops_rows_runs_and_restates_the_version(
 @pytest.mark.parametrize(
     "expression",
     [
-        lambda: pl.col("v").shift(1, fill_value=0).alias("x"),
-        lambda: pl.concat_list("v", "v").list.eval(pl.element() + 1).alias("x"),
+        lambda td: td.col("v").shift(1, fill_value=0).alias("x"),
+        lambda td: td.concat_list("v", "v").list.eval(td.element() + 1).alias("x"),
     ],
     ids=["shift with a fill value", "list eval"],
 )
 def test_stacked_rows_keep_their_own_version_through_a_select_of(expression, engine):
-    got = _stacked().select("v", expression())._lf.collect(engine=engine)
+    from tabsdatak.tableframe import functions as td
+
+    got = _stacked().select("v", expression(td))._lf.collect(engine=engine)
     assert got.height == 2 * ROWS
     wrong = got.filter((pl.col("v") < ROWS) != (pl.col(VERSION) == "V1"))
     assert wrong.height == 0

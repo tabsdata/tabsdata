@@ -420,6 +420,11 @@ def orders_by_tier(orders: TableFrameSpec, customers: TableFrameSpec) -> TableFr
 - `concat([df1, df2])` — concatenate several TableFrames, skipping `None`;
   `None` when none is left
 
+Build expressions with these helpers, not with polars (`pl.col`, `pl.lit`, ...):
+a polars expression still runs, with a `FutureWarning`, but it skips what the
+helpers add (a polars wildcard reaches the `$td.*` columns) and will be rejected
+in a future release.
+
 ```python
 from tabsdatak.api import TableFrameSpec
 from tabsdatak.tableframe.functions import col

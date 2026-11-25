@@ -684,7 +684,7 @@ _LIVE_ARGS: dict[str | tuple[str | None, str], str] = {
     ("Expr", "cast"): "pl.Float32",
     ("Expr", "fill_nan"): "0",
     ("Expr", "fill_null"): "0",
-    ("Expr", "filter"): 'pl.col("a") > 1',
+    ("Expr", "filter"): '_td.col("a") > 1',
     ("Expr", "is_between"): "0, 3",
     ("Expr", "is_in"): "[1, 3]",
     ("Expr", "over"): '"a"',

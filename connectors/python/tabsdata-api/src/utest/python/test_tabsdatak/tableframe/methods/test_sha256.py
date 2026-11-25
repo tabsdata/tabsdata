@@ -112,4 +112,5 @@ def test_sha256_keeps_each_row_in_place():
     digest = td.sha256(td.col("text"))
     assert type(digest) is Expr
     assert keeps_rows(["text", digest._inner])
-    assert not keeps_rows(["text", td.sha256(pl.col("text").sort())._inner])
+    sorted_digest = td.sha256(td.col("text").sort_by("text"))
+    assert not keeps_rows(["text", sorted_digest._inner])

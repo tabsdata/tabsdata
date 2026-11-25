@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 
-from tabsdatak.tableframe import TableFrame
+from tabsdatak.tableframe import TableFrame, functions as _td
 from tabsdatak.tableframe._core.translate import _is_passthrough
 from tabsdatak.tableframe.expr import Expr
 
@@ -830,7 +830,7 @@ def test_filter_delegates():
 
 
 def test_filter_runs():
-    result = Expr._wrap(pl.col("a")).filter(pl.col("a") > 1)
+    result = Expr._wrap(pl.col("a")).filter(_td.col("a") > 1)
     _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
 
 

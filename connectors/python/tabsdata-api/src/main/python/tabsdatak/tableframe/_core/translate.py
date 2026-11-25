@@ -11,6 +11,7 @@ resolution is by ``type(obj)`` at call time, there are no import cycles.
 
 from __future__ import annotations
 
+import os
 from typing import Callable
 
 from .base import BaseFrame, BaseWrapper
@@ -37,6 +38,11 @@ _TYPE_VALIDATOR: "Callable | None" = None
 # once, on first actual use — see _ensure_loaded.
 _loader: "Callable | None" = None
 _loaded = False
+
+# The folder of the wrapper package: a warning about what a caller passed in
+# points at the first frame outside it, the caller's own line.
+_PACKAGE_FOLDER = os.path.dirname(os.path.dirname(__file__)) + os.sep
+_EXPRESSION_TEXT_LIMIT = 200
 
 
 def register(polars_type: type):
@@ -149,4 +155,29 @@ def unwrap(value):
     # A datatype passed INTO polars (e.g. cast(Int64)) must be allowed.
     if _TYPE_VALIDATOR is not None and _is_passthrough(value):
         _TYPE_VALIDATOR(value)
+    elif type(value).__module__.split(".", 1)[0] == "polars":
+        _warn_polars_expression(value)
     return value
+
+
+def _warn_polars_expression(value) -> None:
+    """Warn about a polars expression passed in where the API takes its own. It
+    still reaches polars unchanged, but it skips what the API adds (``pl.all()``
+    reaches the internal columns, which ``all()`` leaves out), and it will be
+    rejected in a future release."""
+    import warnings
+
+    import polars as pl
+
+    if not isinstance(value, pl.Expr):
+        return
+    text = str(value)
+    if len(text) > _EXPRESSION_TEXT_LIMIT:
+        text = text[:_EXPRESSION_TEXT_LIMIT] + "..."
+    warnings.warn(
+        f"tableframe: a polars expression was passed in: {text}. Build it with "
+        f"the TableFrame API instead; polars expressions will be rejected in a "
+        f"future release.",
+        FutureWarning,
+        skip_file_prefixes=(_PACKAGE_FOLDER,),
+    )

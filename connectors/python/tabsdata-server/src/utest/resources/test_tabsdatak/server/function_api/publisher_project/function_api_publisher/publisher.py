@@ -4,10 +4,9 @@
 
 from __future__ import annotations
 
-import polars as pl
-
 from tabsdatak.api import TableFrameSpec, TableFramesSpec, publisher
 from tabsdatak.conn.localfile import LocalFileSrc
+from tabsdatak.tableframe.functions import lit
 
 SOURCE = LocalFileSrc(paths=["orders_*.parquet"])
 
@@ -17,4 +16,4 @@ def publish_orders(
     files: TableFramesSpec,
 ) -> tuple[TableFrameSpec, TableFrameSpec, TableFrameSpec]:
     first, second = files
-    return first.with_columns(pl.lit("published").alias("stage")), second, None
+    return first.with_columns(lit("published").alias("stage")), second, None

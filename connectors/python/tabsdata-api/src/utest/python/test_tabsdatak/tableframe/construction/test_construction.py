@@ -10,6 +10,7 @@ import polars as pl
 import pytest
 
 from tabsdatak.tableframe import TableFrame
+from tabsdatak.tableframe.functions import col
 from tabsdatak.tableframe._core.base import BaseFrame
 from tabsdatak.tableframe._core.hooks import polars_of, tableframe_of
 from tabsdatak.tableframe._engine.event.error import DirectConstructionError
@@ -78,7 +79,7 @@ def test_wrap_requires_the_grant():
 
 def test_clone_carries_a_cloned_state_forward():
     frame = tableframe_of(pl.LazyFrame({"a": [1, 2, 3]}))
-    derived = frame.filter(pl.col("a") > 1)
+    derived = frame.filter(col("a") > 1)
     assert isinstance(derived, TableFrame)
     assert isinstance(derived._state, TableFrameState)
     assert derived._state is not frame._state
@@ -86,7 +87,7 @@ def test_clone_carries_a_cloned_state_forward():
 
 def test_operation_returns_a_tableframe():
     frame = tableframe_of(pl.LazyFrame({"a": [1, 2, 3]}))
-    out = frame.filter(pl.col("a") > 1)
+    out = frame.filter(col("a") > 1)
     assert isinstance(out, TableFrame)
     assert out._to_polars_df().shape == (2, 1)
     assert "$td.id" in polars_of(out, pl.LazyFrame).collect_schema().names()
