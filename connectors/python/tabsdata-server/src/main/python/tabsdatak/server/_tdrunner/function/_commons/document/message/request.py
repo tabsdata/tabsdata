@@ -95,6 +95,7 @@ class InputTable(DocumentModel):
     physical_function_run_id: str | int | None = None
     triggered_on: int | None = None
     logical_table_data_version_id: str | int | None = None
+    created_logical_table_data_version_id: str | int | None = None
     physical_table_data_version_id: str | int | None = None
     location: Location | None = None
     input_idx: int

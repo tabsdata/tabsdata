@@ -772,6 +772,7 @@ mod tests {
         match &message.input[0] {
             InputTable::Table(input) => {
                 assert!(input.physical_table_data_version_id.is_none());
+                assert!(input.created_logical_table_data_version_id.is_none());
                 assert_eq!(input.table, TableName::try_from("table_1")?);
                 assert_eq!(input.collection_id, collection.collection_id);
                 assert_eq!(

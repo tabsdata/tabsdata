@@ -330,8 +330,8 @@ pub(crate) async fn resolve_input_tables<S: SeesProjectRows, M: AccessMode>(
 
         // Build location from the bound TDV (chasing the latest
         // with-data row when the bound TDV has `has_data = FALSE`).
-        let (found_data_version, location) = match bound_tdv {
-            None => (None, None),
+        let (found_data_version, created, location) = match bound_tdv {
+            None => (None, None, None),
             Some(found_data_version) => {
                 let data_version_with_data =
                     if matches!(found_data_version.has_data, Some(HasData::TRUE)) {
@@ -367,9 +367,14 @@ pub(crate) async fn resolve_input_tables<S: SeesProjectRows, M: AccessMode>(
                         )
                         .build()?;
                     let (location, _) = build_external_location(storage, &path)?;
-                    (Some(found_data_version.clone()), Some(location))
+                    let created = data_version_with_data.logical_table_data_version_id.clone();
+                    (
+                        Some(found_data_version.clone()),
+                        Some(created),
+                        Some(location),
+                    )
                 } else {
-                    (Some(found_data_version.clone()), None)
+                    (Some(found_data_version.clone()), None, None)
                 }
             }
         };
@@ -393,6 +398,7 @@ pub(crate) async fn resolve_input_tables<S: SeesProjectRows, M: AccessMode>(
             logical_table_data_version_id: found_data_version
                 .as_ref()
                 .map(|v| v.logical_table_data_version_id.clone()),
+            created_logical_table_data_version_id: created,
             physical_table_data_version_id: found_data_version.as_ref().map(|v| v.id.clone()),
             location,
             input_idx: *input_idx,

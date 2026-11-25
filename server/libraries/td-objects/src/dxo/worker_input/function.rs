@@ -93,6 +93,10 @@ pub struct InputTableVersion {
     pub triggered_on: Option<AtTime>,
     #[serde(serialize_with = "td_common::logic_id::padded_option")]
     pub logical_table_data_version_id: Option<LogicalTableDataVersionId>,
+    /// The version whose data `location` holds: this one, or the latest
+    /// before it with data when the run that made this one wrote none.
+    #[serde(serialize_with = "td_common::logic_id::padded_option")]
+    pub created_logical_table_data_version_id: Option<LogicalTableDataVersionId>,
     #[serde(serialize_with = "td_common::logic_id::padded_option")]
     pub physical_table_data_version_id: Option<PhysicalTableDataVersionId>,
     pub location: Option<Location>,
@@ -345,6 +349,7 @@ mod tests {
                 physical_function_run_id: None,
                 triggered_on: None,
                 logical_table_data_version_id: None,
+                created_logical_table_data_version_id: None,
                 physical_table_data_version_id: None,
                 location: None,
                 input_idx: Default::default(),
@@ -362,6 +367,7 @@ mod tests {
                 physical_function_run_id: None,
                 triggered_on: None,
                 logical_table_data_version_id: None,
+                created_logical_table_data_version_id: None,
                 physical_table_data_version_id: None,
                 location: None,
                 input_idx: Default::default(),
@@ -459,6 +465,7 @@ system_input:
   physical_function_run_id: null
   triggered_on: null
   logical_table_data_version_id: null
+  created_logical_table_data_version_id: null
   physical_table_data_version_id: null
   location: null
   input_idx: 0
@@ -476,6 +483,7 @@ input:
   physical_function_run_id: null
   triggered_on: null
   logical_table_data_version_id: null
+  created_logical_table_data_version_id: null
   physical_table_data_version_id: null
   location: null
   input_idx: 0
@@ -528,6 +536,7 @@ output:
             physical_function_run_id: None,
             triggered_on: None,
             logical_table_data_version_id: None,
+            created_logical_table_data_version_id: None,
             physical_table_data_version_id: None,
             location: None,
             input_idx: 1.try_into()?,
@@ -551,6 +560,7 @@ output:
             physical_function_run_id: None,
             triggered_on: None,
             logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
+            created_logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
             physical_table_data_version_id: Some(PhysicalTableDataVersionId::new()),
             location: Some(location.clone()),
             input_idx: 1.try_into()?,
@@ -625,6 +635,7 @@ output:
             physical_function_run_id: Some(PhysicalFunctionRunId::new()),
             triggered_on: Some(AtTime::default()),
             logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
+            created_logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
             physical_table_data_version_id: Some(PhysicalTableDataVersionId::new()),
             location: Some(location.clone()),
             input_idx: 1.try_into()?,
@@ -791,6 +802,7 @@ output:
             physical_function_run_id: None,
             triggered_on: None,
             logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
+            created_logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
             physical_table_data_version_id: Some(PhysicalTableDataVersionId::new()),
             location: Some(locations[1].clone()),
             input_idx: 0.try_into()?,
@@ -808,6 +820,7 @@ output:
             physical_function_run_id: Some(PhysicalFunctionRunId::new()),
             triggered_on: Some(AtTime::default()),
             logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
+            created_logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
             physical_table_data_version_id: Some(PhysicalTableDataVersionId::new()),
             location: Some(locations[2].clone()),
             input_idx: 0.try_into()?,
@@ -825,6 +838,7 @@ output:
             physical_function_run_id: Some(PhysicalFunctionRunId::new()),
             triggered_on: Some(AtTime::default()),
             logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
+            created_logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
             physical_table_data_version_id: Some(PhysicalTableDataVersionId::new()),
             location: Some(locations[3].clone()),
             input_idx: 1.try_into()?,
@@ -842,6 +856,7 @@ output:
             physical_function_run_id: Some(PhysicalFunctionRunId::new()),
             triggered_on: Some(AtTime::default()),
             logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
+            created_logical_table_data_version_id: Some(LogicalTableDataVersionId::new()),
             physical_table_data_version_id: Some(PhysicalTableDataVersionId::new()),
             location: Some(locations[4].clone()),
             input_idx: 2.try_into()?,
