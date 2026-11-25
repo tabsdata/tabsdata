@@ -96,3 +96,4 @@ SelectorType: TypeAlias = Any
 TemporalLiteral: TypeAlias = date | time | datetime | timedelta
 TimeUnit: TypeAlias = Literal["ns", "us", "ms"]
 UniqueKeepStrategy: TypeAlias = Literal["first", "last", "any", "none"]
+WindowMappingStrategy: TypeAlias = Literal["group_to_rows", "join", "explode"]

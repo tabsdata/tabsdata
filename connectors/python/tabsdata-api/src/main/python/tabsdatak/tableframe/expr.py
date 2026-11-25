@@ -160,6 +160,9 @@ class Expr(BaseWrapper):
     def slice(self, *args, **kwargs):
         return wrap(self._inner.slice(*unwrap(args), **unwrap(kwargs)))
 
+    def cum_sum(self, *args, **kwargs):
+        return wrap(self._inner.cum_sum(*unwrap(args), **unwrap(kwargs)))
+
     def floor(self, *args, **kwargs):
         return wrap(self._inner.floor(*unwrap(args), **unwrap(kwargs)))
 
@@ -175,11 +178,24 @@ class Expr(BaseWrapper):
     def cast(self, *args, **kwargs):
         return wrap(self._inner.cast(*unwrap(args), **unwrap(kwargs)))
 
+    def sort_by(self, *args, **kwargs):
+        from tabsdatak.tableframe._engine.column.scope import user_inputs
+
+        u_args = user_inputs(unwrap(args))
+        u_kwargs = user_inputs(unwrap(kwargs))
+        return wrap(self._inner.sort_by(*u_args, **u_kwargs))
+
+    def shift(self, *args, **kwargs):
+        return wrap(self._inner.shift(*unwrap(args), **unwrap(kwargs)))
+
     def fill_null(self, *args, **kwargs):
         return wrap(self._inner.fill_null(*unwrap(args), **unwrap(kwargs)))
 
     def fill_nan(self, *args, **kwargs):
         return wrap(self._inner.fill_nan(*unwrap(args), **unwrap(kwargs)))
+
+    def forward_fill(self, *args, **kwargs):
+        return wrap(self._inner.forward_fill(*unwrap(args), **unwrap(kwargs)))
 
     def max(self, *args, **kwargs):
         return wrap(self._inner.max(*unwrap(args), **unwrap(kwargs)))
@@ -204,6 +220,13 @@ class Expr(BaseWrapper):
 
     def last(self, *args, **kwargs):
         return wrap(self._inner.last(*unwrap(args), **unwrap(kwargs)))
+
+    def over(self, *args, **kwargs):
+        from tabsdatak.tableframe._engine.column.scope import user_inputs
+
+        u_args = user_inputs(unwrap(args))
+        u_kwargs = user_inputs(unwrap(kwargs))
+        return wrap(self._inner.over(*u_args, **u_kwargs))
 
     def is_unique(self, *args, **kwargs):
         return wrap(self._inner.is_unique(*unwrap(args), **unwrap(kwargs)))

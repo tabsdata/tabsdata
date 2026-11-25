@@ -562,6 +562,17 @@ def test_slice_runs():
     _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
 
 
+def test_cum_sum_delegates():
+    inner = MagicMock()
+    getattr(Expr._wrap(inner), "cum_sum")()
+    getattr(inner, "cum_sum").assert_called()
+
+
+def test_cum_sum_runs():
+    result = Expr._wrap(pl.col("a")).cum_sum()
+    _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
+
+
 def test_floor_delegates():
     inner = MagicMock()
     getattr(Expr._wrap(inner), "floor")()
@@ -617,6 +628,28 @@ def test_cast_runs():
     _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
 
 
+def test_sort_by_delegates():
+    inner = MagicMock()
+    getattr(Expr._wrap(inner), "sort_by")()
+    getattr(inner, "sort_by").assert_called()
+
+
+def test_sort_by_runs():
+    result = Expr._wrap(pl.col("a")).sort_by("a")
+    _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
+
+
+def test_shift_delegates():
+    inner = MagicMock()
+    getattr(Expr._wrap(inner), "shift")()
+    getattr(inner, "shift").assert_called()
+
+
+def test_shift_runs():
+    result = Expr._wrap(pl.col("a")).shift()
+    _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
+
+
 def test_fill_null_delegates():
     inner = MagicMock()
     getattr(Expr._wrap(inner), "fill_null")()
@@ -636,6 +669,17 @@ def test_fill_nan_delegates():
 
 def test_fill_nan_runs():
     result = Expr._wrap(pl.col("a")).fill_nan(0)
+    _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
+
+
+def test_forward_fill_delegates():
+    inner = MagicMock()
+    getattr(Expr._wrap(inner), "forward_fill")()
+    getattr(inner, "forward_fill").assert_called()
+
+
+def test_forward_fill_runs():
+    result = Expr._wrap(pl.col("a")).forward_fill()
     _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
 
 
@@ -724,6 +768,17 @@ def test_last_delegates():
 
 def test_last_runs():
     result = Expr._wrap(pl.col("a")).last()
+    _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
+
+
+def test_over_delegates():
+    inner = MagicMock()
+    getattr(Expr._wrap(inner), "over")()
+    getattr(inner, "over").assert_called()
+
+
+def test_over_runs():
+    result = Expr._wrap(pl.col("a")).over("a")
     _evaluate(result, pl.LazyFrame({"a": [1, 2]}))
 
 

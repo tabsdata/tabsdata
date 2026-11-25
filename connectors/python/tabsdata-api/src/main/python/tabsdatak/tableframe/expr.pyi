@@ -43,6 +43,7 @@ from tabsdatak.tableframe._typing import (
     RankMethod,
     RoundMode,
     TemporalLiteral,
+    WindowMappingStrategy,
 )
 from tabsdatak.tableframe.datetime import ExprDateTimeNameSpace
 from tabsdatak.tableframe.string import ExprStringNameSpace
@@ -638,6 +639,32 @@ class Expr:
                 tf.select(col("a").slice(-2))  # the last two values
         """
 
+    def cum_sum(self, *, reverse: bool = False) -> Expr:
+        """Return the running total: each element plus all the ones before it.
+
+        :categories: numeric
+
+        The total follows the order of the rows, so order them first, or give
+        the order to `over` with `order_by`. Null elements stay null and do
+        not add to the total.
+
+        Args:
+            reverse: Accumulate from the last row backwards.
+
+        Examples:
+            .. code-block:: python
+
+                tf.sort("id").with_columns(col("v").cum_sum().alias("running"))
+
+            Within each group, in a given order:
+
+            .. code-block:: python
+
+                tf.with_columns(
+                    col("v").cum_sum().over("g", order_by="id").alias("running")
+                )
+        """
+
     def floor(self) -> Expr:
         """Round each element down to the nearest integer.
 
@@ -721,6 +748,71 @@ class Expr:
                 tf.select(col("name").cast(Int64, strict=False))
         """
         # devguide-ref: cast strictness and numeric overflow
+    def sort_by(
+        self,
+        by: IntoExpr | Iterable[IntoExpr],
+        *more_by: IntoExpr,
+        descending: bool | Sequence[bool] = False,
+        nulls_last: bool | Sequence[bool] = False,
+        multithreaded: bool = True,
+        maintain_order: bool = False,
+    ) -> Expr:
+        """Sort this column by the values of other columns.
+
+        :categories: sorting
+
+        The elements are reordered within the column only: in a `select` or
+        `with_columns` the other columns stay as they were, so the rows no
+        longer line up. Use it inside an aggregation, or sort the whole
+        `TableFrame` with `TableFrame.sort`.
+
+        Args:
+            by: Columns or expressions to sort by. A string is read as a
+                column name.
+            more_by: Additional columns to sort by, as positional arguments.
+            descending: Sort in descending order; a single value, or one per
+                column.
+            nulls_last: Place nulls last; a single value, or one per column.
+            multithreaded: Sort using several threads.
+            maintain_order: Keep the order of elements that compare equal.
+
+        Examples:
+            .. code-block:: python
+
+                tf.group_by("g").agg(col("v").sort_by("id").last().alias("latest"))
+        """
+
+    def shift(
+        self, n: int | IntoExprColumn = 1, *, fill_value: IntoExpr | None = None
+    ) -> Expr:
+        """Move every element down by a number of rows.
+
+        :categories: manipulation
+
+        Row `i` gets the element of row `i - n`, so `shift(1)` gives the
+        previous row's value and `shift(-1)` the next one's. The rows left
+        without a value are null, unless `fill_value` is given. The result
+        follows the order of the rows, so order them first, or give the
+        order to `over` with `order_by`.
+
+        Args:
+            n: Number of rows to move by; negative to move up.
+            fill_value: Value for the rows left without one.
+
+        Examples:
+            .. code-block:: python
+
+                tf.sort("id").with_columns(col("v").shift(1).alias("previous"))
+
+            Within each group, in a given order:
+
+            .. code-block:: python
+
+                tf.with_columns(
+                    col("v").shift(1).over("g", order_by="id").alias("previous")
+                )
+        """
+
     def fill_null(
         self,
         value: Any | Expr | None = None,
@@ -767,6 +859,24 @@ class Expr:
             .. code-block:: python
 
                 tf.with_columns(col("v").fill_nan(0.0))
+        """
+
+    def forward_fill(self, limit: int | None = None) -> Expr:
+        """Replace each null with the last value before it that is not null.
+
+        :categories: manipulation
+
+        The fill follows the order of the rows, so order them first, or give
+        the order to `over` with `order_by`. Nulls before the first value
+        stay null.
+
+        Args:
+            limit: Maximum consecutive nulls to fill.
+
+        Examples:
+            .. code-block:: python
+
+                tf.sort("id").with_columns(col("v").forward_fill().alias("carried"))
         """
 
     def max(self) -> Expr:
@@ -861,6 +971,58 @@ class Expr:
             .. code-block:: python
 
                 tf.sort("id").group_by("g").agg(col("a").last().alias("latest"))
+        """
+
+    def over(
+        self,
+        partition_by: IntoExpr | Iterable[IntoExpr] | None = None,
+        *more_exprs: IntoExpr,
+        order_by: IntoExpr | Iterable[IntoExpr] | None = None,
+        descending: bool = False,
+        nulls_last: bool = False,
+        mapping_strategy: WindowMappingStrategy = "group_to_rows",
+    ) -> Expr:
+        """Compute this expression within groups of rows, keeping every row.
+
+        :categories: aggregation
+
+        It is a window function: the expression is evaluated once per group,
+        like in `group_by(...).agg`, and each row gets the result of its own
+        group, so the `TableFrame` keeps its rows. An aggregation gives every
+        row of a group the same value; an expression with one value per row,
+        such as `shift` or `cum_sum`, gives each row its own.
+
+        Args:
+            partition_by: Columns or expressions whose values define the
+                groups. A string is read as a column name; `"*"` or a regular
+                expression matches the user and meta columns, never the
+                internal ones.
+            more_exprs: Additional columns to group by, as positional
+                arguments.
+            order_by: Columns that order the rows of each group before the
+                expression is evaluated. Needed by the expressions that
+                depend on the order of the rows.
+            descending: With `order_by`, order in descending order.
+            nulls_last: With `order_by`, place nulls last.
+            mapping_strategy: How the results go back to the rows:
+                `"group_to_rows"` (default) gives each row its value,
+                `"join"` gives each row the list of its group's values, and
+                `"explode"` returns the groups one after another, which
+                reorders the rows.
+
+        Examples:
+            .. code-block:: python
+
+                tf.with_columns(col("v").sum().over("g").alias("group_total"))
+
+            With an order, each row can read the rows before it in its group:
+
+            .. code-block:: python
+
+                tf.with_columns(
+                    col("v").shift(1).over("g", order_by="id").alias("previous"),
+                    col("v").cum_sum().over("g", order_by="id").alias("running"),
+                )
         """
 
     def is_unique(self) -> Expr:

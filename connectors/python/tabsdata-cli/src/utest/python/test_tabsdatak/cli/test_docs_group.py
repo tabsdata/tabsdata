@@ -109,6 +109,8 @@ def test_tableframe_is_documented_once_with_stub_signatures(catalog):
     [
         ("TableFrame.join", "Join this `TableFrame`"),
         ("Expr.sum", "Return the sum"),
+        ("Expr.over", "Compute this expression within groups of rows"),
+        ("Expr.shift", "Move every element down"),
         ("LazyGroupBy.agg", "Reduce each group"),
         ("ExprStringNameSpace.contains", "Return whether each string"),
         ("ExprDateTimeNameSpace.year", "Extract the year"),

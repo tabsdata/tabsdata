@@ -677,9 +677,11 @@ _LIVE_ARGS: dict[str | tuple[str | None, str], str] = {
     ("Expr", "filter"): 'pl.col("a") > 1',
     ("Expr", "is_between"): "0, 3",
     ("Expr", "is_in"): "[1, 3]",
+    ("Expr", "over"): '"a"',
     ("Expr", "reinterpret"): "signed=False",
     ("Expr", "round_sig_figs"): "2",
     ("Expr", "slice"): "0, 1",
+    ("Expr", "sort_by"): '"a"',
     ("ExprDateTimeNameSpace", "add_business_days"): "1",
     ("ExprDateTimeNameSpace", "cast_time_unit"): '"ms"',
     ("ExprDateTimeNameSpace", "combine"): "datetime.time(1, 2)",
@@ -1090,11 +1092,29 @@ _SIGNATURE_OVERRIDES = {
 _VALUE_CLASS_BASES = {"Then": "Expr", "ChainedThen": "Expr"}
 _VALUE_CLASS_BASE_MODULE = "expr"
 
+
+def _inputs_method_lines(name: str, root: str) -> list[str]:
+    # A method that takes other columns reads a string as pl.col, so a pattern
+    # given as a string goes through the user columns, like col does: a window
+    # partitioned by "*" would otherwise take $td.id, which is unique per row.
+    return [
+        f"    def {name}(self, *args, **kwargs):",
+        f"        from {root}._engine.column.scope import user_inputs",
+        "",
+        "        u_args = user_inputs(unwrap(args))",
+        "        u_kwargs = user_inputs(unwrap(kwargs))",
+        f"        return wrap(self._inner.{name}(*u_args, **u_kwargs))",
+        "",
+    ]
+
+
 # Value-class members with a custom generated body, keyed by symbol id.
 # Schema.to_frame is lazy-only: polars returns a DataFrame when eager is true,
 # which has no wrapper, so eager is forced off and dropped from the signature.
 _VALUE_CLASS_BODIES = {
-    "Schema.to_frame": lambda name: [
+    "Expr.over": _inputs_method_lines,
+    "Expr.sort_by": _inputs_method_lines,
+    "Schema.to_frame": lambda name, root: [
         f"    def {name}(self):",
         f"        return wrap(self._inner.{name}(eager=False))",
         "",
@@ -1234,7 +1254,7 @@ def _render_value_class_py(symbols: list[Symbol], root: str) -> str:
             name = _member(symbol)
             custom = _VALUE_CLASS_BODIES.get(symbol.id)
             if custom is not None:
-                lines += custom(name)
+                lines += custom(name, root)
             elif symbol.is_property:
                 lines += [
                     "    @property",

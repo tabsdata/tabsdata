@@ -2958,7 +2958,7 @@
       "signature": "(self, *, reverse: 'bool' = False) -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -3211,7 +3211,7 @@
       "signature": "(self, by: 'IntoExpr | Iterable[IntoExpr]', *more_by: 'IntoExpr', descending: 'bool | Sequence[bool]' = False, nulls_last: 'bool | Sequence[bool]' = False, multithreaded: 'bool' = True, maintain_order: 'bool' = False) -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -3244,7 +3244,7 @@
       "signature": "(self, n: 'int | IntoExprColumn' = 1, *, fill_value: 'IntoExpr | None' = None) -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -3277,7 +3277,7 @@
       "signature": "(self, limit: 'int | None' = None) -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -3552,7 +3552,7 @@
       "signature": "(self, partition_by: 'IntoExpr | Iterable[IntoExpr] | None' = None, *more_exprs: 'IntoExpr', order_by: 'IntoExpr | Iterable[IntoExpr] | None' = None, descending: 'bool' = False, nulls_last: 'bool' = False, mapping_strategy: 'WindowMappingStrategy' = 'group_to_rows') -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {

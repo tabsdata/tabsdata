@@ -543,6 +543,10 @@ IN_PLACE = {
     "is_in": lambda e: e.is_in([1, 2, 3]),
     "diff": lambda e: e.diff(),
     "rank": lambda e: e.rank(),
+    "shift": lambda e: e.shift(1),
+    "cum_sum": lambda e: e.cum_sum(),
+    "forward_fill": lambda e: e.forward_fill(),
+    "cum_sum_over": lambda e: e.cum_sum().over("k"),
 }
 REDUCING = {
     "sum": lambda e: e.sum(),
@@ -550,7 +554,12 @@ REDUCING = {
     "first": lambda e: e.first(),
     "len": lambda e: e.len(),
 }
-MOVING: dict = {}
+GROUPED = {
+    "sum_over": lambda e: e.sum().over("k"),
+}
+MOVING = {
+    "sort_by": lambda e: e.sort_by("k", maintain_order=True),
+}
 TWO_INPUTS = {
     "plus": lambda a, b: a + b,
     "times": lambda a, b: a * b,
@@ -565,7 +574,7 @@ TWO_INPUTS = {
 
 
 def _one_input() -> dict:
-    return IN_PLACE | REDUCING | MOVING
+    return IN_PLACE | REDUCING | GROUPED | MOVING
 
 
 def _moves(operation: str, inner: bool) -> bool:

@@ -406,6 +406,9 @@ def orders_by_tier(orders: TableFrameSpec, customers: TableFrameSpec) -> TableFr
 - `coalesce(a, b)`, `struct(a, b)`, `concat_list(a, b)`, `any_horizontal(...)`,
   `all_horizontal(...)` — combine several columns into one, row by row
 - `len()` — count rows; `int_range(len())` numbers them
+- `col("v").sum().over("g")` — a window: the expression per group, on every
+  row; with `order_by`, `shift(1)` reads the previous row and `cum_sum()` keeps
+  a running total
 - `all()` — every user and meta column, like `col("*")`: a wildcard never
   matches the `$td.*` internal columns
 - `concat([df1, df2])` — concatenate several TableFrames, skipping `None`;

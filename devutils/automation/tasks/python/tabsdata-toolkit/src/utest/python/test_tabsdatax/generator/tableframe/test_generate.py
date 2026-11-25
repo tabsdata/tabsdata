@@ -370,6 +370,25 @@ def test_all_leaves_out_the_internal_columns_and_has_no_delegation_test(tmp_path
     assert "def test_element_delegates" in text
 
 
+def test_methods_that_take_columns_read_patterns_as_user_columns(main_root):
+    report = _report()
+    report.symbols.append(
+        Symbol(
+            "Expr.over",
+            "polars.expr.expr.Expr.over",
+            f"{ROOT}.expr",
+            "Expr",
+            "(self, partition_by: 'IntoExpr') -> 'Expr'",
+            "Expr",
+            False,
+        )
+    )
+    perform(report, ROOT, str(main_root))
+    expr = (main_root / "pkg" / "wrap" / "expr.py").read_text()
+    assert f"from {ROOT}._engine.column.scope import user_inputs" in expr
+    assert "return wrap(self._inner.over(*u_args, **u_kwargs))" in expr
+
+
 def test_a_then_is_an_expression(main_root):
     report = _report()
     report.symbols += [
