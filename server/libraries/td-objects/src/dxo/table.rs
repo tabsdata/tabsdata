@@ -210,7 +210,7 @@ pub struct SqlParam {
 }
 
 /// `?extra-cols=` — which non-user column families a read returns on top of
-/// the user columns: the `@td.` connector metadata and the `$td.` system ones.
+/// the user columns: the `@td.` meta columns and the `$td.` internal ones.
 #[ta_objects::QueryParam]
 pub struct ExtraColsParam {
     #[serde(default, rename = "extra-cols")]

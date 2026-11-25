@@ -3261,7 +3261,7 @@ class Table:
         Args:
             extra_cols (str, optional): Which non-user columns to include on top
                 of the user ones: 'none' (the server default), 'meta' (the
-                '@td.' connector metadata), 'sys' (the '$td.' system columns)
+                '@td.' meta columns), 'sys' (the '$td.' internal columns)
                 or 'all'.
 
         Returns:
@@ -3440,7 +3440,7 @@ class Table:
                 server bounds the query's time and the bytes it may scan.
             extra_cols (str, optional): Which non-user columns to return on top
                 of the user ones: 'none' (the server default), 'meta' (the
-                '@td.' connector metadata), 'sys' (the '$td.' system columns)
+                '@td.' meta columns), 'sys' (the '$td.' internal columns)
                 or 'all'.
         Raises:
             APIServerError: If the sample could not be obtained.
@@ -6261,7 +6261,7 @@ class TabsdataServer:
             table_name (str): The name of the table.
             extra_cols (str, optional): Which non-user columns to include on top
                 of the user ones: 'none' (the server default), 'meta' (the
-                '@td.' connector metadata), 'sys' (the '$td.' system columns)
+                '@td.' meta columns), 'sys' (the '$td.' internal columns)
                 or 'all'.
 
         Returns:
@@ -6400,7 +6400,7 @@ class TabsdataServer:
                 server bounds the query's time and the bytes it may scan.
             extra_cols (str, optional): Which non-user columns to return on top
                 of the user ones: 'none' (the server default), 'meta' (the
-                '@td.' connector metadata), 'sys' (the '$td.' system columns)
+                '@td.' meta columns), 'sys' (the '$td.' internal columns)
                 or 'all'.
         Raises:
             APIServerError: If the sample could not be obtained.

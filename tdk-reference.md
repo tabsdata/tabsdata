@@ -336,7 +336,7 @@ table data     --name NAME  [--proj PROJECT] [--coll COLLECTION] [--sql SQL] [--
                             #   --len: defaults to 100 rows (20 for a program running
                             #          tdk), cannot exceed 1000
                             #   --extra-cols: non-user columns to add: 'meta' the '@td.'
-                            #          connector metadata, 'sys' the '$td.' system ones,
+                            #          meta columns, 'sys' the '$td.' internal ones,
                             #          'all' both; defaults to 'none'
                             #   --browse: the default; on a terminal the table opens in a
                             #          viewer that scrolls both ways ('q' or 'esc'

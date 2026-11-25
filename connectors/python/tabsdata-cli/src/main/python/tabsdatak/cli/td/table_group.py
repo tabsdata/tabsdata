@@ -578,7 +578,7 @@ def list_tables(
     type=click.Choice(["none", "meta", "sys", "all"]),
     help=(
         "Which non-user columns to show on top of the user ones: 'meta' adds the "
-        "'@td.' connector metadata, 'sys' adds the '$td.' system columns, 'all' adds "
+        "'@td.' meta columns, 'sys' adds the '$td.' internal columns, 'all' adds "
         "both. Defaults to 'none'."
     ),
 )
@@ -800,7 +800,7 @@ def _read_failure_hint(ctx, coll, name, version, at, at_trx, found) -> str:
     type=click.Choice(["none", "meta", "sys", "all"]),
     help=(
         "Which non-user columns to show on top of the user ones: 'meta' adds the "
-        "'@td.' connector metadata, 'sys' adds the '$td.' system columns, 'all' adds "
+        "'@td.' meta columns, 'sys' adds the '$td.' internal columns, 'all' adds "
         "both. Defaults to 'none'."
     ),
 )
