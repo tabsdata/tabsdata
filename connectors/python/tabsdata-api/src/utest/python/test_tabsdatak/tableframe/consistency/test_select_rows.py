@@ -15,6 +15,12 @@ import pytest
 
 from tabsdatak.tableframe import TableFrame
 from tabsdatak.tableframe import functions as td
+from tabsdatak.tableframe._core.translate import unwrap
+from tabsdatak.tableframe._engine.column.moving import (
+    _move_of,
+    _tree,
+    move_rows_first,
+)
 from tabsdatak.tableframe._engine.column.selection import (
     DEEP,
     READ_BACK_DEPTH,
@@ -511,8 +517,10 @@ def test_a_select_of_struct_fields_runs_and_restates_the_version(engine):
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-def test_a_select_that_reorders_the_rows_restates_the_version(engine):
-    reordered = _stacked().select(td.col("v").sort_by("v", descending=True))
+def test_a_select_that_pairs_rows_of_two_orders_restates_the_version(engine):
+    reordered = _stacked().select(
+        "v", td.col("v").sort_by("v", descending=True).alias("w")
+    )
     got = reordered._lf.collect(engine=engine)
     assert got.height == 2 * ROWS
     assert got[VERSION].n_unique() == 1
@@ -626,6 +634,21 @@ def _keyed_stack() -> TableFrame:
     return td.concat([first, second])
 
 
+def _keyed_versions_by_key() -> pl.Series:
+    """The versions of _keyed_stack's rows in the order sort_by("k",
+    maintain_order=True) puts them, which the frame takes when that sort runs
+    on it first."""
+    return (
+        pl
+        .DataFrame({
+            "k": [1, 2, 1, 2, 1, 2, 2, 1, 2, 1, 1],
+            VERSION: ["V1"] * 6 + ["V2"] * 5,
+        })
+        .sort("k", maintain_order=True)
+        .get_column(VERSION)
+    )
+
+
 def _collected(frame: TableFrame, engine: str) -> pl.DataFrame:
     got = frame._lf.collect(engine=engine).drop("$td.id")
     return got.select(sorted(got.columns))
@@ -649,14 +672,15 @@ def test_a_computed_select_matches_computing_the_column_and_selecting_it(
         assert got.height == 1
     elif moves:
         assert got["x"].equals(expected["x"], null_equal=True)
-        assert got[VERSION].n_unique() == 1
+        restated = got[VERSION].n_unique() == 1
+        assert restated or got[VERSION].equals(_keyed_versions_by_key())
     else:
         assert got.equals(expected, null_equal=True)
 
 
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("periods", [1, -1])
-def test_a_select_of_a_diff_that_drops_rows_runs_and_restates_the_version(
+def test_a_select_of_a_diff_that_drops_rows_keeps_each_remaining_rows_version(
     periods, engine
 ):
     from tabsdatak.tableframe import functions as td
@@ -667,7 +691,9 @@ def test_a_select_of_a_diff_that_drops_rows_runs_and_restates_the_version(
         pl.col("v").diff(periods, null_behavior="drop").alias("d")
     )
     assert got["d"].equals(expected["d"])
-    assert got[VERSION].n_unique() == 1
+    remaining = range(1, 2 * ROWS) if periods > 0 else range(2 * ROWS - 1)
+    versions = ["V1" if row < ROWS else "V2" for row in remaining]
+    assert got[VERSION].to_list() == versions
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -703,3 +729,333 @@ def test_stacked_rows_keep_their_own_read_and_created_versions_through_a_select(
         )
         assert got[column].null_count() == 0, column
         assert got.filter(pl.col(column) != expected).height == 0, column
+
+
+def _moving_data() -> pl.LazyFrame:
+    return pl.LazyFrame({
+        "v": [5, 3, None, 9, 1, 7, 4, None, 8, 2],
+        "k": [1, 2, 1, 2, 1, 2, 2, 1, 2, 1],
+        "row": list(range(10)),
+    })
+
+
+V = pl.col("v")
+MOVED_FIRST = {
+    "filter": ([V.filter(pl.col("k") == 1)], lambda lf: lf.filter(pl.col("k") == 1)),
+    "slice": ([V.slice(2, 5)], lambda lf: lf.slice(2, 5)),
+    "head": ([V.head(3)], lambda lf: lf.head(3)),
+    "tail": ([V.tail(3)], lambda lf: lf.tail(3)),
+    "slice from the end": ([V.slice(-4, 2)], lambda lf: lf.slice(-4, 2)),
+    "sort": ([V.sort()], lambda lf: lf.sort("v")),
+    "sort descending, nulls last": (
+        [V.sort(descending=True, nulls_last=True)],
+        lambda lf: lf.sort("v", descending=True, nulls_last=True),
+    ),
+    "sort_by": (
+        [V.sort_by("k", maintain_order=True)],
+        lambda lf: lf.sort("k", maintain_order=True),
+    ),
+    "reverse": ([V.reverse()], lambda lf: lf.reverse()),
+    "drop_nulls": ([V.drop_nulls()], lambda lf: lf.drop_nulls("v")),
+    "diff dropping the first rows": (
+        [V.diff(2, null_behavior="drop")],
+        lambda lf: lf.slice(2),
+    ),
+    "diff dropping the last row": (
+        [V.diff(-1, null_behavior="drop")],
+        lambda lf: lf.head(9),
+    ),
+    "operation on a filter": (
+        [(V.filter(pl.col("k") == 1) * -1).abs()],
+        lambda lf: lf.filter(pl.col("k") == 1),
+    ),
+    "previous row of a sort": (
+        [V.sort(nulls_last=True).shift(1)],
+        lambda lf: lf.sort("v", nulls_last=True),
+    ),
+    "the same filter twice": (
+        [V.filter(pl.col("k") == 2), (pl.col("k") * 10).filter(pl.col("k") == 2)],
+        lambda lf: lf.filter(pl.col("k") == 2),
+    ),
+    "diffs dropping the same rows": (
+        [V.diff(1, null_behavior="drop"), pl.col("k").diff(1, null_behavior="drop")],
+        lambda lf: lf.slice(1),
+    ),
+    "single values beside a filter": (
+        [
+            V.filter(pl.col("k") == 1) - V.mean(),
+            V.sum().alias("total"),
+            pl.len().alias("rows"),
+            pl.lit(1).alias("one"),
+        ],
+        lambda lf: lf.filter(pl.col("k") == 1),
+    ),
+    "a filter inside a single value": (
+        [V.sort(), V.filter(pl.col("k") == 1).sum().alias("ones")],
+        lambda lf: lf.sort("v"),
+    ),
+}
+
+NOT_MOVED_FIRST = {
+    "column beside a sort": [pl.col("k"), V.sort()],
+    "column plus its sort": [V + V.sort()],
+    "sorts of different columns": [V.sort(), pl.col("k").sort()],
+    "sort beside a reverse": [V.sort(), pl.col("k").reverse()],
+    "different filters": [
+        V.filter(pl.col("k") == 1),
+        pl.col("k").filter(pl.col("row") < 5),
+    ],
+    "a filter then a sort": [V.filter(pl.col("k") == 1).sort()],
+    "window sort": [V.sort().over("k")],
+    "sort of a wildcard": [pl.all().sort()],
+    "explode": [pl.concat_list("v", "k").explode()],
+    "unique": [V.unique()],
+    "sort limited to the first rows": [V.top_k(3)],
+    "slice to a computed length": [V.slice(0, pl.len() - 2)],
+    "nothing moved": [V.sum()],
+}
+
+
+@pytest.mark.parametrize(("expressions", "order"), **_named(MOVED_FIRST))
+def test_a_select_that_moves_rows_one_way_runs_as_that_move_first(expressions, order):
+    data = _moving_data()
+    selected = data.select(*expressions)
+    frame, outputs = move_rows_first(data, expressions, selected.collect_schema())
+    got = frame.select(*outputs, "row").collect()
+    expected = selected.collect()
+    assert got.drop("row").equals(expected, null_equal=True)
+    assert got["row"].equals(order(data).collect()["row"])
+
+
+@pytest.mark.parametrize("expressions", **_named(NOT_MOVED_FIRST))
+def test_a_select_that_moves_rows_more_than_one_way_is_not_moved_first(
+    expressions,
+):
+    data = _moving_data()
+    schema = data.select(*expressions).collect_schema()
+    assert move_rows_first(data, expressions, schema) is None
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize(
+    "projection",
+    [
+        lambda td: (td.col("v").filter(td.col("v") % 3 == 0),),
+        lambda td: (td.col("v").slice(ROWS - 250, 500),),
+        lambda td: (td.col("v").sort_by("v", descending=True),),
+        lambda td: (
+            td.col("v").filter(td.col("v") % 2 == 0),
+            (td.col("v").filter(td.col("v") % 2 == 0) - td.col("v").mean()).alias("c"),
+            td.col("v").sum().alias("total"),
+            td.lit(1).alias("one"),
+        ),
+        lambda td: (
+            td.col("v").sort_by("v", descending=True),
+            td.col("v").sort_by("v", descending=True).shift(1).alias("previous"),
+        ),
+    ],
+    ids=["filter", "slice", "sort_by", "single values beside", "shift of a sort_by"],
+)
+def test_stacked_rows_keep_their_own_version_through_a_select_that_moves_them(
+    projection, engine
+):
+    from tabsdatak.tableframe import functions as td
+
+    expressions = projection(td)
+    got = _stacked().select(*expressions)._lf.collect(engine=engine)
+    plain = pl.DataFrame({"v": list(range(2 * ROWS))})
+    expected = plain.select(*(unwrap(expression) for expression in expressions))
+    assert got.select(expected.columns).equals(expected, null_equal=True)
+    assert got[VERSION].n_unique() == 2
+    wrong = got.filter((pl.col("v") < ROWS) != (pl.col(VERSION) == "V1"))
+    assert wrong.height == 0
+
+
+SORT_OPTIONS = {
+    "descending": True,
+    "nulls_last": True,
+    "multithreaded": True,
+    "maintain_order": False,
+    "limit": None,
+}
+SORT_BY_OPTIONS = {
+    "descending": [True, False],
+    "nulls_last": [False, True],
+    "multithreaded": True,
+    "maintain_order": True,
+    "limit": None,
+}
+COLUMN_V = {"Column": "v"}
+COLUMN_K = {"Column": "k"}
+ENCODINGS = {
+    "filter": (V.filter(pl.col("k")), "Filter", COLUMN_V, [COLUMN_K], {}),
+    "slice": (V.slice(2, 5), "Slice", COLUMN_V, [], {"offset": 2, "length": 5}),
+    "slice to the end": (
+        V.slice(-3),
+        "Slice",
+        COLUMN_V,
+        [],
+        {"offset": -3, "length": None},
+    ),
+    "head": (V.head(4), "Slice", COLUMN_V, [], {"offset": 0, "length": 4}),
+    "tail": (V.tail(4), "Slice", COLUMN_V, [], {"offset": -4, "length": 4}),
+    "sort": (
+        V.sort(descending=True, nulls_last=True),
+        "Sort",
+        COLUMN_V,
+        [],
+        SORT_OPTIONS,
+    ),
+    "sort_by": (
+        V.sort_by(
+            "k",
+            "v",
+            descending=[True, False],
+            nulls_last=[False, True],
+            maintain_order=True,
+        ),
+        "SortBy",
+        COLUMN_V,
+        [COLUMN_K, COLUMN_V],
+        SORT_BY_OPTIONS,
+    ),
+    "reverse": (V.reverse(), "Reverse", COLUMN_V, [], {}),
+    "drop_nulls": (V.drop_nulls(), "DropNulls", COLUMN_V, [], {}),
+    "diff dropping rows": (
+        V.diff(-2, null_behavior="drop"),
+        "Diff",
+        COLUMN_V,
+        [],
+        {"periods": -2},
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("expression", "kind", "source", "keys", "options"), **_named(ENCODINGS)
+)
+def test_polars_serializes_each_row_operation_as_the_move_reads_it(
+    expression, kind, source, keys, options
+):
+    move = _move_of(_tree(expression))
+    assert (move.kind, move.source, move.keys, move.options) == (
+        kind,
+        source,
+        keys,
+        options,
+    )
+
+
+def test_a_diff_that_keeps_its_rows_is_not_a_move():
+    assert _move_of(_tree(V.diff(2))) is None
+    assert _move_of(_tree(V.shift(1))) is None
+
+
+@pytest.mark.parametrize(
+    ("calls", "moved", "warned"),
+    [(30, True, False), (36, True, True), (60, False, True)],
+    ids=["shallow", "close to the limit", "past the limit"],
+)
+def test_a_move_warns_of_an_expression_polars_is_close_to_not_reading_back(
+    calls, moved, warned, caplog
+):
+    data = _moving_data()
+    expression = _calls(calls, V.sort())
+    selected = data.select(expression).collect_schema()
+    assert (move_rows_first(data, [expression], selected) is not None) == moved
+    assert len(caplog.records) == warned
+    assert all(str(READ_BACK_DEPTH) in r.getMessage() for r in caplog.records)
+
+
+def test_a_move_does_not_warn_of_a_deep_single_value_it_does_not_read_back(caplog):
+    data = _moving_data()
+    expressions = [V.sort(), _calls(60, V.sum()).alias("total")]
+    selected = data.select(*expressions).collect_schema()
+    assert move_rows_first(data, expressions, selected) is not None
+    assert not caplog.records
+
+
+def test_a_select_warns_once_of_a_deep_expression_the_check_and_the_move_read(caplog):
+    data = _moving_data()
+    expression = _calls(60, pl.int_range(pl.len()).sort())
+    assert not keeps_rows([expression])
+    assert move_rows_first(data, [expression], pl.Schema({"literal": pl.Int64})) is None
+    assert len(caplog.records) == 1
+
+
+# A select never runs where polars would fail it, and never gives other values
+# than polars does: moving the rows first only changes the system columns.
+DIFFERENTIAL = {
+    "filter": lambda td: [td.col("v").filter(td.col("k") == 1)],
+    "same filter twice": lambda td: [
+        td.col("v").filter(td.col("k") == 1),
+        (td.col("k") * 2).filter(td.col("k") == 1).alias("w"),
+    ],
+    "different filters of one length": lambda td: [
+        td.col("v").filter(td.col("k") == 1),
+        td.col("k").filter(td.col("v").is_not_null()).slice(0, 6).alias("w"),
+    ],
+    "different filters of two lengths": lambda td: [
+        td.col("v").filter(td.col("k") == 1),
+        td.col("k").filter(td.col("k") == 2).alias("w"),
+    ],
+    "filter beside a column": lambda td: [
+        td.col("v").filter(td.col("k") == 1),
+        td.col("k"),
+    ],
+    "filter beside a single value": lambda td: [
+        td.col("v").filter(td.col("k") == 1),
+        td.col("v").max().alias("top"),
+    ],
+    "diff dropping rows": lambda td: [td.col("v").diff(1, null_behavior="drop")],
+    "diff dropping rows beside a column": lambda td: [
+        td.col("v").diff(1, null_behavior="drop"),
+        td.col("k"),
+    ],
+    "diffs dropping different rows": lambda td: [
+        td.col("v").diff(1, null_behavior="drop"),
+        td.col("k").diff(2, null_behavior="drop"),
+    ],
+    "slice": lambda td: [td.col("v").slice(2, 6)],
+    "slices of two lengths": lambda td: [
+        td.col("v").slice(2, 6),
+        td.col("k").slice(2, 5),
+    ],
+    "slice past the rows": lambda td: [td.col("v").slice(50, 6)],
+    "sort_by": lambda td: [td.col("v").sort_by("k", maintain_order=True)],
+    "sort_by beside a column": lambda td: [
+        td.col("v").sort_by("k", maintain_order=True),
+        td.col("k"),
+    ],
+    "sort_by a missing column": lambda td: [td.col("v").sort_by("missing")],
+    "filter of a missing column": lambda td: [
+        td.col("missing").filter(td.col("k") == 1)
+    ],
+    "operation on a filter": lambda td: [
+        (td.col("v").filter(td.col("k") == 1) + td.col("v").mean()).alias("w")
+    ],
+    "filter plus a column": lambda td: [
+        (td.col("v").filter(td.col("k") == 1) + td.col("k")).alias("w")
+    ],
+}
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("projection", **_named(DIFFERENTIAL))
+def test_a_select_gives_what_polars_gives_or_fails_as_polars_fails(
+    projection, engine
+):
+    expressions = projection(td)
+    plain = pl.DataFrame({
+        "v": [5, 3, None, 9, 1, 7, 4, None, 8, 2, 6],
+        "k": [1, 2, 1, 2, 1, 2, 2, 1, 2, 1, 1],
+    })
+    polars = [unwrap(expression) for expression in expressions]
+    try:
+        expected = plain.lazy().select(*polars).collect(engine=engine)
+    except pl.exceptions.PolarsError:
+        with pytest.raises(pl.exceptions.PolarsError):
+            _keyed_stack().select(*expressions)._lf.collect(engine=engine)
+        return
+    got = _keyed_stack().select(*expressions)._lf.collect(engine=engine)
+    assert got.select(expected.columns).equals(expected, null_equal=True)

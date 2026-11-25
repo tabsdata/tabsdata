@@ -29,21 +29,31 @@ def keep_system_columns(
     """Run a select, keeping the system columns it would drop when it keeps the
     rows: a select whose row i is still input row i leaves every row as it was,
     so each row keeps its own system columns (a stacked frame's rows keep their
-    own version). Returns the result and the system columns it still lacks,
-    which any other select may change, reorder or reduce, so they are
-    regenerated."""
+    own version). A select whose expressions all move or drop the rows the same
+    way (a filter, a sort, a slice) runs as that row operation on the whole
+    frame first, so the system columns move with their rows: a select may move
+    the rows, where with_columns never does, so the same expression leaves the
+    system columns of with_columns where they were. Returns the result
+    and the system columns it still lacks, which any other select may change,
+    reorder or reduce, so they are regenerated."""
+    from tabsdatak.tableframe._engine.column.moving import move_rows_first
+
     selected = call(lazyframe)
-    kept = set(selected.collect_schema().names())
+    schema = selected.collect_schema()
     dropped = [
         name
         for name in lazyframe.collect_schema().names()
-        if registry.kind_of(name) is ColumnKind.INTERNAL and name not in kept
+        if registry.kind_of(name) is ColumnKind.INTERNAL and name not in schema
     ]
     if not dropped:
         return selected, []
     expressions = projection(params)
     if keeps_rows(expressions):
         return lazyframe.select(*expressions, *dropped), []
+    moved = move_rows_first(lazyframe, expressions, schema)
+    if moved is not None:
+        frame, outputs = moved
+        return frame.select(*outputs, *dropped), []
     return selected, dropped
 
 
@@ -212,10 +222,14 @@ def _with_placeholder_columns(
     import polars as pl
 
     text = expression.meta.serialize(format="json")
-    if not any(f'"{name}"' in text for name in (_SELECTOR, _RANGE, _EVALUATION)):
+    if not needs_placeholders(text):
         return expression
     node = _placeholders(parsed(text, warn_when_deep))
     return pl.Expr.deserialize(io.StringIO(json.dumps(node)), format="json")
+
+
+def needs_placeholders(text: str) -> bool:
+    return any(f'"{name}"' in text for name in (_SELECTOR, _RANGE, _EVALUATION))
 
 
 def parsed(text: str, warn_when_deep: bool = False):
