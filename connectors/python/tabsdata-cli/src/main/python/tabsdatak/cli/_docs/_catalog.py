@@ -347,6 +347,7 @@ def _tableframe() -> list[DocEntry]:
     from tabsdatak.tableframe.expr import Expr
     from tabsdatak.tableframe.group_by import LazyGroupBy
     from tabsdatak.tableframe.string import ExprStringNameSpace
+    from tabsdatak.tableframe.whenthen import ChainedThen, ChainedWhen, Then, When
 
     entries = [
         _engine_class(cls)
@@ -356,6 +357,10 @@ def _tableframe() -> list[DocEntry]:
             LazyGroupBy,
             ExprStringNameSpace,
             ExprDateTimeNameSpace,
+            When,
+            Then,
+            ChainedWhen,
+            ChainedThen,
         )
     ]
     stubs = pyi_functions(functions)

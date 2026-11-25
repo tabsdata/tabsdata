@@ -11,6 +11,7 @@
     "tabsdatak.tableframe.group_by",
     "tabsdatak.tableframe.schema",
     "tabsdatak.tableframe.string",
+    "tabsdatak.tableframe.whenthen",
     "tabsdatak.dataquality",
     "tabsdatak.spi",
     "tabsdatak.error",

@@ -853,7 +853,7 @@ always match the SDK in the current environment. Categories: `api` (decorators,
 `Src`/`Dest`/`StreamSrc`, `TrxCtx`, the `*Spec` type aliases), `triggers`,
 `connectors` (source, stream-source and destination classes, their `Conn`
 classes and per-connector `*Spec` aliases), `tableframe` (`TableFrame`, its
-methods, `col`/`lit`/`concat`), `types`, `errors` (every `*ErrorCode`, such as
+methods, and the functions such as `col`, `lit`, `when` and `concat`), `types`, `errors` (every `*ErrorCode`, such as
 `COMMON_11`, and its exception class), `statuses` (per entity, with health and
 finality), `credentials` and `practices` (bundled pages on how to design
 functions, such as `function-granularity`, linked from the decorators they

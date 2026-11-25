@@ -49,3 +49,7 @@ def concat(items=None, how="vertical"):
 
 def lit(*args, **kwargs):
     return wrap(pl.lit(*unwrap(args), **unwrap(kwargs)))
+
+
+def when(*args, **kwargs):
+    return wrap(pl.when(*unwrap(args), **unwrap(kwargs)))

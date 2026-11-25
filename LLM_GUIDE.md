@@ -17,7 +17,7 @@ The public surface lives in the `tabsdatak` namespace:
 |--------|----------|
 | `tabsdatak.api` | Decorators, triggers, `Secret`, `TableFrameSpec` / `TableFramesSpec` |
 | `tabsdatak.tableframe` | `TableFrame` |
-| `tabsdatak.tableframe.functions` | `col`, `lit`, `concat` |
+| `tabsdatak.tableframe.functions` | `col`, `lit`, `when`, `concat` |
 | `tabsdatak.conn.<name>` | One package per connector: `<Vendor>Src`, `<Vendor>Dest`, `<Vendor>SrcConn`, `<Vendor>DestConn` |
 | `tabsdatak.conn.common.types` | Credentials (`UserPassword`, `AwsAccessSecretKey`, `GCPJson`, `AzureAccountKey`, ...) |
 | `tabsdatak.dataquality` | `DataQuality`, classifiers, operators |
@@ -401,6 +401,8 @@ def orders_by_tier(orders: TableFrameSpec, customers: TableFrameSpec) -> TableFr
 `tabsdatak.tableframe.functions`:
 - `col("name")` — reference a column in expressions
 - `lit(42)` — create a literal value in expressions
+- `when(cond).then(a).otherwise(b)` — choose a value per row; without
+  `otherwise` the other rows are null
 - `concat([df1, df2])` — concatenate several TableFrames, skipping `None`;
   `None` when none is left
 

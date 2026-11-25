@@ -29,7 +29,7 @@ import pytest
 import tabsdatak.dataquality as dq
 import tabsdatak.tableframe.datatypes as datatypes
 from tabsdatak.tableframe import TableFrame
-from tabsdatak.tableframe.functions import col, concat, lit
+from tabsdatak.tableframe.functions import col, concat, lit, when
 import tabsdatak.tableframe.grok as grok
 import tabsdatak.tableframe.udf as udf
 from tabsdatak.tableframe.grok import ColumnDefinition
@@ -212,6 +212,7 @@ def _namespace() -> dict:
         "TableFrame": TableFrame,
         "col": col,
         "lit": lit,
+        "when": when,
         "concat": concat,
         "pl": pl,
         "pd": pd,

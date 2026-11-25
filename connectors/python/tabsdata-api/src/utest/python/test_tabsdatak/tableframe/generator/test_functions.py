@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 
-from tabsdatak.tableframe import TableFrame, functions as _module
+from tabsdatak.tableframe import TableFrame, functions as _module, functions as _td
 from tabsdatak.tableframe._core.translate import _is_passthrough
 
 pytestmark = pytest.mark.tfgen
@@ -61,4 +61,16 @@ def test_lit_delegates(monkeypatch):
 
 def test_lit_runs():
     result = _module.lit(1)
+    _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))
+
+
+def test_when_delegates(monkeypatch):
+    spy = MagicMock(wraps=pl.when)
+    monkeypatch.setattr(pl, "when", spy)
+    _module.when(_td.col("a") > 1)
+    spy.assert_called()
+
+
+def test_when_runs():
+    result = _module.when(_td.col("a") > 1)
     _evaluate(result, pl.LazyFrame({"a": [1.0], "b": [2.0]}))

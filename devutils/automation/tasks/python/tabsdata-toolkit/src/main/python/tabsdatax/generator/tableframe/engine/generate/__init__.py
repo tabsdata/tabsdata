@@ -32,6 +32,7 @@ import datetime
 import subprocess
 import sys
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -554,12 +555,21 @@ def _remove_stale_tests(base: Path, written: set[str]) -> None:
 # with a "live" test: a real polars call whose result is evaluated against
 # _LIVE_DATA, so a member the maps below cannot call fails the run instead of
 # hiding in a skip. _VALUE_LIVE maps value classes we can build a real receiver
-# for; namespaces / when-then are mock-only.
+# for; the other namespaces are mock-only.
 _VALUE_LIVE = {
+    "ChainedThen": (
+        'ChainedThen._wrap(pl.when(pl.col("a") > 1).then(1)'
+        '.when(pl.col("a") > 0).then(2))'
+    ),
+    "ChainedWhen": (
+        'ChainedWhen._wrap(pl.when(pl.col("a") > 1).then(1).when(pl.col("a") > 0))'
+    ),
     "Expr": 'Expr._wrap(pl.col("a"))',
     "ExprDateTimeNameSpace": 'ExprDateTimeNameSpace._wrap(pl.col("a").dt)',
     "ExprStringNameSpace": 'ExprStringNameSpace._wrap(pl.col("a").str)',
     "Schema": 'Schema._wrap(pl.Schema({"a": pl.Float64(), "b": pl.String()}))',
+    "Then": 'Then._wrap(pl.when(pl.col("a") > 1).then(1))',
+    "When": 'When._wrap(pl.when(pl.col("a") > 1))',
 }
 
 _LIVE_DATA = {
@@ -654,6 +664,9 @@ _SCHEMA_BINARY = (
 # show=True, which opens a blocking matplotlib window under a pytest worker.
 _LIVE_ARGS: dict[str | tuple[str | None, str], str] = {
     "show_graph": "show=False",
+    ("ChainedThen", "otherwise"): "0",
+    ("ChainedThen", "when"): '_td.col("a") > -1',
+    ("ChainedWhen", "then"): "2",
     **{("Expr", name): "2" for name in _EXPR_BINARY},
     ("Expr", "alias"): '"z"',
     ("Expr", "cast"): "pl.Float32",
@@ -704,6 +717,9 @@ _LIVE_ARGS: dict[str | tuple[str | None, str], str] = {
     ("Schema", "move_to_end"): '"a"',
     ("Schema", "pop"): '"a"',
     ("Schema", "setdefault"): '"c", pl.Int64()',
+    ("Then", "otherwise"): "0",
+    ("Then", "when"): '_td.col("a") > 0',
+    ("When", "then"): "1",
     ("TableFrame", "__getitem__"): '"a"',
     ("TableFrame", "cast"): '{"a": pl.Float32}',
     ("TableFrame", "fill_nan"): "0",
@@ -713,6 +729,7 @@ _LIVE_ARGS: dict[str | tuple[str | None, str], str] = {
     (None, "col"): '"a"',
     (None, "concat"): "[_live_frame(), _live_frame()]",
     (None, "lit"): "1",
+    (None, "when"): '_td.col("a") > 1',
 }
 
 # Minimal live-call arguments per hook kind (keyed by hook_name, the same
@@ -762,6 +779,7 @@ def _live_test(
 def _live_imports(root: str) -> list[str]:
     return [
         f"from {root} import TableFrame",
+        f"from {root} import functions as _td",
         f"from {root}._core.translate import _is_passthrough",
     ]
 
@@ -1026,8 +1044,13 @@ _API_SPEC_TYPES = ("TableFrameSpec", "TableFramesSpec")
 # .pyi signature overrides keyed by symbol id, for stubs whose public type is
 # ours rather than the polars signature the manifest records. concat takes the
 # TableFrame None/empty contract, so it is typed with our table specs. join only
-# accepts the parameters its hook forwards (see _HOOK_SHAPES["join"]).
+# accepts the parameters its hook forwards (see _HOOK_SHAPES["join"]). when
+# returns our When, which polars annotates through its package alias.
 _SIGNATURE_OVERRIDES = {
+    "functions.when": (
+        "(*predicates: 'IntoExprColumn | Iterable[IntoExprColumn] | bool',"
+        " **constraints: 'Any') -> 'When'"
+    ),
     "functions.concat": (
         "(items: TableFramesSpec, *, how: ConcatMethod = 'vertical') -> TableFrameSpec"
     ),
@@ -1039,6 +1062,12 @@ _SIGNATURE_OVERRIDES = {
         " Expr] | None' = None, suffix: 'str' = '_right') -> 'LazyFrame'"
     ),
 }
+
+# Value classes that are expressions themselves, as in polars: a then() is used
+# as it is, without an otherwise(). They extend our Expr (class -> base), so
+# they take its members, and its whitelist, instead of repeating them.
+_VALUE_CLASS_BASES = {"Then": "Expr", "ChainedThen": "Expr"}
+_VALUE_CLASS_BASE_MODULE = "expr"
 
 # Value-class members with a custom generated body, keyed by symbol id.
 # Schema.to_frame is lazy-only: polars returns a DataFrame when eager is true,
@@ -1103,13 +1132,16 @@ def _render_value_class_py(symbols: list[Symbol], root: str) -> str:
         f"from {root}._core.base import BaseWrapper",
         f"from {root}._core.translate import register, unwrap, wrap",
     ]
+    for base in sorted({_VALUE_CLASS_BASES[name] for name in _based(groups)}):
+        lines.append(f"from {root}.{_VALUE_CLASS_BASE_MODULE} import {base}")
     for class_name, class_symbols in groups.items():
         _, polars_class = _polars_class(class_symbols[0])
+        base = _VALUE_CLASS_BASES.get(class_name, "BaseWrapper")
         lines += [
             "",
             "",
             f"@register(_Pl{polars_class})",
-            f"class {class_name}(BaseWrapper):",
+            f"class {class_name}({base}):",
         ]
         for symbol in class_symbols:
             name = _member(symbol)
@@ -1131,6 +1163,10 @@ def _render_value_class_py(symbols: list[Symbol], root: str) -> str:
                     "",
                 ]
     return "\n".join(lines) + "\n"
+
+
+def _based(class_names: Iterable[str]) -> list[str]:
+    return [name for name in class_names if name in _VALUE_CLASS_BASES]
 
 
 def _group_by_class(symbols: list[Symbol]) -> "dict[str, list[Symbol]]":
@@ -1698,7 +1734,7 @@ def _render_pyi(
                 engine_base = True
                 body += [f"class {class_name}(EngineFrame):"]
             else:
-                body += [f"class {class_name}:"]
+                body += [_pyi_class_line(class_name)]
             body += _docstring_lines(class_doc, body_indent="    ")
             constructor_parameters = _SCAFFOLD_CONSTRUCTORS.get(class_name)
             if constructor_parameters is not None:
@@ -1728,10 +1764,24 @@ def _render_pyi(
 
     head = _pyi_head(previous, engine_base, root)
     head += annotation_rewriter.imports_for(used_our, used_aliases, in_module=module)
+    head += _base_imports(symbols, root, head)
     if previous is not None:
         head += _missing_imports(head, body, previous)
     head.append("")
     return "\n".join(head + body) + "\n", used_aliases
+
+
+def _pyi_class_line(class_name: str) -> str:
+    base = _VALUE_CLASS_BASES.get(class_name)
+    return f"class {class_name}({base}):" if base else f"class {class_name}:"
+
+
+def _base_imports(symbols: list[Symbol], root: str, head: list[str]) -> list[str]:
+    lines = {
+        f"from {root}.{_VALUE_CLASS_BASE_MODULE} import {_VALUE_CLASS_BASES[name]}"
+        for name in _based(_group_by_class(symbols))
+    }
+    return sorted(lines - set(head))
 
 
 def _pyi_head(previous: PyiDoc | None, engine_base: bool, root: str) -> list[str]:

@@ -113,6 +113,10 @@ def test_tableframe_is_documented_once_with_stub_signatures(catalog):
         ("ExprStringNameSpace.contains", "Return whether each string"),
         ("ExprDateTimeNameSpace.year", "Extract the year"),
         ("col", "Reference one or more columns"),
+        ("when", "Start a conditional expression"),
+        ("When.then", "Give the value of the rows where the condition holds"),
+        ("Then.otherwise", "Give the value of the rows where the condition did not"),
+        ("ChainedThen.when", "Add another condition"),
     ],
 )
 def test_engine_classes_carry_their_stub_docstrings(catalog, symbol, summary):

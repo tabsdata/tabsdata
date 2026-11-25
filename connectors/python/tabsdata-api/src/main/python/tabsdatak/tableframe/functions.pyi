@@ -3,9 +3,10 @@
 
 """Free functions that build column expressions and combine frames.
 
-Import these from `tabsdatak.tableframe.functions`. `col` and `lit`
-build `Expr` values consumed by `TableFrame.select` / `with_columns` /
-`filter` / `group_by(...).agg`; `concat` stacks whole `TableFrame`s.
+Import these from `tabsdatak.tableframe.functions`. `col`, `lit` and
+`when` build `Expr` values consumed by `TableFrame.select` /
+`with_columns` / `filter` / `group_by(...).agg`; `concat` stacks whole
+`TableFrame`s.
 """
 
 from __future__ import annotations
@@ -30,8 +31,14 @@ from typing import (
 )
 
 from tabsdatak.api import TableFrameSpec, TableFramesSpec
-from tabsdatak.tableframe._typing import ConcatMethod, PolarsDataType, PythonDataType
+from tabsdatak.tableframe._typing import (
+    ConcatMethod,
+    IntoExprColumn,
+    PolarsDataType,
+    PythonDataType,
+)
 from tabsdatak.tableframe.expr import Expr
+from tabsdatak.tableframe.whenthen import When
 
 def col(
     name: str
@@ -120,4 +127,47 @@ def lit(
 
             tf.with_columns(lit(7).alias("c"))
             tf.select(lit(1.5).alias("r"))
+    """
+
+def when(
+    *predicates: IntoExprColumn | Iterable[IntoExprColumn] | bool, **constraints: Any
+) -> When:
+    """Start a conditional expression: a value per row, chosen by a condition.
+
+    :categories: logic
+
+    Follow it with `then` for the value where the condition holds, and
+    optionally with `otherwise` for the value everywhere else. Without an
+    `otherwise`, the rows where the condition does not hold are null. More
+    `when(...).then(...)` pairs can be chained before the `otherwise`; the
+    first condition that holds decides the value.
+
+    Args:
+        predicates: One or more boolean expressions. Several are combined
+            with a logical AND.
+        constraints: Column equality conditions given as keyword arguments,
+            `name=value`, combined with a logical AND.
+
+    Returns:
+        A `When`, on which only `then` can be called.
+
+    Examples:
+        .. code-block:: python
+
+            tf.with_columns(
+                when(col("v") > 100).then(lit("high")).otherwise(lit("low")).alias("size")
+            )
+
+        Chained conditions are tried in order, and a missing `otherwise`
+        leaves the remaining rows null:
+
+        .. code-block:: python
+
+            tf.with_columns(
+                when(col("v") > 100)
+                .then(lit("high"))
+                .when(col("v") > 10)
+                .then(lit("medium"))
+                .alias("size")
+            )
     """

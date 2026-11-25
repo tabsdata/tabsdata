@@ -328,8 +328,32 @@ def test_multiple_classes_in_one_module(main_root):
     perform(report, ROOT, str(main_root))
     text = (main_root / "pkg" / "wrap" / "whenthen.py").read_text()
     assert "class When(BaseWrapper):" in text
-    assert "class Then(BaseWrapper):" in text
     assert "@register(_PlWhen)" in text and "@register(_PlThen)" in text
+
+
+def test_a_then_is_an_expression(main_root):
+    report = _report()
+    report.symbols += [
+        Symbol(
+            f"{name}.otherwise",
+            f"polars.expr.whenthen.{name}.otherwise",
+            f"{ROOT}.whenthen",
+            name,
+            "(self, statement: 'IntoExpr') -> 'Expr'",
+            "Expr",
+            False,
+        )
+        for name in ("Then", "ChainedThen")
+    ]
+    perform(report, ROOT, str(main_root))
+    text = (main_root / "pkg" / "wrap" / "whenthen.py").read_text()
+    assert f"from {ROOT}.expr import Expr" in text
+    assert "class Then(Expr):" in text
+    assert "class ChainedThen(Expr):" in text
+    stub = (main_root / "pkg" / "wrap" / "whenthen.pyi").read_text()
+    assert f"from {ROOT}.expr import Expr" in stub
+    assert "class Then(Expr):" in stub
+    assert "class ChainedThen(Expr):" in stub
 
 
 def test_operator_dunder_generated(main_root):

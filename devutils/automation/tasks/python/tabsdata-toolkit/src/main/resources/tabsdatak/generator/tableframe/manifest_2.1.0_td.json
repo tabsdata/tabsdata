@@ -6016,7 +6016,7 @@
       "signature": "(*predicates: 'IntoExprColumn | Iterable[IntoExprColumn] | bool', **constraints: 'Any') -> 'pl.When'",
       "returns": "pl.When",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -8249,7 +8249,7 @@
       "signature": "(self, *predicates: 'IntoExpr | Iterable[IntoExpr]', **constraints: 'Any') -> 'ChainedWhen'",
       "returns": "ChainedWhen",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -8271,7 +8271,7 @@
       "signature": "(self, statement: 'IntoExpr') -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -11076,7 +11076,7 @@
       "signature": "(self, statement: 'IntoExpr') -> 'ChainedThen'",
       "returns": "ChainedThen",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -11087,7 +11087,7 @@
       "signature": "(self, *predicates: 'IntoExpr | Iterable[IntoExpr]', **constraints: 'Any') -> 'ChainedWhen'",
       "returns": "ChainedWhen",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -11098,7 +11098,7 @@
       "signature": "(self, statement: 'IntoExpr') -> 'Expr'",
       "returns": "Expr",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     },
     {
@@ -13925,7 +13925,7 @@
       "signature": "(self, statement: 'IntoExpr') -> 'Then'",
       "returns": "Then",
       "is_property": false,
-      "whitelisted": false,
+      "whitelisted": true,
       "hook_name": "-"
     }
   ]

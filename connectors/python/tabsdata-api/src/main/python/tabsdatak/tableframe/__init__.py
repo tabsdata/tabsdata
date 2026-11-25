@@ -296,6 +296,7 @@ def _load_registry() -> None:
         "group_by",
         "schema",
         "string",
+        "whenthen",
     ):
         importlib.import_module(f"{__name__}.{submodule}")
 

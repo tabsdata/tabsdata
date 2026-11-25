@@ -553,6 +553,7 @@ TWO_INPUTS = {
     "plus": lambda a, b: a + b,
     "times": lambda a, b: a * b,
     "greater": lambda a, b: a > b,
+    "when": lambda a, b: td.when(a > 3).then(a).otherwise(b),
 }
 
 
