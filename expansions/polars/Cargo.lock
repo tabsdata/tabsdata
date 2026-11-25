@@ -6698,6 +6698,7 @@ dependencies = [
  "pyo3-stub-gen",
  "rayon",
  "serde",
+ "sha2",
  "ta-tableframe",
  "td-build",
  "td-common",
