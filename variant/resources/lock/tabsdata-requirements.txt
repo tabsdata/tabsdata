@@ -47,7 +47,7 @@ databricks-sdk==0.158.0
 databricks-sql-connector==4.8.0
 databricks-sqlalchemy==2.0.10
 dnspython==2.9.2
-durationpy==0.11
+durationpy==0.12
 et-xmlfile==2.0.0
 fastapi==0.162.0
 fastavro==1.13.1
@@ -69,8 +69,8 @@ google-resumable-media==2.11.0
 googleapis-common-protos==1.76.0
 greenlet==3.5.6 ; platform_machine == 'AMD64' or platform_machine == 'WIN32' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'ppc64le' or platform_machine == 'win32' or platform_machine == 'x86_64'
 grpc-google-iam-v1==0.14.6
-grpcio==1.85.3
-grpcio-status==1.85.3
+grpcio==1.85.4
+grpcio-status==1.85.4
 grpcio-tools==1.85.1
 h11==0.16.0
 httpcore2==2.16.2 ; sys_platform != 'emscripten'
@@ -172,7 +172,7 @@ strictyaml==1.7.3
 tenacity==9.2.1
 textual==8.2.8
 thrift==0.25.0
-tomlkit==0.15.2
+tomlkit==0.15.3
 truststore==0.10.5 ; sys_platform != 'emscripten'
 types-s3transfer==0.19.3
 typing-extensions==4.16.0

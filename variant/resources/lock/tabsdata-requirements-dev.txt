@@ -16,7 +16,7 @@ ast-serialize==0.13.1
 attrs==26.1.0
 azure-core==1.41.0
 azure-storage-blob==12.31.1
-babel==2.18.0
+babel==2.19.0
 black==26.10.1
 boolean-py==5.0
 boto3==1.43.123
@@ -33,7 +33,7 @@ colorama==0.4.6
 colorlog==6.12.0
 configurator==3.2.0
 contourpy==1.4.0
-coverage==7.17.4
+coverage==7.17.5
 cryptography==50.0.2
 csvkit==2.2.0
 cycler==0.12.1
@@ -53,7 +53,7 @@ et-xmlfile==2.0.0
 execnet==2.1.2
 fastapi==0.162.0
 filelock==3.32.7
-fonttools==4.68.0
+fonttools==4.69.1
 ghp-import==2.1.0
 gita==0.16.8.2
 gitdb==4.0.12
@@ -94,7 +94,7 @@ license-expression==30.4.4
 licensecheck==2026.0.8
 linkify-it-py==2.2.0
 loguru==0.8.0
-markdown==3.11.3
+markdown==3.11.4
 markdown-it-py==4.3.0
 markdown2==2.5.5
 markupsafe==3.0.4
@@ -170,7 +170,7 @@ pytest-reporter-html1==0.9.5
 pytest-timeout==2.4.0
 pytest-xdist==3.8.0
 python-dateutil==2.9.0.post0
-python-discovery==1.9.6
+python-discovery==1.9.7
 python-dotenv==1.2.4
 python-on-whales==0.81.0
 python-slugify==9.2.0
@@ -206,7 +206,7 @@ textual-plotext==1.0.1
 toml==0.10.2
 tomli==2.5.0
 tomli-w==1.2.0
-tomlkit==0.15.2
+tomlkit==0.15.3
 tqdm==4.70.1
 truststore==0.10.5
 twine==7.0.0
