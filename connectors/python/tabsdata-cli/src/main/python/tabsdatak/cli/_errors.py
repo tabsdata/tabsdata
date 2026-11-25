@@ -126,6 +126,8 @@ def classify(exc: BaseException, list_options_used: bool = False) -> TdkError:
     which a listing error then hints at."""
     import requests
 
+    from tabsdatak.error import ApiInitException
+
     # noinspection PyProtectedMember
     from tabsdatak.sdk._apiserver import (
         APIServerError,
@@ -146,6 +148,8 @@ def classify(exc: BaseException, list_options_used: bool = False) -> TdkError:
             return TdkError(type="no_project", message=message)
         if isinstance(cause, NotFound):
             return TdkError(type="not_found", message=message)
+        if isinstance(cause, ApiInitException):
+            return TdkError(type="invalid_request", message=message)
         if isinstance(cause, APIServerError):
             hint = (
                 _LIST_HINT

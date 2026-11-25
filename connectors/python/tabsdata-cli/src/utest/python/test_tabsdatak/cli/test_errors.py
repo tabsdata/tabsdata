@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -14,6 +15,7 @@ from click.testing import CliRunner
 from tabsdatak.cli._errors import ExitCode, TdkException, classify
 from tabsdatak.cli._unattended import UNATTENDED_ENV, UNATTENDED_MARKERS
 from tabsdatak.cli.td.cli import cli
+from tabsdatak.error import ApiErrorCode, ApiInitException
 from tabsdatak.sdk._apiserver import APIServerError, NoProjectSelectedError, NotFound
 from tabsdatak.sdk.tabsdata_server import TabsdataServer
 
@@ -77,6 +79,7 @@ def test_api_error_carries_retry_after():
         (NotFound("gone"), "not_found"),
         (click.Abort(), "aborted"),
         (click.UsageError("bad flag"), "usage"),
+        (ApiInitException(ApiErrorCode.API_26, "t@HEAD..NEW"), "invalid_request"),
         (ValueError("plain"), "internal"),
     ],
 )
@@ -199,3 +202,22 @@ def test_unexpected_exception_exits_one_with_message(tmp_path):
 def test_usage_errors_keep_exit_two(tmp_path):
     result = _invoke(["collection", "get", "--no-such-flag"], _client(), tmp_path)
     assert result.exit_code == ExitCode.USAGE
+
+
+def test_a_function_definition_the_api_rejects_is_an_invalid_request(tmp_path):
+    source = tmp_path / "bad_selection.py"
+    source.write_text(
+        "from tabsdatak.api import transformer\n"
+        "\n"
+        "\n"
+        '@transformer(input_tables=["raw/prices@HEAD..NEW"], output_tables=["out"])\n'
+        "def t_bad(prices):\n"
+        "    return prices\n",
+        encoding="utf-8",
+    )
+    argv = ["fn", "register", "-c", "c1", "--path", f"{source}::t_bad", "--machine"]
+    result = _invoke(argv, _client(), tmp_path)
+    assert result.exit_code == ExitCode.FAILURE, result.output
+    error = json.loads(result.stdout.splitlines()[-1])["error"]
+    assert error["type"] == "invalid_request"
+    assert "API-26" in error["message"]

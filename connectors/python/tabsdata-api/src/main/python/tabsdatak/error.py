@@ -408,13 +408,13 @@ class ApiErrorCode(ErrorCode):
     # construction is the single validation surface for both
     # argument-type and signature-shape failures, so the factory has
     # no separate code.
-    API_17 = ErrorDef(ApiInternalException, "@publisher validation failed")
+    API_17 = ErrorDef(ApiInitException, "@publisher validation failed")
     # PublisherInfo dataclass (covers @publisher factory args + sig)
-    API_18 = ErrorDef(ApiInternalException, "@stream_publisher validation failed")
+    API_18 = ErrorDef(ApiInitException, "@stream_publisher validation failed")
     # streamPublisherInfo dataclass (covers @stream_publisher factory args + sig)
-    API_19 = ErrorDef(ApiInternalException, "@transformer validation failed")
+    API_19 = ErrorDef(ApiInitException, "@transformer validation failed")
     # TransformerInfo dataclass (covers @transformer factory args + sig)
-    API_20 = ErrorDef(ApiInternalException, "@subscriber validation failed")
+    API_20 = ErrorDef(ApiInitException, "@subscriber validation failed")
     # SubscriberInfo dataclass (covers @subscriber factory args + sig)
     API_21 = ErrorDef(ApiInitException, "Cannot create StageManifestEntry")
     # StageManifestEntry

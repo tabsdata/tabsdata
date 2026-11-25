@@ -141,7 +141,7 @@ pub struct UpgradeArguments {
                      Only valid for a 'kminus' instance with 'TD_KUBE_UV_MODE' unset, because \
                      only then are the packages resolved from this machine's environment.\n\n\
                      Example:\n  \
-                     tdk upgrade --uv-index http://localhost:8000/+simple"
+                     tdkserver upgrade --uv-index http://localhost:8000/+simple"
     )]
     pub uv_index: Option<String>,
 }

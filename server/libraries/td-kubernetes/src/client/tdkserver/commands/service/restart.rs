@@ -40,7 +40,7 @@ pub struct RestartArguments {
                      it is applied and saved as the instance's new log level; otherwise \
                      the saved value is used. Only valid with the 'kminus' provider.\n\n\
                      Example:\n  \
-                     tdk restart --loglevel info"
+                     tdkserver restart --loglevel info"
     )]
     pub loglevel: Option<LogLevel>,
 

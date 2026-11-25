@@ -42,6 +42,7 @@ from tabsdatak.sdk.status_utils.groups import (
     annotate,
     health,
     is_final,
+    status_name,
 )
 
 if TYPE_CHECKING:
@@ -358,13 +359,25 @@ def _wait_with_runs(
             wait, subject, state.get("status_name", "running"), resume, state
         )
     progress(ctx, f"{keyword.capitalize()} finished.")
-    failed = [run.id for run in runs if _failed(run.status)]
+    failed = [run for run in runs if _failed(run.status)]
     if failed:
+        listed = ", ".join(
+            f"{run.id} ({status_name(Entity.FUNCTION_RUN, run.status) or run.status})"
+            for run in failed
+        )
+        first = next(
+            (
+                run
+                for run in failed
+                if health(Entity.FUNCTION_RUN, run.status) is Health.ERROR
+            ),
+            failed[0],
+        )
         raise TdkException(
             "run_failed",
             f"{subject} finished, but {len(failed)} function run(s) did not "
-            f"succeed: {', '.join(failed)}.",
-            hint=f"Diagnose it with 'tdk fnrun diagnose --fnrun {failed[0]}'.",
+            f"succeed: {listed}.",
+            hint=f"Diagnose it with 'tdk fnrun diagnose --fnrun {first.id}'.",
             state=wait_summary(entity, snapshot()),
         )
     progress(ctx, "All function runs were successful.")
@@ -403,7 +416,7 @@ def render_waited_transaction(
 
 
 def _failed(status: str | None) -> bool:
-    return health(Entity.FUNCTION_RUN, status) not in (Health.OK, None)
+    return health(Entity.FUNCTION_RUN, status) in (Health.ERROR, Health.WARNING)
 
 
 _ATTEMPT_FAILED = frozenset({

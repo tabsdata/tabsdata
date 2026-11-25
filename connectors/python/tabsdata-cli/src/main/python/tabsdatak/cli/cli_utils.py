@@ -2398,7 +2398,7 @@ def _dynamic_import_function_from_path(
             with _sibling_imports([folder_path, bundle_root]):
                 module_spec.loader.exec_module(module)
         except BaseException as e:
-            raise ImportError(f"Failed to execute module {file_path}: {str(e)}")
+            raise ImportError(f"Failed to execute module {file_path}: {str(e)}") from e
 
         try:
             symbol = getattr(module, function_name)

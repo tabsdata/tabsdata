@@ -39,7 +39,7 @@ pub struct StartArguments {
                      it is applied and saved as the instance's new log level; otherwise \
                      the saved value is used. Only valid with the 'kminus' provider.\n\n\
                      Example:\n  \
-                     tdk start --loglevel info"
+                     tdkserver start --loglevel info"
     )]
     pub loglevel: Option<LogLevel>,
 

@@ -215,7 +215,7 @@ def test_failed_runs_exit_8_with_the_plan_as_state(clock, tmp_path):
     assert result.exit_code == ExitCode.RUN_FAILED
     error = _document(result)["error"]
     assert error["type"] == "run_failed"
-    assert "FR2, FR3" in error["message"]
+    assert "FR2 (Failed), FR3 (On Hold)" in error["message"]
     assert "tdk fnrun diagnose --fnrun FR2" in error["hint"]
     assert error["state"] == {
         "plan": "ep20260930-1",
@@ -224,6 +224,34 @@ def test_failed_runs_exit_8_with_the_plan_as_state(clock, tmp_path):
         "function_runs_by_status": {"Committed": 1, "Failed": 1, "On Hold": 1},
         "failed_runs": ["FR2", "FR3"],
     }
+
+
+def test_done_runs_do_not_fail_and_the_hint_names_the_failed_run(clock, tmp_path):
+    runs = [
+        _run_row("FR1", "C"),
+        _run_row("FR2", "D"),
+        _run_row("FR3", "H"),
+        _run_row("FR4", "F"),
+        _run_row("FR5", "D"),
+    ]
+    client = _client(_connection(["R", "L"], runs))
+    result = _invoke([*_TRIGGER, "--wait", "--machine"], client, tmp_path)
+    assert result.exit_code == ExitCode.RUN_FAILED
+    error = _document(result)["error"]
+    assert "did not succeed: FR3 (On Hold), FR4 (Failed)." in error["message"]
+    assert "tdk fnrun diagnose --fnrun FR4" in error["hint"]
+    assert error["state"]["failed_runs"] == ["FR3", "FR4"]
+
+
+def test_a_held_plan_points_at_its_held_run(clock, tmp_path):
+    runs = [_run_row("FR1", "C"), _run_row("FR2", "D"), _run_row("FR3", "H")]
+    client = _client(_connection(["R", "L"], runs))
+    result = _invoke([*_TRIGGER, "--wait", "--machine"], client, tmp_path)
+    assert result.exit_code == ExitCode.RUN_FAILED
+    error = _document(result)["error"]
+    assert "did not succeed: FR3 (On Hold)." in error["message"]
+    assert "tdk fnrun diagnose --fnrun FR3" in error["hint"]
+    assert error["state"]["failed_runs"] == ["FR3"]
 
 
 def test_wait_seconds_is_the_default_budget_then_exits_7(
