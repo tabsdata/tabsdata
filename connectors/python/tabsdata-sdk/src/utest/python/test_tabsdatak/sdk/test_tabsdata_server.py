@@ -384,6 +384,19 @@ def test_create_archive_publisher_cron_extracts_metadata(project_root, _no_op_bu
     assert archive.function_snippet == "<source>"
 
 
+def test_create_archive_registers_a_qualified_output_under_its_type(
+    project_root, _no_op_bundle
+):
+    info = _transformer_info(output_tables=["a", "b", "c", "d"])
+    info.output_table_types = {"b": "DQS", "d": "DQST"}
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = fa._create_archive("coll", info, project_root, tmp)
+
+    assert archive.tables == ["a", "b", "c", "d"]
+    assert archive.table_types == {"b": "DQS", "d": "DQST"}
+    assert archive.parent_tables == {}
+
+
 def test_create_archive_parents_each_derived_table_on_its_output(
     project_root, _no_op_bundle
 ):

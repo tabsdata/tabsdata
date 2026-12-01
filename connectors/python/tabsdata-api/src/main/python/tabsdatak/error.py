@@ -463,4 +463,9 @@ class ApiErrorCode(ErrorCode):
     API_33 = ErrorDef(
         ApiInitException, "not a valid columns rule prefix (starts with _): {value!r}"
     )  # ColumnsPrefixSpec
+    API_34 = ErrorDef(
+        ApiInitException,
+        "not a valid output table type (the text after ':' must be one of R, "
+        "DQD, DQS or DQST): {value!r}",
+    )  # TableNamesSpec
     # Entity

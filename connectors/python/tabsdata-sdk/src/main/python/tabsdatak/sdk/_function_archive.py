@@ -252,7 +252,9 @@ def _create_archive(
     Data-quality actions declared in ``info.on_tables`` contribute their
     derived tables to ``tables`` and their catalog kinds to ``table_types``
     (see :func:`_dq_derived`), so a data-quality function's derived outputs are
-    registered under the right :class:`TableType`.
+    registered under the right :class:`TableType`. An output table declared
+    with a ``:<type>`` qualifier is registered under that type, with no
+    parent.
     """
     save_location = (
         temporary_directory.name
@@ -279,7 +281,7 @@ def _create_archive(
 
     return _FunctionArchive(
         tables=_output_tables(info) + dq_names,
-        table_types=dq_types,
+        table_types=dict(getattr(info, "output_table_types", None) or {}) | dq_types,
         parent_tables=dq_parents,
         string_dependencies=_input_tables(info),
         trigger_string_list=_trigger_string_list(info),

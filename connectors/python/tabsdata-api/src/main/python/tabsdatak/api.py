@@ -80,7 +80,14 @@ TableFramesSpec: TypeAlias = list[TableFrame | None] | None
 # table-name pattern (alphanumerics, underscores, leading letter, or a
 # leading underscore for a table private to its collection).
 TableNameSpec: TypeAlias = Annotated[str, _api.TABLE_NAME_VALIDATION]
-TableNamesSpec: TypeAlias = Annotated[list[TableNameSpec], _api.NON_EMPTY_LIST_FIELD]
+
+# Output tables of a function. Each is a `TableNameSpec`, optionally
+# followed by `:<type>`, the catalog type the table is registered under
+# (`R`, the default, `DQD`, `DQS` or `DQST`; see `publisher`).
+TableNamesSpec: TypeAlias = Annotated[
+    list[Annotated[str, _api.OUTPUT_TABLE_NAME_VALIDATION]],
+    _api.NON_EMPTY_LIST_FIELD,
+]
 
 # Cross-collection table reference, of shape `"collection/table"`.
 # `TablesTrigger.tables` uses this form so a function can fire on
@@ -455,6 +462,20 @@ def publisher(
         output_tables: Non-empty list of local table names to emit, one
             per return slot. Each name must start with a letter and use
             only letters, digits and underscores (max 64 chars).
+
+            A name may carry a `:<type>` qualifier, as in
+            `"customers_summary:DQS"`, which registers the table under
+            that type instead of as a regular table (`R`, the default).
+            The `DQD`, `DQS` and `DQST` types mark the function's own
+            table as a data quality table (data, summary, summary
+            trends), the same as the ones data quality actions derive,
+            except that it has no parent table. They may only be used
+            when the table has the schema of that type and its data is
+            generated the way data quality generates it. Neither is
+            part of the public API, so these qualifiers are for
+            Tabsdata's own code only: nothing checks the table, and what
+            reads data quality tables may fail or mislead on one that
+            does not conform.
         trigger_by: When the function runs on its own:
 
             * `None` (default) or `TablesTrigger(tables=[])`: never;
@@ -528,7 +549,8 @@ def stream_publisher(
     Args:
         source: The `StreamSrc` to consume.
         output_tables: Non-empty list of local table names to emit, one
-            per return slot (valid table names, see `publisher`).
+            per return slot (valid table names, each with an optional
+            `:<type>` qualifier, see `publisher`).
         batch_min_secs: Shortest interval between two batches, 60 by
             default and never less.
         batch_max_secs: Longest interval between two batches while data
@@ -672,7 +694,8 @@ def transformer(
             `trigger_by` for the inputs read in the version the same plan
             writes.
         output_tables: Non-empty list of local table names to emit, one
-            per return slot (valid table names, see `publisher`).
+            per return slot (valid table names, each with an optional
+            `:<type>` qualifier, see `publisher`).
         trigger_by: When the function runs on its own:
 
             * `None` (default) or `AllTablesTrigger()`: on a new version

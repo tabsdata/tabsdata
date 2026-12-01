@@ -80,7 +80,7 @@ import from higher ones.
 | Alias                       | Definition                                                  | What it means at a field site |
 | --------------------------- | ----------------------------------------------------------- | ---- |
 | `TableNameSpec`             | `Annotated[str, TABLE_NAME_VALIDATION]`                      | A bare table name (1-64 chars, `[A-Za-z][A-Za-z0-9_]*`). |
-| `TableNamesSpec`                | `Annotated[list[TableNameSpec], min_length=1]`              | A non-empty list of table names. |
+| `TableNamesSpec`                | `Annotated[list[Annotated[str, OUTPUT_TABLE_NAME_VALIDATION]], min_length=1]` | A non-empty list of output tables: a table name, optionally followed by `:<type>` (`R`, `DQD`, `DQS`, `DQST`). |
 | `CollTableNameSpec`         | `Annotated[str, COLL_TABLE_NAME_VALIDATION]`                 | `<name>` or `<collection>/<name>`. |
 | `CollTableNamesSpec`            | `Annotated[list[CollTableNameSpec], min_length=1]`          | A non-empty list of collection-qualified names. |
 | `CollTableVersionsNameSpec`  | `Annotated[str, COLL_TABLE_VERSIONS_NAME_VALIDATION]`        | `[<collection>/]<table>[@<versions>]`, with `<versions>` a single version, a `<version>..<version>` range, the special range `NEW`, or a comma-separated list. |
@@ -345,6 +345,7 @@ type aliases:
 | Constant                       | What it validates                                                       |
 | ------------------------------ | ----------------------------------------------------------------------- |
 | `TABLE_NAME_VALIDATION`         | 1-64 char identifier (`[A-Za-z][A-Za-z0-9_]*`).                         |
+| `OUTPUT_TABLE_NAME_VALIDATION`  | A table name, optionally followed by `:<type>` (`R`, `DQD`, `DQS`, `DQST`). |
 | `COLL_TABLE_NAME_VALIDATION`    | `<name>` or `<collection>/<name>`.                                      |
 | `CRON_MASK_VALIDATION`          | K8s CronJob schedule (5-field cron, or `@hourly` / `@daily` / etc.).    |
 | `COLL_TABLE_VERSIONS_NAME_VALIDATION` | A collection-qualified table reference with an optional `@<versions>` suffix. |

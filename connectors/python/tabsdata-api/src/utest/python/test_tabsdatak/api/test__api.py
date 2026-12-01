@@ -1218,6 +1218,36 @@ def test_parse_invalid_table_refs():
             _api.COLL_TABLE_NAME_VALIDATION.validate(value)
 
 
+def test_output_table_types_are_the_table_type_values():
+    from tabsdatak.dataquality._symbols import TableType
+
+    assert _api._TABLE_TYPES == {table_type.value for table_type in TableType}
+    assert _api._REGULAR_TABLE_TYPE == TableType.Regular.value
+
+
+def test_output_tables_settle_into_names_and_non_regular_types():
+    declared = ["a", "b:R", "c:DQD", "d:DQS", "e:DQST"]
+
+    assert _api.settle_output_tables(declared, None) == (
+        ["a", "b", "c", "d", "e"],
+        {"c": "DQD", "d": "DQS", "e": "DQST"},
+    )
+
+
+def test_output_tables_settle_keeps_the_types_already_taken_out():
+    assert _api.settle_output_tables(["a", "b"], {"b": "DQS"}) == (
+        ["a", "b"],
+        {"b": "DQS"},
+    )
+    assert _api.settle_output_tables(["a", "b:R"], {"b": "DQS"}) == (["a", "b"], {})
+
+
+@pytest.mark.parametrize("types", [{"c": "DQS"}, {"a": "X"}])
+def test_output_tables_settle_refuses_types_that_do_not_fit(types):
+    with pytest.raises(ValueError):
+        _api.settle_output_tables(["a", "b"], types)
+
+
 # --- Batch seconds: the floor and its test backdoor ---------------------
 
 KEY = "batch_max_secs"

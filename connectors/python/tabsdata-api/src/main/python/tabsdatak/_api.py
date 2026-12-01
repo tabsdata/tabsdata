@@ -50,7 +50,7 @@ import re
 import sys
 import typing
 import warnings
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
 from typing import Any, Callable, ClassVar, TypeVar, Union, dataclass_transform
 
@@ -494,6 +494,74 @@ _IDENTIFIER_RE = re.compile(_IDENTIFIER_RE_STR)
 _TABLE_IDENTIFIER_RE_STR = r"^[A-Za-z_][A-Za-z0-9_]{0,63}$"
 _TABLE_IDENTIFIER_RE = re.compile(_TABLE_IDENTIFIER_RE_STR)
 
+# --- Output table: <table>[:<type>]. The type is the catalog type the table
+# --- is registered under, a `tabsdatak.dataquality._symbols.TableType` value
+# --- (spelled out here because that package imports this module); a table
+# --- that names none is a regular one.
+_OUTPUT_TABLE_TYPE_SEPARATOR = ":"
+_REGULAR_TABLE_TYPE = "R"
+_TABLE_TYPES = frozenset({_REGULAR_TABLE_TYPE, "DQD", "DQS", "DQST"})
+
+
+def split_output_table(declared: str) -> tuple[str, str | None]:
+    """The table name of an ``output_tables`` entry and the type it is
+    qualified with, ``None`` when it names none."""
+    name, separator, table_type = declared.partition(_OUTPUT_TABLE_TYPE_SEPARATOR)
+    return name, table_type if separator else None
+
+
+def settle_output_tables(
+    declared: Iterable[str], types: dict[str, str] | None
+) -> tuple[list[str], dict[str, str]]:
+    """The names of the declared output tables, without their qualifiers,
+    and the type of each one that is not regular.
+
+    ``types`` holds the types already taken out of the names, which is how
+    a descriptor that was serialized carries them."""
+    names: list[str] = []
+    settled = dict(types or {})
+    for table in declared:
+        name, table_type = split_output_table(table)
+        if name in names:
+            raise ValueError(f"output_tables names the table {name!r} more than once")
+        names.append(name)
+        if table_type == _REGULAR_TABLE_TYPE:
+            settled.pop(name, None)
+        elif table_type is not None:
+            settled[name] = table_type
+    for name, table_type in settled.items():
+        if name not in names:
+            raise ValueError(
+                f"output_table_types names {name!r}, which is not an output table"
+            )
+        if table_type not in _TABLE_TYPES:
+            raise ValueError(
+                f"output_table_types gives {name!r} the unknown type {table_type!r}"
+            )
+    return names, {
+        name: table_type
+        for name, table_type in settled.items()
+        if table_type != _REGULAR_TABLE_TYPE
+    }
+
+
+def output_table_qualifier(
+    names: Sequence[str], types: dict[str, str] | None, table: str
+) -> str:
+    if table not in names:
+        raise ValueError(f"{table!r} is not an output table of the function")
+    return (types or {}).get(table, _REGULAR_TABLE_TYPE)
+
+
+def _is_output_table_name(value: str) -> bool:
+    return bool(_TABLE_IDENTIFIER_RE.match(split_output_table(value)[0]))
+
+
+def _is_output_table_type(value: str) -> bool:
+    table_type = split_output_table(value)[1]
+    return table_type is None or table_type in _TABLE_TYPES
+
+
 # --- Collection-qualified table name: <table> or <collection>/<table>,
 # --- no whitespace.
 _COLL_IDENTIFIER_RE_STR = (
@@ -621,6 +689,10 @@ def _cron_refusal(value: str) -> str | None:
 
 TABLE_NAME_VALIDATION = ValueConstraints(
     Rule.matches(_TABLE_IDENTIFIER_RE_STR, ApiErrorCode.API_24)
+)
+OUTPUT_TABLE_NAME_VALIDATION = ValueConstraints(
+    Rule.check(_is_output_table_name, ApiErrorCode.API_24),
+    Rule.check(_is_output_table_type, ApiErrorCode.API_34),
 )
 COLL_TABLE_NAME_VALIDATION = ValueConstraints(
     Rule.matches(_COLL_IDENTIFIER_RE_STR, ApiErrorCode.API_25)

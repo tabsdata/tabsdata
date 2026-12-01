@@ -509,6 +509,16 @@ def test_api_validation_error_carries_tag_and_cause():
 # ---------------------------------------------------------------------------
 
 
+def _one_to_one(t1: tableframe.TableFrame | None) -> tableframe.TableFrame | None:
+    return t1
+
+
+def _two_outputs(
+    t1: tableframe.TableFrame | None,
+) -> tuple[tableframe.TableFrame | None, tableframe.TableFrame | None]:
+    return t1, t1
+
+
 @pytest.mark.parametrize(
     "name",
     ["t1", "foo_bar", "A", "a_1_b", "X" * 64, "_foo", "_" + "X" * 63],
@@ -532,6 +542,90 @@ def test_table_name_rejects_invalid(name):
 
     assert excinfo.value.api_error is ApiErrorCode.API_17
     assert str(ApiErrorCode.API_24) in str(excinfo.value)
+
+
+@pytest.mark.parametrize("name", ["t1:R", "t1:DQD", "t1:DQS", "t1:DQST", "_t1:DQS"])
+def test_output_table_accepts_a_type_qualifier(name):
+    info = m.transformer(input_tables=["in"], output_tables=[name])(_one_to_one)
+    table, _, table_type = name.partition(":")
+    assert info.output_tables == [table]
+    assert info.qualifier(table) == table_type
+
+
+def test_output_table_without_a_qualifier_is_regular():
+    info = m.transformer(input_tables=["in"], output_tables=["t1"])(_one_to_one)
+    assert info.qualifier("t1") == "R"
+    assert info.output_table_types == {}
+
+
+def test_qualifier_of_a_table_the_function_does_not_write_fails():
+    info = m.transformer(input_tables=["in"], output_tables=["t1:DQS"])(_one_to_one)
+    with pytest.raises(ValueError, match="'t2' is not an output table"):
+        info.qualifier("t2")
+    with pytest.raises(ValueError):
+        info.qualifier("t1:DQS")
+
+
+@pytest.mark.parametrize("tables", [["t1", "t1"], ["t1", "t1:DQS"], ["t1:R", "t1:DQS"]])
+def test_output_tables_reject_a_table_named_twice(tables):
+    def two(
+        t1: tableframe.TableFrame | None,
+    ) -> tuple[tableframe.TableFrame | None, tableframe.TableFrame | None]:
+        return t1, t1
+
+    with pytest.raises(ApiException) as excinfo:
+        m.transformer(input_tables=["in"], output_tables=tables)(two)
+
+    assert excinfo.value.api_error is ApiErrorCode.API_19
+    assert "more than once" in str(excinfo.value)
+
+
+def test_output_table_types_survive_a_json_round_trip():
+    info = m.transformer(input_tables=["in"], output_tables=["t1:DQS", "t2"])(
+        _two_outputs
+    )
+    spec = info.to_dict()["spec"]
+    assert spec["output_tables"] == ["t1", "t2"]
+    assert spec["output_table_types"] == {"t1": "DQS"}
+
+    loaded = _info.TransformerInfo.from_dict(info.to_dict())
+    assert loaded.output_tables == ["t1", "t2"]
+    assert loaded.qualifier("t1") == "DQS"
+    assert loaded.qualifier("t2") == "R"
+
+
+def test_a_descriptor_written_before_the_qualifiers_loads_as_regular_tables():
+    document = m.transformer(input_tables=["in"], output_tables=["t1", "t2"])(
+        _two_outputs
+    ).to_dict()
+    del document["spec"]["output_table_types"]
+
+    loaded = _info.TransformerInfo.from_dict(document)
+    assert loaded.output_tables == ["t1", "t2"]
+    assert loaded.qualifier("t1") == "R"
+
+
+@pytest.mark.parametrize("name", ["t1:", "t1:dqs", "t1:X", "t1:DQS:R"])
+def test_output_table_rejects_an_unknown_type_qualifier(name):
+    with pytest.raises(ApiException) as excinfo:
+        m.transformer(input_tables=["in"], output_tables=[name])(_one_to_one)
+
+    assert excinfo.value.api_error is ApiErrorCode.API_19
+    assert str(ApiErrorCode.API_34) in str(excinfo.value)
+
+
+def test_output_table_with_a_type_qualifier_still_needs_a_valid_name():
+    with pytest.raises(ApiException) as excinfo:
+        m.transformer(input_tables=["in"], output_tables=["1foo:DQS"])(_one_to_one)
+
+    assert str(ApiErrorCode.API_24) in str(excinfo.value)
+
+
+def test_input_table_rejects_a_type_qualifier():
+    with pytest.raises(ApiException) as excinfo:
+        m.transformer(input_tables=["in:DQS"], output_tables=["out"])(_one_to_one)
+
+    assert str(ApiErrorCode.API_26) in str(excinfo.value)
 
 
 @pytest.mark.parametrize(

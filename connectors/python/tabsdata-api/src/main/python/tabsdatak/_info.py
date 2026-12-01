@@ -62,6 +62,17 @@ def _val_func(v):
     return v
 
 
+def _settle_output_tables(info) -> None:
+    """Leave ``output_tables`` with the table names alone, and the type each
+    qualifier gave in ``output_table_types``. The descriptors are frozen once
+    built, so this is the one place that sets those two fields."""
+    names, types = _api.settle_output_tables(
+        info.output_tables, info.output_table_types
+    )
+    object.__setattr__(info, "output_tables", names)
+    object.__setattr__(info, "output_table_types", types)
+
+
 def _unwrap_info(func: Callable) -> Callable:
     """Descend through ``(Publisher|Transformer|Subscriber|StreamPublisher)Info``
     wrappers to reach the underlying user callable.
@@ -92,8 +103,10 @@ class PublisherInfo(_api.JsonSerde):
 
     Carries the user function plus its declared
     :class:`~tabsdatak.api.Src`, output-table names, optional
-    trigger and on-tables side-effects. Construction validates
-    the function signature against the source's slot count /
+    trigger and on-tables side-effects. ``output_tables`` holds the table
+    names alone: a ``:<type>`` qualifier is taken out of the name into
+    ``output_table_types`` and read with :meth:`qualifier`. Construction
+    validates the function signature against the source's slot count /
     mode and the declared outputs."""
 
     __kind__ = KIND_PUBLISHER_DEF
@@ -103,9 +116,23 @@ class PublisherInfo(_api.JsonSerde):
     output_tables: api.TableNamesSpec
     trigger_by: api.PublisherTriggerBySpec | None
     on_tables: api.OnTablesActionSpec | None
+    output_table_types: dict[str, str] | None = None
 
     _ser_func = field_serializer("func")(_ser_func)
     _val_func = field_validator("func", mode="before")(_val_func)
+
+    @model_validator(mode="after")
+    def _split_output_tables(self):
+        _settle_output_tables(self)
+        return self
+
+    def qualifier(self, table: str) -> str:
+        """The type ``table`` was declared with in ``output_tables``, ``R``
+        when it was declared with none. Fails when the function has no such
+        output table."""
+        return _api.output_table_qualifier(
+            self.output_tables, self.output_table_types, table
+        )
 
     def __call__(self, *args, **kwargs):
         raise TypeError(
@@ -150,6 +177,7 @@ class StreamPublisherInfo(_api.JsonSerde):
     output_tables: api.TableNamesSpec
     on_tables: api.OnTablesActionSpec | None
     flush_interval_mins: api.FlushIntervalSpec | None = None
+    output_table_types: dict[str, str] | None = None
 
     _ser_func = field_serializer("func")(_ser_func)
     _val_func = field_validator("func", mode="before")(_val_func)
@@ -166,6 +194,19 @@ class StreamPublisherInfo(_api.JsonSerde):
         data.setdefault("flush_interval_mins", mins)
         data.setdefault("thresholds", {"batch": {"max_secs": mins * 60}})
         return data
+
+    @model_validator(mode="after")
+    def _split_output_tables(self):
+        _settle_output_tables(self)
+        return self
+
+    def qualifier(self, table: str) -> str:
+        """The type ``table`` was declared with in ``output_tables``, ``R``
+        when it was declared with none. Fails when the function has no such
+        output table."""
+        return _api.output_table_qualifier(
+            self.output_tables, self.output_table_types, table
+        )
 
     def __call__(self, *args, **kwargs):
         raise TypeError(
@@ -208,9 +249,23 @@ class TransformerInfo(_api.JsonSerde):
     output_tables: api.TableNamesSpec
     trigger_by: api.TransformerTriggerBySpec | None
     on_tables: api.OnTablesActionSpec | None
+    output_table_types: dict[str, str] | None = None
 
     _ser_func = field_serializer("func")(_ser_func)
     _val_func = field_validator("func", mode="before")(_val_func)
+
+    @model_validator(mode="after")
+    def _split_output_tables(self):
+        _settle_output_tables(self)
+        return self
+
+    def qualifier(self, table: str) -> str:
+        """The type ``table`` was declared with in ``output_tables``, ``R``
+        when it was declared with none. Fails when the function has no such
+        output table."""
+        return _api.output_table_qualifier(
+            self.output_tables, self.output_table_types, table
+        )
 
     def __call__(self, *args, **kwargs):
         raise TypeError(
