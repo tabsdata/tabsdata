@@ -34,6 +34,10 @@
   sys: gcs
   model: world
   size: 200
+- name: redshiftprovisioned
+  sys: redshiftprovisioned
+- name: redshiftserverless
+  sys: redshiftserverless
 - name: s3
   sys: s3
 - name: s3_world_xs

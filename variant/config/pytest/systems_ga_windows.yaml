@@ -41,6 +41,30 @@
   sys-path$: GCS__SYS_PATH
 - name: postgresnative
   type: postgresnative
+- name: redshiftprovisioned
+  type: redshiftprovisioned
+  host$: REDSHIFTPROVISIONED__HOST
+  admin-user$: REDSHIFTPROVISIONED__ADMIN_USER
+  admin-password$: REDSHIFTPROVISIONED__ADMIN_PASSWORD
+  cluster-id$: REDSHIFTPROVISIONED__CLUSTER_ID
+  region$: REDSHIFTPROVISIONED__REGION
+  access-key$: REDSHIFTPROVISIONED__ACCESS_KEY
+  secret-key$: REDSHIFTPROVISIONED__SECRET_KEY
+  bucket$: REDSHIFTPROVISIONED__BUCKET
+  sys-path$: REDSHIFTPROVISIONED__SYS_PATH
+  copy-role-arn$: REDSHIFTPROVISIONED__COPY_ROLE_ARN
+- name: redshiftserverless
+  type: redshiftserverless
+  host$: REDSHIFTSERVERLESS__HOST
+  admin-user$: REDSHIFTSERVERLESS__ADMIN_USER
+  admin-password$: REDSHIFTSERVERLESS__ADMIN_PASSWORD
+  workgroup$: REDSHIFTSERVERLESS__WORKGROUP
+  region$: REDSHIFTSERVERLESS__REGION
+  access-key$: REDSHIFTSERVERLESS__ACCESS_KEY
+  secret-key$: REDSHIFTSERVERLESS__SECRET_KEY
+  bucket$: REDSHIFTSERVERLESS__BUCKET
+  sys-path$: REDSHIFTSERVERLESS__SYS_PATH
+  copy-role-arn$: REDSHIFTSERVERLESS__COPY_ROLE_ARN
 - name: s3
   type: s3
   bucket$: S3__BUCKET
