@@ -73,12 +73,34 @@ class MergeSyntax:
             an update item can only ever resolve against the target, so they
             read a qualified name as an error rather than as noise.
         replace: How a batch that loads or truncates the table replaces the
-            target's rows with the staged ones, in one statement so no reader
-            sees the table emptied. ``"merge"`` is a ``MERGE ... ON FALSE``
-            that inserts every staged row and deletes every target row through
-            ``WHEN NOT MATCHED BY SOURCE``; ``"overwrite"`` is an
-            ``INSERT OVERWRITE INTO ... SELECT``. ``None`` refuses such a
-            batch rather than merging it as if nothing had been emptied.
+            target's rows with the staged ones. ``"merge"`` is a
+            ``MERGE ... ON FALSE`` that inserts every staged row and deletes
+            every target row through ``WHEN NOT MATCHED BY SOURCE``;
+            ``"overwrite"`` is an ``INSERT OVERWRITE INTO ... SELECT``. Both
+            are one statement, so no reader sees the table emptied. A grammar
+            with neither takes two: ``"delete"`` is a ``DELETE`` of every row
+            followed by an ``INSERT ... SELECT``, which hide the emptied table
+            only inside a transaction the dialect commits; ``"truncate"``
+            empties with a ``TRUNCATE`` instead, for a dialect that is not
+            holding one. ``None`` refuses such a batch rather than merging it
+            as if nothing had been emptied.
+        target_aliased: Whether the target takes an alias. A grammar that
+            gives it none has its columns qualified by
+            :meth:`MergeDialect.target_qualifier` instead of ``target_alias``.
+        clause_predicates: Whether a ``WHEN`` clause takes a predicate and a
+            statement more than one ``WHEN MATCHED``. A grammar with neither
+            cannot tell an update from a delete inside one ``MERGE``, so the
+            batch is applied as a ``DELETE`` of the rows marked for deletion
+            followed by a ``MERGE`` of the rows marked as inserts and updates,
+            which updates a row whose key it matches and inserts one whose key
+            it does not, whichever of the two markers the row carries.
+        marker_exact: For a grammar without clause predicates, whether the
+            rows marked as inserts and updates are written with an ``UPDATE``
+            and an ``INSERT`` instead of the ``MERGE``, so each marker does
+            only its own: an insert whose key the target holds and an update
+            whose key it does not are passed over, as a ``MERGE`` with clause
+            predicates passes them over. The ``UPDATE`` names the staged rows
+            in a ``FROM`` clause.
     """
 
     target_alias: str = "target"
@@ -87,7 +109,10 @@ class MergeSyntax:
     not_matched: str = "WHEN NOT MATCHED"
     wildcard_writes: str | None = None
     update_qualified: bool = True
-    replace: Literal["merge", "overwrite"] | None = None
+    replace: Literal["merge", "overwrite", "delete", "truncate"] | None = None
+    target_aliased: bool = True
+    clause_predicates: bool = True
+    marker_exact: bool = False
 
 
 @dataclass(frozen=True)
@@ -145,6 +170,13 @@ class MergeDialect(ABC):
     @abstractmethod
     def quote_column(self, name: str) -> str:
         """Reference a column in emitted SQL."""
+
+    def target_qualifier(self, target: str) -> str:
+        """What qualifies a column of ``target`` in a statement that gives the
+        target no alias -- see :attr:`MergeSyntax.target_aliased`. The target
+        itself by default; a dialect whose grammar wants only the last part
+        of a qualified name overrides it."""
+        return target
 
     @abstractmethod
     def fold(self, name: str) -> str:

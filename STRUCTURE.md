@@ -60,6 +60,7 @@ Warehouses and analytical stores:
 - `databricks` → `DatabricksSrc`, `DatabricksDest`
 - `bigquery` → `BigQueryDest`
 - `snowflake` → `SnowflakeDest`
+- `redshift` → `RedshiftDest`
 - `awsglue` → `AwsGlueDest` (Iceberg tables in the AWS Glue Data Catalog, queryable from Amazon Athena)
 - `clickhouse` → `ClickHouseDest`
 - `druid` → `DruidDest`

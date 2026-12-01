@@ -166,6 +166,7 @@ variable on the client.
 | Salesforce | `tabsdatak.conn.salesforce` | `SalesforceSrc`, `SalesforceReportSrc` | — | `queries` / `reports` | — |
 | BigQuery | `tabsdatak.conn.bigquery` | — | `BigQueryDest` | — | `tables` |
 | Snowflake | `tabsdatak.conn.snowflake` | — | `SnowflakeDest` | — | `tables` |
+| Amazon Redshift | `tabsdatak.conn.redshift` | — | `RedshiftDest` | — | `tables` |
 | AWS Glue (Iceberg tables, queryable from Amazon Athena) | `tabsdatak.conn.awsglue` | — | `AwsGlueDest` | — | `tables` |
 | ClickHouse | `tabsdatak.conn.clickhouse` | — | `ClickHouseDest` | — | `tables` |
 | Druid | `tabsdatak.conn.druid` | — | `DruidDest` | — | `tables` |

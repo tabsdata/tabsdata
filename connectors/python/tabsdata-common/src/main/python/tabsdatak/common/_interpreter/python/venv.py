@@ -80,6 +80,7 @@ TABSDATA_CONNECTORS_NAMES: tuple[str, ...] = (
     "tabsdata-conn-mysql",
     "tabsdata-conn-oracle",
     "tabsdata-conn-postgres",
+    "tabsdata-conn-redshift",
     "tabsdata-conn-s3",
     "tabsdata-conn-salesforce",
     "tabsdata-conn-snowflake",

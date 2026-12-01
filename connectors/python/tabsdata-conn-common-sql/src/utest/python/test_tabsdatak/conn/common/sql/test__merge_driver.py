@@ -33,7 +33,12 @@ from tabsdatak.conn.common.sql._merge._batch import batch_resets
 from tabsdatak.conn.common.sql._merge._driver import merge_batch
 
 # noinspection PyProtectedMember
-from tabsdatak.conn.common.sql._merge._statement import render_replace
+from tabsdatak.conn.common.sql._merge._statement import (
+    merge_statements,
+    render_merge,
+    render_replace,
+    replace_statements,
+)
 
 # noinspection PyProtectedMember
 from tabsdatak.conn.common.sql._merge.dialect import (
@@ -301,3 +306,134 @@ def test_the_evolution_pass_runs_under_either_setting(tmp_path, evolution):
     if evolution == "strict":
         expected.insert(0, ("watermark", "strict"))
     assert dialect.calls == expected
+
+
+# --- A grammar without clause predicates ------------------------------
+
+_UNCONDITIONAL = MergeSyntax(
+    target_aliased=False,
+    update_qualified=False,
+    clause_predicates=False,
+    replace="delete",
+)
+
+
+class _Unaliased(_FakeDialect):
+    def target_qualifier(self, target: str) -> str:
+        return f"q_{target}"
+
+
+def _statements(syntax: MergeSyntax, columns=("pk", "v"), render=merge_statements):
+    dialect = _Unaliased(syntax, list(columns))
+    staged = Staged(
+        relation=_SCRATCH, columns=[(c, "STRING") for c in (*columns, "op")]
+    )
+    return render(dialect, _TARGET, staged, _cfg(), list(columns))
+
+
+class TestMergeStatements:
+    def test_a_grammar_with_clause_predicates_takes_the_one_merge(self):
+        dialect = _FakeDialect(_MERGE, ["pk", "v"])
+        staged = Staged(relation=_SCRATCH, columns=[("pk", "S"), ("v", "S")])
+        assert merge_statements(dialect, _TARGET, staged, _cfg(), ["pk", "v"]) == [
+            render_merge(dialect, _TARGET, staged, _cfg(), ["pk", "v"])
+        ]
+
+    def test_a_grammar_without_them_deletes_then_merges(self):
+        assert _statements(_UNCONDITIONAL) == [
+            'DELETE FROM tgt WHERE EXISTS (SELECT 1 FROM scratch AS source WHERE'
+            ' q_tgt."pk" = source."pk" AND LOWER(source."op") = \'d\')',
+            'MERGE INTO tgt USING (SELECT "pk", "v" FROM scratch AS source WHERE'
+            " LOWER(source.\"op\") IN ('i', 'u')) AS source"
+            ' ON q_tgt."pk" = source."pk"'
+            ' WHEN MATCHED THEN UPDATE SET "v" = source."v"'
+            ' WHEN NOT MATCHED THEN INSERT ("pk", "v")'
+            ' VALUES (source."pk", source."v")',
+        ]
+
+    def test_an_aliased_target_is_qualified_by_its_alias(self):
+        syntax = MergeSyntax(clause_predicates=False)
+        delete, merge = _statements(syntax)
+        assert delete.startswith("DELETE FROM tgt AS target WHERE EXISTS")
+        assert 'target."pk" = source."pk"' in delete
+        assert merge.startswith("MERGE INTO tgt AS target USING (SELECT")
+        assert 'UPDATE SET target."v" = source."v"' in merge
+
+    def test_a_batch_of_keys_alone_inserts_the_absent_ones(self):
+        assert _statements(_UNCONDITIONAL, columns=("pk",))[1] == (
+            'INSERT INTO tgt ("pk") SELECT "pk" FROM scratch AS source WHERE'
+            " LOWER(source.\"op\") IN ('i', 'u') AND NOT EXISTS (SELECT 1 FROM tgt WHERE"
+            ' q_tgt."pk" = source."pk")'
+        )
+
+    def test_marker_exact_updates_and_inserts_each_by_its_own_marker(self):
+        syntax = MergeSyntax(
+            target_aliased=False,
+            update_qualified=False,
+            clause_predicates=False,
+            marker_exact=True,
+        )
+        assert _statements(syntax)[1:] == [
+            'UPDATE tgt SET "v" = source."v" FROM scratch AS source WHERE'
+            ' q_tgt."pk" = source."pk" AND LOWER(source."op") = \'u\'',
+            'INSERT INTO tgt ("pk", "v") SELECT "pk", "v" FROM scratch AS source'
+            " WHERE LOWER(source.\"op\") = 'i' AND NOT EXISTS (SELECT 1 FROM tgt"
+            ' WHERE q_tgt."pk" = source."pk")',
+        ]
+
+    def test_marker_exact_with_keys_alone_only_inserts(self):
+        syntax = MergeSyntax(clause_predicates=False, marker_exact=True)
+        delete, insert = _statements(syntax, columns=("pk",))
+        assert insert.startswith('INSERT INTO tgt ("pk")')
+        assert "= 'i' AND NOT EXISTS" in insert
+
+    def test_the_driver_runs_them_in_order(self, tmp_path):
+        dialect = _Unaliased(_UNCONDITIONAL, ["pk", "v"])
+        result = merge_batch(
+            dialect,
+            target=_TARGET,
+            batch=_batch(tmp_path, [("A", "i", 1), ("B", "d", 2)]),
+            cfg=_cfg(),
+            schema_evolution="strict",
+            ctx=SimpleNamespace(transaction_id="trx"),
+        )
+        assert not result.replaced
+        assert [statement.split()[0] for statement in dialect.executed] == [
+            "DELETE",
+            "MERGE",
+        ]
+
+
+class TestReplaceStatements:
+    @pytest.mark.parametrize("syntax", [_MERGE, _OVERWRITE])
+    def test_a_one_statement_form_is_rendered_alone(self, syntax):
+        assert _statements(syntax, render=replace_statements) == [
+            _replace_sql(syntax)
+        ]
+
+    @pytest.mark.parametrize(
+        "replace,emptying",
+        [("delete", "DELETE FROM tgt"), ("truncate", "TRUNCATE tgt")],
+    )
+    def test_a_two_statement_form_empties_then_inserts(self, replace, emptying):
+        syntax = MergeSyntax(clause_predicates=False, replace=replace)
+        assert _statements(syntax, render=replace_statements) == [
+            emptying,
+            'INSERT INTO tgt ("pk", "v") SELECT "pk", "v" FROM scratch',
+        ]
+
+    def test_the_driver_runs_them_for_a_batch_that_resets(self, tmp_path):
+        dialect = _Unaliased(_UNCONDITIONAL, ["pk", "v"])
+        result = merge_batch(
+            dialect,
+            target=_TARGET,
+            batch=_batch(tmp_path, [("A", "u", 1), (None, "l", None), ("B", "i", 2)]),
+            cfg=_cfg(),
+            schema_evolution="strict",
+            ctx=SimpleNamespace(transaction_id="trx"),
+        )
+        assert result.replaced
+        assert dialect.executed == [
+            "DELETE FROM tgt",
+            'INSERT INTO tgt ("pk", "v") SELECT "pk", "v" FROM scratch',
+        ]

@@ -143,6 +143,130 @@ def render_replace(
     ])
 
 
+def merge_statements(
+    dialect: MergeDialect,
+    target: str,
+    staged: Staged,
+    cfg: MergeCfg,
+    columns: list[str],
+) -> list[str]:
+    """The statements applying ``staged`` onto ``target``, in the order they
+    run: :func:`render_merge` alone, or what a grammar without clause
+    predicates needs instead -- see :attr:`MergeSyntax.clause_predicates`."""
+    if dialect.syntax.clause_predicates:
+        return [render_merge(dialect, target, staged, cfg, columns)]
+    return _render_unconditional(dialect, target, staged, cfg, columns)
+
+
+def replace_statements(
+    dialect: MergeDialect,
+    target: str,
+    staged: Staged,
+    cfg: MergeCfg,
+    columns: list[str],
+) -> list[str]:
+    """The statements replacing ``target``'s rows with ``staged``'s, in the
+    order they run: :func:`render_replace` alone, or an emptying statement and
+    an ``INSERT ... SELECT`` -- see :attr:`MergeSyntax.replace`."""
+    syntax = dialect.syntax
+    if syntax.replace not in ("delete", "truncate"):
+        return [render_replace(dialect, target, staged, cfg, columns)]
+    inserted = ", ".join(dialect.quote_column(name) for name in columns)
+    emptying = (
+        f"DELETE FROM {target}" if syntax.replace == "delete" else f"TRUNCATE {target}"
+    )
+    return [
+        emptying,
+        f"INSERT INTO {target} ({inserted}) SELECT {inserted} FROM {staged.relation}",
+    ]
+
+
+def _render_unconditional(
+    dialect: MergeDialect,
+    target: str,
+    staged: Staged,
+    cfg: MergeCfg,
+    columns: list[str],
+) -> list[str]:
+    """A ``DELETE`` of the rows marked for deletion, then the write of the
+    rows marked as inserts and updates.
+
+    The batch holds one row per key, so no key is in two statements and their
+    order decides nothing. A row with any other marker is in none of them.
+
+    The write is a ``MERGE`` that reads the marker inside its source subquery,
+    the only place this grammar lets a predicate go, and so cannot hold an
+    insert back from a key it matches or an update from one it does not:
+    either one is written. Under :attr:`MergeSyntax.marker_exact` it is an
+    ``UPDATE`` of the rows marked as updates and an ``INSERT`` of the rows
+    marked as inserts whose key the target lacks.
+
+    A batch carrying nothing but keys has nothing to update, and this grammar
+    has no ``MERGE`` with one clause, so its rows are inserted where their key
+    is absent.
+    """
+    syntax = dialect.syntax
+    quote = dialect.quote_column
+    using = syntax.source_alias
+    into = syntax.target_alias if syntax.target_aliased else None
+    qualifier = into or dialect.target_qualifier(target)
+    aliased = f"{target} AS {into}" if into else target
+    keys = cfg._keys()
+    marker = quote(cfg._op_column())
+
+    def marked(*ops: str) -> str:
+        column = f"LOWER({using}.{marker})"
+        if len(ops) == 1:
+            return f"{column} = '{ops[0]}'"
+        return f"{column} IN ({', '.join(repr(op) for op in ops)})"
+
+    on = " AND ".join(
+        f"{qualifier}.{quote(key)} = {using}.{quote(key)}" for key in keys
+    )
+    statements = [
+        f"DELETE FROM {aliased} WHERE EXISTS (SELECT 1 FROM {staged.relation}"
+        f" AS {using} WHERE {on} AND {marked(_DELETE)})"
+    ]
+
+    inserted = ", ".join(quote(name) for name in columns)
+    folded_keys = {dialect.fold(key) for key in keys}
+    updatable = [name for name in columns if dialect.fold(name) not in folded_keys]
+    assignments = ", ".join(
+        f"{_assigned(syntax, quote, qualifier, name)} = {using}.{quote(name)}"
+        for name in updatable
+    )
+
+    def insert_absent(*ops: str) -> str:
+        return (
+            f"INSERT INTO {target} ({inserted}) SELECT {inserted} FROM"
+            f" {staged.relation} AS {using} WHERE {marked(*ops)} AND NOT EXISTS"
+            f" (SELECT 1 FROM {aliased} WHERE {on})"
+        )
+
+    if syntax.marker_exact:
+        if updatable:
+            statements.append(
+                f"UPDATE {aliased} SET {assignments} FROM {staged.relation}"
+                f" AS {using} WHERE {on} AND {marked(_UPDATE)}"
+            )
+        statements.append(insert_absent(_INSERT))
+        return statements
+
+    if not updatable:
+        statements.append(insert_absent(_INSERT, _UPDATE))
+        return statements
+
+    values = ", ".join(f"{using}.{quote(name)}" for name in columns)
+    statements.append(
+        f"MERGE{syntax.evolution_modifier} INTO {aliased} USING (SELECT {inserted}"
+        f" FROM {staged.relation} AS {using} WHERE {marked(_INSERT, _UPDATE)})"
+        f" AS {using} ON {on}"
+        f" WHEN MATCHED THEN UPDATE SET {assignments}"
+        f" {syntax.not_matched} THEN INSERT ({inserted}) VALUES ({values})"
+    )
+    return statements
+
+
 def _assigned(syntax, quote, into: str, name: str) -> str:
     """The left-hand side of one update item."""
     return f"{into}.{quote(name)}" if syntax.update_qualified else quote(name)

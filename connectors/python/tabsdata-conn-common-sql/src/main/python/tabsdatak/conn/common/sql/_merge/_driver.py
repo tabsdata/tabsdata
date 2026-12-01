@@ -17,7 +17,10 @@ from tabsdatak.conn.common.sql._merge import MergeCfg, WatermarkCfg
 from tabsdatak.conn.common.sql._merge._batch import batch_resets, coalesced_batch
 
 # noinspection PyProtectedMember
-from tabsdatak.conn.common.sql._merge._statement import render_merge, render_replace
+from tabsdatak.conn.common.sql._merge._statement import (
+    merge_statements,
+    replace_statements,
+)
 
 # noinspection PyProtectedMember
 from tabsdatak.conn.common.sql._merge.dialect import MergeDialect, Staged
@@ -106,7 +109,7 @@ def merge_batch(
 
     A batch that loads or truncates the table is applied by replacing the
     target's rows with what the batch holds after its last reset -- see
-    :func:`~tabsdatak.conn.common.sql._merge._statement.render_replace` -- and
+    :func:`~tabsdatak.conn.common.sql._merge._statement.replace_statements` -- and
     refused before anything is staged by a dialect with no
     :attr:`MergeSyntax.replace`.
 
@@ -163,7 +166,7 @@ def merge_batch(
                 staged.relation,
                 written,
             )
-            statement = render_replace(dialect, target, staged, cfg, written)
+            statements = replace_statements(dialect, target, staged, cfg, written)
         else:
             logger.info(
                 "Merging %s into %s on columns %s",
@@ -171,6 +174,7 @@ def merge_batch(
                 target,
                 written,
             )
-            statement = render_merge(dialect, target, staged, cfg, written)
-        dialect.execute(statement)
+            statements = merge_statements(dialect, target, staged, cfg, written)
+        for statement in statements:
+            dialect.execute(statement)
     return MergeResult(evolved=evolved, written=written, replaced=replacing)

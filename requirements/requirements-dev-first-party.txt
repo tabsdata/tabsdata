@@ -25,6 +25,7 @@ tabsdata-conn-mssql[deps]==2.5.0
 tabsdata-conn-mysql[deps]==2.5.0
 tabsdata-conn-oracle[deps]==2.5.0
 tabsdata-conn-postgres[deps]==2.5.0
+tabsdata-conn-redshift[deps]==2.5.0
 tabsdata-conn-s3[deps]==2.5.0
 tabsdata-conn-salesforce[deps]==2.5.0
 tabsdata-conn-snowflake[deps]==2.5.0

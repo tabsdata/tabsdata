@@ -137,6 +137,7 @@ markers = [
     "postgres: mark test as requiring a postgresql docker container.",
     "provenance: mark tests for provenance tracking.",
     "pyo3: mark test that use a pyo3/maturin dynamic library. They are usually correlated to corresponding Rust tests.",
+    "redshift: mark tests that require a Redshift warehouse.",
     "requires_internet: mark those tests that require an Internet connection to be run.",
     "s3: mark tests that require credentials to AWS S3.",
     "s3_specific: mark tests specific to S3 storage behaviour.",

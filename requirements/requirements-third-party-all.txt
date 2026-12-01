@@ -26,6 +26,7 @@
 -r ../connectors/python/tabsdata-conn-mysql/requirements/requirements-third-party.txt
 -r ../connectors/python/tabsdata-conn-oracle/requirements/requirements-third-party.txt
 -r ../connectors/python/tabsdata-conn-postgres/requirements/requirements-third-party.txt
+-r ../connectors/python/tabsdata-conn-redshift/requirements/requirements-third-party.txt
 -r ../connectors/python/tabsdata-conn-s3/requirements/requirements-third-party.txt
 -r ../connectors/python/tabsdata-conn-salesforce/requirements/requirements-third-party.txt
 -r ../connectors/python/tabsdata-conn-snowflake/requirements/requirements-third-party.txt

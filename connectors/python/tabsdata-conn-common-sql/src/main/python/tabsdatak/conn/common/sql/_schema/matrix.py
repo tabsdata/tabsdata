@@ -129,6 +129,13 @@ MATRIX: dict[str, Destination] = {
         name="Databricks",
         rows={disposition: _offered("native") for disposition in DISPOSITIONS},
     ),
+    "redshift": Destination(
+        name="Redshift",
+        rows={
+            disposition: _offered("iceberg", marks=_SQL_STRICT)
+            for disposition in DISPOSITIONS
+        },
+    ),
     "awsglue": Destination(
         name="AWS Glue",
         rows={
@@ -432,9 +439,10 @@ def markdown() -> str:
         "",
         "- Writes are data only. A replace empties the table (TRUNCATE; DELETE on",
         "  Db2, which takes TRUNCATE only as the first statement of a unit of",
-        "  work) and inserts the batch: under strict it just inserts, under update",
-        "  it expands the schema first. A batch the policy refuses leaves the rows",
-        "  in place. Schemas only grow.",
+        "  work, and on Redshift, where a TRUNCATE commits, unless the write is",
+        "  not transactional) and inserts the batch: under strict it just inserts,",
+        "  under update it expands the schema first. A batch the policy refuses",
+        "  leaves the rows in place. Schemas only grow.",
         "- One engine per destination and disposition: native where the backend",
         "  supports that operation, otherwise iceberg. The engine is never written,",
         "  except iceberg with update on a BigQuery or Snowflake merge.",

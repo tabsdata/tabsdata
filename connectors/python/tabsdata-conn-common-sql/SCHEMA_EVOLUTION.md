@@ -15,9 +15,10 @@ python -c 'from tabsdatak.conn.common.sql._schema import matrix; print(matrix.ma
 
 - Writes are data only. A replace empties the table (TRUNCATE; DELETE on
   Db2, which takes TRUNCATE only as the first statement of a unit of
-  work) and inserts the batch: under strict it just inserts, under update
-  it expands the schema first. A batch the policy refuses leaves the rows
-  in place. Schemas only grow.
+  work, and on Redshift, where a TRUNCATE commits, unless the write is
+  not transactional) and inserts the batch: under strict it just inserts,
+  under update it expands the schema first. A batch the policy refuses
+  leaves the rows in place. Schemas only grow.
 - One engine per destination and disposition: native where the backend
   supports that operation, otherwise iceberg. The engine is never written,
   except iceberg with update on a BigQuery or Snowflake merge.
@@ -54,6 +55,9 @@ How to read the table:
 | Databricks | append | native | offered | strict | strict | update · native | INVALID | INVALID |
 | Databricks | replace | native | offered | strict | strict | update · native | INVALID | INVALID |
 | Databricks | merge | native | offered | strict | strict | update · native | INVALID | INVALID |
+| Redshift | append | iceberg | offered | strict ³ | strict ³ | update · iceberg | INVALID | INVALID |
+| Redshift | replace | iceberg | offered | strict ³ | strict ³ | update · iceberg | INVALID | INVALID |
+| Redshift | merge | iceberg | offered | strict ³ | strict ³ | update · iceberg | INVALID | INVALID |
 | AWS Glue | append | native | offered | strict | strict | update · native | INVALID | INVALID |
 | AWS Glue | replace | native | offered | strict | strict | update · native | INVALID | INVALID |
 | ClickHouse | append | iceberg | offered | strict | strict | update · iceberg | INVALID | INVALID |

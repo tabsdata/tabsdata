@@ -26,6 +26,7 @@ azure-mgmt-rdbms==10.1.1
 azure-storage-blob==12.31.1
 backports-zstd==1.8.1 ; python_full_version < '3.14'
 base32hex==1.0.2
+beautifulsoup4==4.15.0
 boto3==1.43.123
 boto3-stubs==1.43.123
 botocore==1.43.127
@@ -147,6 +148,7 @@ python-dateutil==2.9.0.post0
 pytz==2026.6
 pywin32==312 ; sys_platform == 'win32'
 pyyaml==6.0.3
+redshift-connector==2.2.0
 referencing==0.37.0
 requests==2.34.2
 requests-file==3.0.1
@@ -157,13 +159,14 @@ rich-click==1.9.9
 rpds-py==2026.9.1
 ruamel-yaml==0.19.1
 s3transfer==0.19.3
-scramp==1.5.0
+scramp==1.4.18
 setuptools==84.2.1
 simple-salesforce==1.12.10
 six==1.17.0
 snowflake-connector-python==4.8.0
 snowflake-sqlalchemy==1.11.1
 sortedcontainers==2.4.0
+soupsieve==4.1.4
 sqlalchemy==2.0.55
 sqlalchemy-bigquery==1.17.3
 sqlglot==30.27.0

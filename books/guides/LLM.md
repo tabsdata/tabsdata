@@ -93,6 +93,7 @@ LLM authoring traps #12" below for the full asymmetry rundown.
 | IBM Db2 | `tabsdatak.conn.db2` | src + dest | `queries: list[str]` | `tables: list[str]` |
 | BigQuery | `tabsdatak.conn.bigquery` | dest only | — | `tables: list[str]` |
 | Snowflake | `tabsdatak.conn.snowflake` | dest only | — | `tables: list[str]` |
+| Amazon Redshift | `tabsdatak.conn.redshift` | dest only | — | `tables: list[str]` |
 | AWS Glue | `tabsdatak.conn.awsglue` | dest only | — | `tables: list[str]` |
 | Databricks | `tabsdatak.conn.databricks` | src + dest | `queries: list[str]` | `tables: list[str]` |
 | ClickHouse | `tabsdatak.conn.clickhouse` | dest only | — | `tables: list[str]` |
@@ -422,7 +423,7 @@ has no trailing `/` (`"/ch"`). A `GCSLocation` takes `bucket`,
 
 These connectors **do not have** a `<V>Src`:
 
-* `bigquery`, `snowflake`, `awsglue`, `clickhouse`, `druid`,
+* `bigquery`, `snowflake`, `redshift`, `awsglue`, `clickhouse`, `druid`,
   `starrocks`, `mongodb` — dest-only.
 
 These do not have a `<V>Dest`:
