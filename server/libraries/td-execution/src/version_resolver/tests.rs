@@ -8,6 +8,7 @@ use td_database::pool::TdPool;
 use td_objects::and;
 use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::function::{FunctionDB, FunctionRegister};
+use td_objects::parse::parse_versions;
 use td_objects::types::basic::{AtTime, TriggeredOn};
 
 use td_objects::dxo::logical::{LogicalFunctionRunInputInsertDB, LogicalFunctionRunInsertDB};
@@ -627,16 +628,15 @@ async fn test_resolve_logical_new_from_ahead_of_previous_run(db: TdPool) -> Resu
     Ok(())
 }
 
-/// A `from` whose producer was Canceled still bounds the range.
 #[td_test::test(db)]
-async fn test_resolve_logical_new_from_canceled_producer(db: TdPool) -> Result<(), TdError> {
+async fn test_resolve_logical_new_from_canceled_is_not_found(db: TdPool) -> Result<(), TdError> {
     let (collection, function, table_id, _ltdvs) = seed_ftdv_timeline(&db, 2).await;
     let canceled = seed_canceled_ltdv(&db, &collection, &function, table_id).await;
-    let after = append_ltdv(&db, &collection, &function, table_id).await;
+    append_ltdv(&db, &collection, &function, table_id).await;
 
     let mut conn =
         DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-    let found = VersionResolver::builder()
+    let err = VersionResolver::builder()
         .function_id(&FunctionId::default())
         .table_id(&table_id)
         .versions(&Versions::New {
@@ -645,11 +645,12 @@ async fn test_resolve_logical_new_from_canceled_producer(db: TdPool) -> Result<(
         .triggered_on(&AtTime::now())
         .build()?
         .resolve(&mut conn)
-        .await?;
-    assert_eq!(
-        positions(&found, std::slice::from_ref(&after)),
-        vec![Some(0)]
-    );
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err.domain_err::<VersionResolverError>(),
+        VersionResolverError::FixedTableDataVersionsNotFound(_)
+    ));
     Ok(())
 }
 
@@ -717,8 +718,22 @@ fn positions(
         .collect()
 }
 
-fn expected_slots(versions: &Versions, visible: &[usize]) -> Vec<Option<usize>> {
+fn expected_slots(
+    versions: &Versions,
+    visible: &[usize],
+    ltdvs: &[LogicalTableDataVersionInsertDB],
+) -> Option<Vec<Option<usize>>> {
     let len = visible.len() as isize;
+    let fixed = |id: &LogicalTableDataVersionId| {
+        visible
+            .iter()
+            .position(|v| ltdvs[*v].id == *id)
+            .map(|pos| pos as isize)
+    };
+    let relative = |version: &Version| match version {
+        Version::Fixed(id) => fixed(id).map(|pos| Version::Head(pos - (len - 1))),
+        other => Some(other.clone()),
+    };
     let position = |version: &Version| match version {
         Version::Head(back) => len - 1 + back,
         Version::Initial(forward) => *forward,
@@ -729,13 +744,17 @@ fn expected_slots(versions: &Versions, visible: &[usize]) -> Vec<Option<usize>> 
             .ok()
             .and_then(|p| visible.get(p).copied())
     };
-    match versions {
+    Some(match versions {
         Versions::None => vec![at(len - 1)],
-        Versions::Single(version) => vec![at(position(version))],
-        Versions::List(list) => list.iter().map(|v| at(position(v))).collect(),
+        Versions::Single(version) => vec![at(position(&relative(version)?))],
+        Versions::List(list) => list
+            .iter()
+            .map(|version| relative(version).map(|version| at(position(&version))))
+            .collect::<Option<_>>()?,
         Versions::Range(from, to) => {
-            let (from_pos, to_pos) = (position(from), position(to));
-            match (from, to) {
+            let (from, to) = (relative(from)?, relative(to)?);
+            let (from_pos, to_pos) = (position(&from), position(&to));
+            match (&from, &to) {
                 (Version::Head(f), Version::Head(t))
                 | (Version::Initial(f), Version::Initial(t))
                     if f > t =>
@@ -749,16 +768,27 @@ fn expected_slots(versions: &Versions, visible: &[usize]) -> Vec<Option<usize>> 
                 _ => (from_pos.max(0)..=to_pos.min(len - 1)).map(at).collect(),
             }
         }
-        Versions::New { .. } => unreachable!(),
-    }
+        Versions::New { from } => {
+            let start = match from {
+                None => 0,
+                Some(id) => fixed(id)?,
+            };
+            (start.max(0)..len).map(at).collect()
+        }
+    })
 }
 
 #[td_test::test(db)]
 async fn test_resolve_logical_matrix(db: TdPool) -> Result<(), TdError> {
-    let (_collection, _function, table_id, ltdvs) = seed_ftdv_timeline(&db, 3).await;
+    let (collection, function, table_id, first) = seed_ftdv_timeline(&db, 1).await;
+    let canceled = seed_canceled_ltdv(&db, &collection, &function, table_id).await;
+    let mut ltdvs = first;
+    for _ in 0..2 {
+        ltdvs.push(append_ltdv(&db, &collection, &function, table_id).await);
+    }
     let mut conn =
         DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-    let specs = [
+    let mut specs: Vec<String> = [
         "",
         "HEAD",
         "HEAD^",
@@ -778,16 +808,28 @@ async fn test_resolve_logical_matrix(db: TdPool) -> Result<(), TdError> {
         "HEAD^,HEAD~2,HEAD~3",
         "INITIAL~2,INITIAL^,INITIAL~3",
         "HEAD,HEAD~2,INITIAL,INITIAL~2",
-    ];
+        "NEW",
+    ]
+    .map(String::from)
+    .into();
+    for id in [&ltdvs[1].id, &canceled.id] {
+        specs.extend([
+            format!("{id}"),
+            format!("{id}..HEAD"),
+            format!("INITIAL..{id}"),
+            format!("HEAD,{id}"),
+            format!("{id}..NEW"),
+        ]);
+    }
     let mut mismatches = Vec::new();
     for len in 1..=3 {
         let at = AtTime::from(ltdvs[len - 1].triggered_on);
         for before in [false, true] {
             let visible: Vec<usize> = (0..len - usize::from(before)).collect();
             let execution = before.then_some(&ltdvs[len - 1].execution_id);
-            for spec in specs {
-                let versions = td_objects::parse::parse_versions(spec)?;
-                let found = VersionResolver::builder()
+            for spec in &specs {
+                let versions = parse_versions(spec)?;
+                let got = match VersionResolver::builder()
                     .function_id(&FunctionId::default())
                     .table_id(&table_id)
                     .versions(&versions)
@@ -795,11 +837,21 @@ async fn test_resolve_logical_matrix(db: TdPool) -> Result<(), TdError> {
                     .before_execution(execution)
                     .build()?
                     .resolve(&mut conn)
-                    .await?;
-                let (got, want) = (
-                    positions(&found, &ltdvs),
-                    expected_slots(&versions, &visible),
-                );
+                    .await
+                {
+                    Ok(found) => Some(positions(&found, &ltdvs)),
+                    Err(err) => {
+                        assert!(
+                            matches!(
+                                err.domain_err::<VersionResolverError>(),
+                                VersionResolverError::FixedTableDataVersionsNotFound(_)
+                            ),
+                            "{spec}: {err}"
+                        );
+                        None
+                    }
+                };
+                let want = expected_slots(&versions, &visible, &ltdvs);
                 if got != want {
                     mismatches.push(format!(
                         "len {len} before {before} {spec:?}: want {want:?}, got {got:?}"

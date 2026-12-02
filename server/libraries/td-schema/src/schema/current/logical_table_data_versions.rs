@@ -329,6 +329,8 @@ impl Entity for Defs {
             // "now") but anachronistic for any historic/audit read — a version
             // produced by a since-cancelled run would be hidden retroactively.
             // Don't reuse this view for as-of-then queries without rethinking.
+            // The resolver's `NEW` cursor reads it at a previous run's instant
+            // on purpose: a version cancelled since then must not count.
             ViewDef::new(
                 LtdvActive,
                 Query::select()

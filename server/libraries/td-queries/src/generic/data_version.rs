@@ -12,7 +12,8 @@ use ta_objects::errors::SqlError;
 use ta_objects::{HasColumn, SelectDao, TimelineDao, single_row};
 use ta_objects::{SameInner, SeaValue};
 use td_database::sea_query::builder::SeaQueryExt;
-use td_objects::types::basic::LogicalTableDataVersionId;
+use td_objects::dxo::logical::ActiveLogicalTableDataVersionDB;
+use td_objects::types::basic::{LogicalTableDataVersionId, TriggeredOn};
 use td_objects::types::table_ref::{Version, Versions};
 
 /// The newest row of each of `partitions` at `on`: the `HEAD` probe of
@@ -83,7 +84,7 @@ struct WantedPartition;
 #[derive(Iden)]
 struct Head;
 
-/// Resolves [`Versions`] selectors against a [`TimelineDao`]'s timeline in
+/// Resolves [`Versions`] selectors against a [`LiveTimeline`] in
 /// `partition` at `on` through top-k scans and key probes on the
 /// `(partition, version_order, pk)` index: `HEAD~k` touches `k + 1` entries,
 /// never the whole timeline.
@@ -404,28 +405,31 @@ where
     }
 }
 
-/// Lower bounds on `(version_order, pk)` for [`DataVersion::fetch_since`]:
-/// rows strictly after `after` and at or after `from`.
-pub struct Since<'a, O, K> {
-    pub after: Option<(&'a O, &'a K)>,
-    pub from: Option<(&'a O, &'a K)>,
+/// A timeline [`Versions`] selectors may read: the rows of runs that took no
+/// effect are not in it.
+pub trait LiveTimeline: SelectDao + TimelineDao {
+    fn timeline_key(&self) -> (&Self::VersionOrder, &Self::Pk);
 }
 
-impl<O, K> Since<'_, O, K> {
-    pub const ALL: Self = Since {
-        after: None,
-        from: None,
-    };
+impl LiveTimeline for ActiveLogicalTableDataVersionDB {
+    fn timeline_key(&self) -> (&TriggeredOn, &LogicalTableDataVersionId) {
+        (&self.triggered_on, &self.id)
+    }
 }
 
-fn since_select<D>(
-    timeline: &Condition,
-    since: Since<'_, D::VersionOrder, D::Pk>,
-) -> SelectStatement
+/// Lower bounds for [`DataVersion::fetch_since`]: rows strictly after `after`
+/// and at or after `from`.
+pub struct Since<'a, D> {
+    pub after: Option<&'a D>,
+    pub from: Option<&'a D>,
+}
+
+fn since_select<D>(timeline: &Condition, since: Since<'_, D>) -> SelectStatement
 where
-    D: SelectDao + TimelineDao,
+    D: LiveTimeline,
 {
-    let key = |(order, pk): (&D::VersionOrder, &D::Pk)| {
+    let key = |row: &D| {
+        let (order, pk) = row.timeline_key();
         Expr::tuple([order.as_sea_expr(), pk.as_sea_expr()])
     };
     let mut cond = timeline.clone();
@@ -496,7 +500,7 @@ impl<E, V, P, X> DataVersion<'_, E, V, P, X> {
     pub async fn fetch_one<D>(self, versions: &Versions) -> Result<D, SqlError>
     where
         E: Serves<D>,
-        D: SelectDao + TimelineDao<Partition = P> + HasColumn<LogicalTableDataVersionId>,
+        D: LiveTimeline + TimelineDao<Partition = P> + HasColumn<LogicalTableDataVersionId>,
         V: SameInner<D::VersionOrder>,
         X: Exclusion<D>,
     {
@@ -508,7 +512,7 @@ impl<E, V, P, X> DataVersion<'_, E, V, P, X> {
     pub async fn fetch_optional<D>(self, versions: &Versions) -> Result<Option<D>, SqlError>
     where
         E: Serves<D>,
-        D: SelectDao + TimelineDao<Partition = P> + HasColumn<LogicalTableDataVersionId>,
+        D: LiveTimeline + TimelineDao<Partition = P> + HasColumn<LogicalTableDataVersionId>,
         V: SameInner<D::VersionOrder>,
         X: Exclusion<D>,
     {
@@ -528,7 +532,7 @@ impl<E, V, P, X> DataVersion<'_, E, V, P, X> {
     pub async fn fetch_all<D>(self, versions: &Versions) -> Result<Vec<D>, SqlError>
     where
         E: Serves<D>,
-        D: SelectDao + TimelineDao<Partition = P> + HasColumn<LogicalTableDataVersionId>,
+        D: LiveTimeline + TimelineDao<Partition = P> + HasColumn<LogicalTableDataVersionId>,
         V: SameInner<D::VersionOrder>,
         X: Exclusion<D>,
     {
@@ -544,13 +548,10 @@ impl<E, V, P, X> DataVersion<'_, E, V, P, X> {
     }
 
     /// The rows in the timeline within `since`, oldest first.
-    pub async fn fetch_since<D>(
-        self,
-        since: Since<'_, D::VersionOrder, D::Pk>,
-    ) -> Result<Vec<D>, SqlError>
+    pub async fn fetch_since<D>(self, since: Since<'_, D>) -> Result<Vec<D>, SqlError>
     where
         E: Serves<D>,
-        D: SelectDao + TimelineDao<Partition = P>,
+        D: LiveTimeline + TimelineDao<Partition = P>,
         V: SameInner<D::VersionOrder>,
         X: Exclusion<D>,
     {
@@ -568,7 +569,7 @@ impl<E, V, P, X> DataVersion<'_, E, V, P, X> {
     pub async fn fetch_relative_offset<D>(self, version: &Version) -> Result<Option<i64>, SqlError>
     where
         E: Serves<D>,
-        D: SelectDao + TimelineDao<Partition = P> + HasColumn<LogicalTableDataVersionId>,
+        D: LiveTimeline + TimelineDao<Partition = P> + HasColumn<LogicalTableDataVersionId>,
         V: SameInner<D::VersionOrder>,
         X: Exclusion<D>,
     {
@@ -612,7 +613,7 @@ impl<E, V, P, X> Heads<'_, E, V, P, X> {
     pub async fn fetch_all<D>(self) -> Result<Vec<D>, SqlError>
     where
         E: Serves<D>,
-        D: SelectDao + TimelineDao<Partition = P>,
+        D: LiveTimeline + TimelineDao<Partition = P>,
         V: SameInner<D::VersionOrder>,
         X: Exclusion<D>,
     {
@@ -675,6 +676,12 @@ mod tests {
         status: TestStatus,
         #[dao(timeline(version_by))]
         defined_on: Scd2ValidFrom,
+    }
+
+    impl LiveTimeline for TestDvDao {
+        fn timeline_key(&self) -> (&Scd2ValidFrom, &LogicalTableDataVersionId) {
+            (&self.defined_on, &self.id)
+        }
     }
 
     static P0: LazyLock<TestPartition> = LazyLock::new(|| TestPartition::try_from("p0").unwrap());
@@ -1087,7 +1094,10 @@ mod tests {
         let all: Vec<TestDvDao> = db
             .timeline()
             .at(ON.deref(), P0.deref())
-            .fetch_since(Since::ALL)
+            .fetch_since(Since {
+                after: None,
+                from: None,
+            })
             .await?;
         assert_eq!(
             all.iter().map(|r| &r.id).collect::<Vec<_>>(),
@@ -1098,7 +1108,7 @@ mod tests {
             .timeline()
             .at(ON.deref(), P0.deref())
             .fetch_since(Since {
-                after: Some((&all[0].defined_on, &all[0].id)),
+                after: Some(&all[0]),
                 from: None,
             })
             .await?;
@@ -1111,15 +1121,15 @@ mod tests {
             .timeline()
             .at(ON.deref(), P0.deref())
             .fetch_since(Since {
-                after: Some((&all[2].defined_on, &all[2].id)),
+                after: Some(&all[2]),
                 from: None,
             })
             .await?;
         assert!(after_last.is_empty());
 
         let since = |after: Option<usize>, from: Option<usize>| Since {
-            after: after.map(|i| (&all[i].defined_on, &all[i].id)),
-            from: from.map(|i| (&all[i].defined_on, &all[i].id)),
+            after: after.map(|i| &all[i]),
+            from: from.map(|i| &all[i]),
         };
         for (after, from, expected) in [
             (None, Some(1), vec![DV_2.deref(), DV_3.deref()]),
@@ -1305,16 +1315,28 @@ mod tests {
 
         #[test]
         fn test_since_select_sql() {
-            let all = since_select::<TestDvDao>(&p0(), Since::ALL).to_string(PostgresQueryBuilder);
+            let all = since_select::<TestDvDao>(
+                &p0(),
+                Since {
+                    after: None,
+                    from: None,
+                },
+            )
+            .to_string(PostgresQueryBuilder);
             assert_eq!(
                 all,
                 r#"SELECT "id", "partition_id", "status", "defined_on" FROM "test_dv_table" WHERE "partition_id" = 'p0' AND "defined_on" <= '2026-01-01 00:00:10.000000 +00:00' ORDER BY "defined_on" ASC, "id" ASC"#
             );
-            let after_on = Scd2ValidFrom::asserted(**ON_T2);
+            let row = TestDvDao {
+                id: DV_1.clone(),
+                partition_id: P0.clone(),
+                status: TestStatus::Active,
+                defined_on: Scd2ValidFrom::asserted(**ON_T2),
+            };
             let after = since_select::<TestDvDao>(
                 &p0(),
                 Since {
-                    after: Some((&after_on, DV_1.deref())),
+                    after: Some(&row),
                     from: None,
                 },
             )
@@ -1327,7 +1349,7 @@ mod tests {
                 &p0(),
                 Since {
                     after: None,
-                    from: Some((&after_on, DV_1.deref())),
+                    from: Some(&row),
                 },
             )
             .to_string(PostgresQueryBuilder);

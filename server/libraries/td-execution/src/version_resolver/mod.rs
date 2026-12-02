@@ -12,7 +12,7 @@
 //! |-----------------------|-----------------------------------------------------------------------------|
 //! | `None`                | latest LTDV at `triggered_on` in the timeline                               |
 //! | `Single(Head(0))`     | identical to `None`                                                         |
-//! | `Single(Head(-k))`    | (k+1)-th most recent LTDV in the committed timeline                         |
+//! | `Single(Head(-k))`    | (k+1)-th most recent LTDV                                                   |
 //! | `Single(Initial(k))`  | (k+1)-th oldest LTDV                                                        |
 //! | `Single(Fixed(id))`   | the LTDV identity row for `id` (active view)                                |
 //! | `Range` / `List`      | composed from the single-version cases                                      |
@@ -24,24 +24,25 @@
 //! The planner pins the latest LTDV whatever its producer's status; the
 //! dispatcher's readiness and initial-status queries judge what that status
 //! means. A Canceled/Yanked *producer* produced no data, so its LTDV
-//! disappears: all reads go through `logical_table_data_versions__active`, so
-//! `Head(0)` falls back to the previous live version and a `Fixed` pin to
-//! such an LTDV resolves to `FixedTableDataVersionsNotFound`. The `from` of
-//! a `New` is only a position in the timeline, so it is looked up whatever its
-//! producer's status: a Canceled/Yanked one bounds the range all the same.
+//! disappears from every read: all go through one timeline over
+//! `logical_table_data_versions__active`, at `triggered_on` and without the
+//! plan's own unpinned write. `Head(0)` falls back to the previous live
+//! version, `Initial(k)` counts live versions only, and a `Fixed` id of such
+//! an LTDV, pinned or starting a `New`, resolves to
+//! `FixedTableDataVersionsNotFound`.
 
 use td_database::access::{AccessMode, SeesProjectRows};
 
 use derive_builder::Builder;
 use itertools::Itertools;
 use std::collections::HashMap;
+use std::slice;
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::DisplayVec;
 use td_error::{TdError, td_error};
 use td_objects::and;
 use td_objects::dxo::logical::{
     ActiveLogicalTableDataVersionDB, LogicalFunctionRunDB, LogicalFunctionRunInputDB,
-    LogicalTableDataVersionDB,
 };
 use td_objects::types::basic::{
     AtTime, ExecutionId, FunctionId, LogicalTableDataVersionId, TableId,
@@ -142,31 +143,32 @@ impl<'a> VersionResolver<'a> {
         conn: &mut DomainConnection<Apiserver, S, M>,
         ltdv_id: &LogicalTableDataVersionId,
     ) -> Result<ActiveLogicalTableDataVersionDB, TdError> {
-        let ltdv = conn
-            .timeline()
-            .fetch_optional::<ActiveLogicalTableDataVersionDB>(ltdv_id)
+        let ltdv = self
+            .fetch_fixed(conn, slice::from_ref(ltdv_id))
             .await?
-            .filter(|ltdv| ltdv.table_id == *self.table_id)
+            .remove(ltdv_id)
             .ok_or_else(|| {
                 VersionResolverError::FixedTableDataVersionsNotFound(vec![ltdv_id.clone()].into())
             })?;
         Ok(ltdv)
     }
 
-    async fn fetch_new_from<S: SeesProjectRows, M: AccessMode>(
+    async fn fetch_fixed<S: SeesProjectRows, M: AccessMode>(
         &self,
         conn: &mut DomainConnection<Apiserver, S, M>,
-        ltdv_id: &LogicalTableDataVersionId,
-    ) -> Result<LogicalTableDataVersionDB, TdError> {
-        let ltdv = conn
-            .timeline()
-            .fetch_optional::<LogicalTableDataVersionDB>(ltdv_id)
+        ids: &[LogicalTableDataVersionId],
+    ) -> Result<HashMap<LogicalTableDataVersionId, ActiveLogicalTableDataVersionDB>, TdError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let versions = Versions::List(ids.iter().cloned().map(Version::Fixed).collect());
+        Ok(self
+            .timeline(conn)
+            .fetch_all::<ActiveLogicalTableDataVersionDB>(&versions)
             .await?
-            .filter(|ltdv| ltdv.table_id == *self.table_id)
-            .ok_or_else(|| {
-                VersionResolverError::FixedTableDataVersionsNotFound(vec![ltdv_id.clone()].into())
-            })?;
-        Ok(ltdv)
+            .into_iter()
+            .map(|ltdv| (ltdv.id.clone(), ltdv))
+            .collect())
     }
 
     /// Resolve a Fixed LTDV id to its `Head(-offset)` position in the
@@ -209,15 +211,7 @@ impl<'a> VersionResolver<'a> {
         if !fixed.is_empty() {
             let ids: Vec<LogicalTableDataVersionId> =
                 fixed.iter().map(|(_, id)| (*id).clone()).collect();
-            let by_id: HashMap<_, _> = conn
-                .timeline()
-                .chunked()
-                .fetch_all::<ActiveLogicalTableDataVersionDB>(&ids, ())
-                .await?
-                .into_iter()
-                .filter(|f| f.table_id == *self.table_id)
-                .map(|f| (f.id.clone(), f))
-                .collect();
+            let by_id = self.fetch_fixed(conn, &ids).await?;
             let mut not_found = Vec::new();
             for (index, id) in fixed {
                 match by_id.get(id) {
@@ -346,7 +340,7 @@ impl<'a> VersionResolver<'a> {
         from: Option<&LogicalTableDataVersionId>,
     ) -> Result<Vec<Option<ActiveLogicalTableDataVersionDB>>, TdError> {
         let from = match from {
-            Some(id) => Some(self.fetch_new_from(conn, id).await?),
+            Some(id) => Some(self.fetch_ftdv_for_fixed(conn, id).await?),
             None => None,
         };
 
@@ -368,10 +362,8 @@ impl<'a> VersionResolver<'a> {
         };
 
         let since = Since {
-            after: last_logical
-                .as_ref()
-                .map(|boundary| (&boundary.triggered_on, &boundary.id)),
-            from: from.as_ref().map(|from| (&from.triggered_on, &from.id)),
+            after: last_logical.as_ref(),
+            from: from.as_ref(),
         };
         Ok(self
             .timeline(conn)

@@ -293,7 +293,10 @@ impl Flow {
             .scoped(self.project)
             .timeline()
             .at(&AtTime::now(), &table_id)
-            .fetch_since(Since::ALL)
+            .fetch_since(Since {
+                after: None,
+                from: None,
+            })
             .await?;
         let version = versions
             .into_iter()

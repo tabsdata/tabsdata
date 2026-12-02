@@ -25,7 +25,7 @@ pub use daos::workers::{WorkerCommand, Workers};
 
 pub use executor::{Inserts, QueryExecutor, Serves, Writes, WritesTo};
 pub use generic::chunked::Chunked;
-pub use generic::data_version::{DataVersion, Exclusion, Heads, Since, Without};
+pub use generic::data_version::{DataVersion, Exclusion, Heads, LiveTimeline, Since, Without};
 pub use generic::for_update::ForUpdate;
 pub use generic::grain::{
     AllVersions, Current, Grain, LastVersion, OneRow, Until, Unversioned, VisibleAt,
