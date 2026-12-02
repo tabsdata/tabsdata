@@ -43,6 +43,7 @@ def test_an_empty_frame_gets_an_empty_identifier_column():
 
 ENGINES = ["in-memory", "streaming"]
 VERSION = "$td.ver.version"
+ROW = "$td.row"
 FILE = "@td.file"
 
 
@@ -246,10 +247,12 @@ def _carried() -> TableFrame:
     return _versioned(data, 0, "V1", META).filter(col("k") > 0)
 
 
+def _internal(frame: pl.DataFrame) -> list[str]:
+    return [name for name in frame.columns if name.startswith("$td.") and name != ID]
+
+
 def _by_key(frame: pl.DataFrame) -> dict:
-    internal = [
-        name for name in frame.columns if name.startswith("$td.") and name != ID
-    ]
+    internal = _internal(frame)
     return {
         row["k"]: [row[name] for name in internal]
         for row in frame.iter_rows(named=True)
@@ -277,8 +280,9 @@ def test_a_drop_by_pattern_keeps_the_internal_columns(engine, pattern):
     frame = _carried()
     before = _collect(frame, engine)
     after = _collect(frame.drop(pattern), engine)
-    assert after["$td.row"].to_list() == before["$td.row"].to_list()
-    assert after[VERSION].to_list() == before[VERSION].to_list()
+    assert _internal(after) == _internal(before)
+    for name in _internal(before):
+        assert after[name].to_list() == before[name].to_list(), name
     assert FILE not in after.columns
 
 
@@ -321,11 +325,15 @@ def test_unique_without_user_columns_keeps_one_row(engine, height, keep, expecte
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_unique_without_user_columns_keeps_the_kept_row_whole(engine):
+    from test_tabsdatak.tableframe.support.columns import registry
+
     frame = _versioned({"v": [1, 2, 3]}, 0, "V1", {"file": "a.csv"})
     first = _collect(frame.drop("v").unique(keep="first"), engine)
     last = _collect(frame.drop("v").unique(keep="last"), engine)
-    assert first["$td.row"].to_list() == [0]
-    assert last["$td.row"].to_list() == [2]
+    assert first.height == last.height == 1
+    if ROW in registry().metadata():
+        assert first[ROW].to_list() == [0]
+        assert last[ROW].to_list() == [2]
     assert first[FILE].to_list() == ["a.csv"]
 
 

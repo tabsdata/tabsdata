@@ -554,8 +554,13 @@ def test_derived_frames_keep_the_meta_and_internal_columns(operation):
     source = frame._lf.collect()
     result = derived._lf.collect()
     assert result["@td.file"].to_list() == ["a.csv"] * result.height
-    rows = dict(zip(source["order_id"], source["$td.row"]))
-    assert result["$td.row"].to_list() == [rows[o] for o in result["order_id"]]
+    internal = [
+        name for name in source.columns if name.startswith("$td.") and name != "$td.id"
+    ]
+    assert internal
+    for name in internal:
+        rows = dict(zip(source["order_id"], source[name].to_list()))
+        assert result[name].to_list() == [rows[o] for o in result["order_id"]], name
 
 
 def test_classifiers_all_read_the_table_as_it_was_before_the_action():
