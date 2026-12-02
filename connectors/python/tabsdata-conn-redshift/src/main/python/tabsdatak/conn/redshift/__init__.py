@@ -365,8 +365,9 @@ class RedshiftDestConn(Conn):
             `botocore.<name>` a keyword of the client's
             `botocore.config.Config` (`retries`, `connect_timeout`,
             `read_timeout`, `max_pool_connections`, `proxies`, ...). A key
-            with any other prefix, or one the connector sets from the fields
-            above, is refused.
+            with any other prefix, or one the connector sets itself (from
+            the fields above, and `redshift_connector.max_prepared_statements`),
+            is refused.
 
     Examples:
         A provisioned cluster, named with its identifier and the database

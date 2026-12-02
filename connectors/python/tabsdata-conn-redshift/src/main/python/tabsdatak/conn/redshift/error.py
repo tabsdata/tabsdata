@@ -98,7 +98,7 @@ class RedshiftErrorCode(ErrorCode):
     REDSHIFT_14 = ErrorDef(
         RedshiftValidateException,
         "RedshiftDestConn.conn_cfg key {key!r} cannot be set: the connector"
-        " sets it from the connection's own fields",
+        " sets it itself",
     )
 
     # --- RedshiftDest.validate() -------------------------------------

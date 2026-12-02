@@ -158,13 +158,14 @@ class RedshiftStore:
 
         domain = self._domain
         parameters: dict[str, Any] = dict(
-            iam=True,
             host=domain.host,
             port=int(domain.port),
             database=domain.database,
+            iam=True,
             access_key_id=domain.access_key,
             secret_access_key=domain.secret_key,
             region=domain.region,
+            max_prepared_statements=0,
         )
         if isinstance(domain, RedshiftProvisionedDomain):
             parameters.update(

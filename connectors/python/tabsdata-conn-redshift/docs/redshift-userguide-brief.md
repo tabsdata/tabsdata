@@ -533,8 +533,10 @@ conn_cfg:
 ```
 
 A key with any other prefix is refused at registration. So is a key for a
-value the connector sets from the connection's own fields (host, port,
-database, the access key, region, `cluster_identifier`, `db_user`).
+value the connector sets itself: the connection's own fields (host, port,
+database, the access key, region, `cluster_identifier`, `db_user`), and
+`redshift_connector.max_prepared_statements`, which is always 0 because the
+driver's statement cache can make a write hang after a DDL statement.
 
 ## Errors worth mentioning
 

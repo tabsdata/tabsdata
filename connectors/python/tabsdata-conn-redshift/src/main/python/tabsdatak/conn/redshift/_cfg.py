@@ -19,7 +19,7 @@ BOTOCORE_PREFIX = "botocore."
 
 CONN_CFG_PREFIXES = (REDSHIFT_CONNECTOR_PREFIX, BOTO3_PREFIX, BOTOCORE_PREFIX)
 
-# What the connector sets from the connection's own fields, per prefix.
+# What the connector sets itself, per prefix.
 RESERVED = {
     REDSHIFT_CONNECTOR_PREFIX: frozenset({
         "host",
@@ -30,9 +30,10 @@ RESERVED = {
         "iam",
         "access_key_id",
         "secret_access_key",
+        "region",
+        "max_prepared_statements",
         "cluster_identifier",
         "db_user",
-        "region",
     }),
     BOTO3_PREFIX: frozenset({
         "service_name",

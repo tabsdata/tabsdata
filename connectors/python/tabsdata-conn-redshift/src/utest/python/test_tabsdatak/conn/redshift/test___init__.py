@@ -103,6 +103,7 @@ def test_a_conn_cfg_key_names_a_library(key):
         "redshift_connector.host",
         "redshift_connector.password",
         "redshift_connector.iam",
+        "redshift_connector.max_prepared_statements",
         "boto3.aws_secret_access_key",
         "boto3.region_name",
         "botocore.region_name",

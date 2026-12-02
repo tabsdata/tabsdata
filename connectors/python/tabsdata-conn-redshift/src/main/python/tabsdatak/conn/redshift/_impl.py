@@ -93,16 +93,21 @@ def connection_parameters(conn: RedshiftDestConn) -> dict[str, Any]:
     takes neither, and is not given them.
     """
     parameters = _cfg.forwarded(conn.conn_cfg, _cfg.REDSHIFT_CONNECTOR_PREFIX)
-    # Without ``iam`` the driver ignores the access key and attempts a
-    # password login it has no password for.
     parameters.update(
         host=conn._host(),
         port=conn._port(),
         database=conn._database(),
+        # Without ``iam`` the driver ignores the access key and attempts a
+        # password login it has no password for.
         iam=True,
         access_key_id=_convert(conn.credentials.access_key_id, str),
         secret_access_key=_convert(conn.credentials.secret_access_key, str),
         region=conn.staging._region(),
+        # With its statement cache, the driver renames statements from 1
+        # again after each DDL in a session, and a statement it then sends
+        # can bind to another one of the same name and hang; a write's
+        # session is short, so it runs uncached.
+        max_prepared_statements=0,
     )
     provisioned = {
         "cluster_identifier": conn._cluster_identifier(),

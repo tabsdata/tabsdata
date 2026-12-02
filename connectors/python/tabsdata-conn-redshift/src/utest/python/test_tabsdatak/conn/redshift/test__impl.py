@@ -105,6 +105,7 @@ def test_a_provisioned_cluster_is_named_with_its_identifier_and_user():
         "access_key_id": "key",
         "secret_access_key": "secret",
         "region": "us-east-1",
+        "max_prepared_statements": 0,
         "cluster_identifier": "wh",
         "db_user": "loader",
     }
