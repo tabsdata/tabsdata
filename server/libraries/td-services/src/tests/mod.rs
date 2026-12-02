@@ -29,6 +29,7 @@ mod lock_instants;
 mod lost_cascade;
 mod lost_updates;
 mod memberships;
+mod new_batch;
 mod new_before_write;
 mod new_from;
 mod plan_replay;

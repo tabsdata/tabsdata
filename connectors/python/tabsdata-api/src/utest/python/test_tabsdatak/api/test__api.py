@@ -1092,6 +1092,11 @@ def test_parse_versions():
 
     assert _api.VERSIONS_REGEX.search("NEW")
     assert _api.VERSIONS_REGEX.search(f"{FIXED_ID}..NEW")
+    assert _api.VERSIONS_REGEX.search("NEW:5")
+    assert _api.VERSIONS_REGEX.search(f"{FIXED_ID}..NEW:2")
+    assert _api.VERSIONS_REGEX.search("INITIAL..NEW")
+    assert _api.VERSIONS_REGEX.search("INITIAL^^..NEW")
+    assert _api.VERSIONS_REGEX.search("INITIAL~3..NEW:1")
 
     for versions in [
         "HEAD~a",
@@ -1099,10 +1104,17 @@ def test_parse_versions():
         "NEWS",
         "NEW..HEAD",
         "HEAD..NEW",
-        "INITIAL..NEW",
+        "HEAD~2..NEW",
         "NEW,HEAD",
         f"NEW..{FIXED_ID}",
         f"{FIXED_ID}.NEW",
+        f"{FIXED_ID}~2..NEW",
+        "NEW:0",
+        "NEW:",
+        "NEW:01",
+        "NEW:12345678",
+        "NEW:2:3",
+        "HEAD:2",
         "HEADxxHEAD",
     ]:
         assert not _api.VERSIONS_REGEX.search(versions), versions
@@ -1166,6 +1178,8 @@ def test_parse_valid_versioned_table_refs():
         f"collection/table@{FIXED_ID}",
         f"collection/table@{FIXED_ID}..HEAD",
         f"collection/table@{FIXED_ID}..NEW",
+        "collection/table@NEW:3",
+        "collection/table@INITIAL~2..NEW:3",
     ]
     for value in valid_tables:
         assert _api.COLL_TABLE_VERSIONS_NAME_VALIDATION.validate(value) == value
@@ -1174,7 +1188,9 @@ def test_parse_valid_versioned_table_refs():
 def test_reads_several_versions():
     for reference in [
         "table@NEW",
+        "table@NEW:1",
         f"table@{FIXED_ID}..NEW",
+        "table@INITIAL~2..NEW:3",
         "table@HEAD^..HEAD",
         "table@HEAD^,HEAD",
     ]:

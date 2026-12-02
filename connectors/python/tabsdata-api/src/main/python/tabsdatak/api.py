@@ -686,8 +686,12 @@ def transformer(
             `v..v` range, a comma-separated list, or `NEW`). A range, a
             list or `NEW` hands over one `TableFrame` per version, so its
             parameter must be a `TableFramesSpec`. `NEW` is every version
-            committed since the function's previous run, oldest first, and
-            every version the table has on the function's first run. Each
+            the function has not read yet, oldest first, and every version
+            the table has on the function's first run; `NEW:<n>` is the
+            oldest `<n>` of them, the rest waiting for the next run, and
+            `<id>..NEW` or `INITIAL~<k>..NEW` leaves out the versions older
+            than `<id>` or the table's first `<k>` (either takes `:<n>`
+            too). Each
             version is delivered to one run: a recovered run keeps its
             versions, and a cancelled run's versions go to the next run.
             `HEAD` is resolved when the execution plan starts; see

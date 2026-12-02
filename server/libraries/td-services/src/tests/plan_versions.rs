@@ -168,7 +168,10 @@ async fn test_new_versions_resolve_per_reading_function(db: TdPool) -> Result<()
     let table_idx = graph.add_node(table_node);
     let reads_new = || {
         GraphEdge::dependency(
-            Versions::New { from: None },
+            Versions::New {
+                from: None,
+                batch: None,
+            },
             GraphDependency {
                 dep_pos: DependencyPos::try_from(0).unwrap(),
                 self_dependency: SelfDependency::FALSE,
@@ -194,7 +197,10 @@ async fn test_new_versions_resolve_per_reading_function(db: TdPool) -> Result<()
         let own: Vec<_> = VersionResolver::builder()
             .function_id(&function.function_id)
             .table_id(&table_id)
-            .versions(&Versions::New { from: None })
+            .versions(&Versions::New {
+                from: None,
+                batch: None,
+            })
             .triggered_on(&AtTime::from(execution.triggered_on))
             .build()?
             .resolve(&mut *conn)

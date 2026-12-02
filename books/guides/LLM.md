@@ -284,11 +284,13 @@ Specifically:
   - For `@stream_publisher`, each is always `list[TableFrame]`: a
     stream source hands over the files of one batch per slot.
   - For `@transformer` / `@subscriber`, an input that can hand over
-    several versions of its table -- `@NEW` (every version since the
-    function's previous run, or since its creation before its first
-    run), `@<id>..NEW` (the same, without the versions older than
-    `<id>`, a version id of `tdk table versions`), a `v..v` range or a
-    `v,v` list -- must
+    several versions of its table -- `@NEW` (every version the function
+    has not read yet, which before its first run is every version),
+    `@NEW:<n>` (the oldest `<n>` of them; the rest wait for the
+    function's next run), `@<id>..NEW` or `@INITIAL~<k>..NEW` (the same,
+    leaving out the versions older than `<id>`, a version id of
+    `tdk table versions`, or the table's first `<k>` versions; either
+    takes `:<n>` too), a `v..v` range or a `v,v` list -- must
     be `list[TableFrame]` (`TableFramesSpec`), one element per
     version; registration refuses a single slot for it. Any other
     input may be either `TableFrame` or `list[TableFrame]`.

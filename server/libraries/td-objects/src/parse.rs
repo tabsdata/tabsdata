@@ -3,9 +3,10 @@
 //
 
 use crate::types::basic::LogicalTableDataVersionId;
-use crate::types::table_ref::{TableRef, Version, VersionedTableRef, Versions};
+use crate::types::table_ref::{NewFrom, TableRef, Version, VersionedTableRef, Versions};
 use constcat::concat;
 use regex::Regex;
+use std::num::NonZeroU32;
 use std::sync::LazyLock;
 use td_common::logic_id::IdL;
 use td_error::{TdError, td_error};
@@ -165,7 +166,11 @@ const UNNAMED_VERSION_PATTERN: &str = concat!(
     LOGICAL_ID_PATTERN,
     ")"
 );
-const NEW_VERSION_PATTERN: &str = concat!("((?<new_from>", LOGICAL_ID_PATTERN, ")\\.\\.)?NEW");
+const NEW_VERSION_PATTERN: &str = concat!(
+    "((?<new_from>",
+    LOGICAL_ID_PATTERN,
+    "|INITIAL\\^{0,10}|INITIAL~[0-9]{1,7})\\.\\.)?NEW(:(?<new_batch>[1-9][0-9]{0,6}))?"
+);
 const VERSIONS_PATTERN: &str = concat!(
     "^((?<new>",
     NEW_VERSION_PATTERN,
@@ -201,11 +206,26 @@ pub fn parse_versions(s: impl Into<String>) -> Result<Versions, TdError> {
     })?;
 
     if captures.name("new").is_some() {
-        let from = captures
-            .name("new_from")
-            .map(|id| IdL::parse(id.as_str()).map(LogicalTableDataVersionId::from))
+        let from = match captures.name("new_from") {
+            None => None,
+            Some(from) => match parse_version(from.as_str())? {
+                Version::Fixed(id) => Some(NewFrom::Fixed(id)),
+                Version::Initial(forward) => Some(NewFrom::Initial(forward)),
+                Version::Head(_) => Err(ParserError::CouldNotParse(
+                    s.clone(),
+                    "a NEW start being a fixed version or INITIAL".to_string(),
+                ))?,
+            },
+        };
+        let batch = captures
+            .name("new_batch")
+            .map(|batch| {
+                batch.as_str().parse::<NonZeroU32>().map_err(|_| {
+                    ParserError::CouldNotParse(s.clone(), "a NEW batch size".to_string())
+                })
+            })
             .transpose()?;
-        Ok(Versions::New { from })
+        Ok(Versions::New { from, batch })
     } else if let Some(version) = captures.name("single") {
         Ok(Versions::Single(parse_version(version.as_str())?))
     } else if let Some(list) = captures.name("list") {
@@ -529,14 +549,53 @@ mod tests {
 
     #[test]
     fn test_parse_new_versions() {
-        let versions = parse_versions("NEW").unwrap();
-        assert_eq!(versions, Versions::New { from: None });
-        assert_eq!(versions.to_string(), "NEW");
-
-        let versions = parse_versions(format!("{DV}..NEW")).unwrap();
-        assert_eq!(versions, Versions::New { from: Some(dv()) });
-        assert_eq!(versions.to_string(), format!("{}..NEW", dv()));
-        assert_eq!(parse_versions(versions.to_string()).unwrap(), versions);
+        let batch = |n| Some(NonZeroU32::new(n).unwrap());
+        for (text, from, batch, display) in [
+            ("NEW".to_string(), None, None, "NEW".to_string()),
+            ("NEW:5".to_string(), None, batch(5), "NEW:5".to_string()),
+            (
+                format!("{DV}..NEW"),
+                Some(NewFrom::Fixed(dv())),
+                None,
+                format!("{}..NEW", dv()),
+            ),
+            (
+                format!("{DV}..NEW:2"),
+                Some(NewFrom::Fixed(dv())),
+                batch(2),
+                format!("{}..NEW:2", dv()),
+            ),
+            (
+                "INITIAL..NEW".to_string(),
+                Some(NewFrom::Initial(0)),
+                None,
+                "INITIAL..NEW".to_string(),
+            ),
+            (
+                "INITIAL^^..NEW".to_string(),
+                Some(NewFrom::Initial(2)),
+                None,
+                "INITIAL~2..NEW".to_string(),
+            ),
+            (
+                "INITIAL~3..NEW:1".to_string(),
+                Some(NewFrom::Initial(3)),
+                batch(1),
+                "INITIAL~3..NEW:1".to_string(),
+            ),
+            (
+                "NEW:9999999".to_string(),
+                None,
+                batch(9999999),
+                "NEW:9999999".to_string(),
+            ),
+        ] {
+            let versions = parse_versions(&text).unwrap();
+            assert_eq!(versions, Versions::New { from, batch }, "{text}");
+            assert_eq!(versions.to_string(), display);
+            assert_eq!(parse_versions(versions.to_string()).unwrap(), versions);
+            assert!(versions.is_multiple());
+        }
     }
 
     #[test]
@@ -547,8 +606,22 @@ mod tests {
             "NEW..HEAD".to_string(),
             "HEAD..NEW".to_string(),
             "HEAD~2..NEW".to_string(),
-            "INITIAL..NEW".to_string(),
+            "HEAD^..NEW".to_string(),
             "NEW,HEAD".to_string(),
+            "NEW:0".to_string(),
+            "NEW:".to_string(),
+            "NEW:01".to_string(),
+            "NEW:-1".to_string(),
+            "NEW:12345678".to_string(),
+            "NEW:2:3".to_string(),
+            "NEW:2..HEAD".to_string(),
+            "HEAD:2".to_string(),
+            "INITIAL~2:2".to_string(),
+            "INITIAL~..NEW".to_string(),
+            "NEW..NEW".to_string(),
+            format!("{DV}~2..NEW"),
+            format!("{DV}^..NEW"),
+            format!("{DV}..INITIAL..NEW"),
             format!("NEW..{DV}"),
             format!("{DV}..NEW..HEAD"),
             format!("{DV}.NEW"),
@@ -590,6 +663,8 @@ mod tests {
             "collection/table@INITIAL^^^^,HEAD^,INITIAL",
             "collection/table@INITIAL^^..HEAD",
             "collection/table@NEW",
+            "collection/table@NEW:3",
+            "collection/table@INITIAL~2..NEW:3",
             valid_table_with_id.as_str(),
         ];
         valid_tables.into_iter().for_each(|table| {

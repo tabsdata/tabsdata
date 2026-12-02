@@ -7,6 +7,7 @@ use crate::types::basic::{CollectionName, LogicalTableDataVersionId};
 use derive_new::new;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
+use std::num::NonZeroU32;
 use ta_objects::ComposedString;
 use td_error::TdError;
 
@@ -56,11 +57,30 @@ pub enum Versions {
     List(Vec<Version>),
     /// A range of versions. Always older to newer.
     Range(Version, Version),
-    /// Range of all versions available since last execution, from the
-    /// `from` version on when given.
+    /// The versions the function has not consumed yet, oldest first: from
+    /// the `from` version on when given, and at most `batch` of them.
     New {
-        from: Option<LogicalTableDataVersionId>,
+        from: Option<NewFrom>,
+        batch: Option<NonZeroU32>,
     },
+}
+
+/// Where a [`Versions::New`] read starts. Only starts that new versions never
+/// move are allowed, so a run never skips a version the previous run left
+/// unread.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum NewFrom {
+    Fixed(LogicalTableDataVersionId),
+    Initial(isize),
+}
+
+impl Display for NewFrom {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NewFrom::Fixed(id) => write!(f, "{id}"),
+            NewFrom::Initial(forward) => write!(f, "{}", Version::Initial(*forward)),
+        }
+    }
 }
 
 impl Versions {
@@ -96,8 +116,16 @@ impl Display for Versions {
                 write!(f, "{versions}")
             }
             Versions::Range(from, to) => write!(f, "{from}..{to}"),
-            Versions::New { from: None } => write!(f, "NEW"),
-            Versions::New { from: Some(id) } => write!(f, "{id}..NEW"),
+            Versions::New { from, batch } => {
+                if let Some(from) = from {
+                    write!(f, "{from}..")?;
+                }
+                write!(f, "NEW")?;
+                if let Some(batch) = batch {
+                    write!(f, ":{batch}")?;
+                }
+                Ok(())
+            }
         }
     }
 }

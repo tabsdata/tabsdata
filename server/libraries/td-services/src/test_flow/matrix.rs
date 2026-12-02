@@ -17,6 +17,8 @@ const SPECS: &[&str] = &[
     "HEAD^,INITIAL",
     "NEW",
     "NEW+INITIAL",
+    "NEW:1",
+    "NEW:1+INITIAL",
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -184,12 +186,16 @@ fn picked(versions: &Versions, visible: &[usize], delivered: &mut BTreeSet<usize
             let to = position(to, len).min(len as isize - 1);
             (from..=to).map(|pos| visible[pos as usize]).collect()
         }
-        Versions::New { from: Some(_) } => unreachable!("no fixed selector in the matrix"),
-        Versions::New { from: None } => visible
-            .iter()
-            .copied()
-            .filter(|v| delivered.insert(*v))
-            .collect(),
+        Versions::New { from: Some(_), .. } => unreachable!("no fixed selector in the matrix"),
+        Versions::New { from: None, batch } => {
+            let unread = visible.iter().copied().filter(|v| !delivered.contains(v));
+            let read: Vec<usize> = match batch {
+                Some(batch) => unread.take(batch.get() as usize).collect(),
+                None => unread.collect(),
+            };
+            delivered.extend(read.iter().copied());
+            read
+        }
     };
     picked.sort();
     picked

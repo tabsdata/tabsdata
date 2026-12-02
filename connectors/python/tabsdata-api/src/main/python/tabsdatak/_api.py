@@ -571,7 +571,8 @@ _COLL_IDENTIFIER_RE = re.compile(_COLL_IDENTIFIER_RE_STR)
 
 # --- Version specs: a TableVersionSpec is a single point in a table's
 # --- version history (VERSION_PATTERN); a TableVersionRangeSpec is a
-# --- <version>..<version> range or the special range [<id>..]NEW, and the
+# --- <version>..<version> range or the special range [<start>..]NEW[:<n>],
+# --- <start> a fixed version or INITIAL (with ^ or ~), and the
 # --- versions suffix also admits a comma-separated list
 # --- (VERSIONS_PATTERN). Constant names, definitions and structure
 # --- mirror server/libraries/td-objects/src/parse.rs (captures
@@ -594,7 +595,13 @@ UNNAMED_VERSION_PATTERN = (
     "|INITIAL(\\^{0,10})|INITIAL(\\~[0-9]{1,7})|" + LOGICAL_ID_PATTERN + ")"
 )
 NEW_VERSION = "NEW"
-NEW_VERSION_PATTERN = "((" + LOGICAL_ID_PATTERN + ")\\.\\.)?" + NEW_VERSION
+NEW_VERSION_PATTERN = (
+    "(("
+    + LOGICAL_ID_PATTERN
+    + "|INITIAL\\^{0,10}|INITIAL~[0-9]{1,7})\\.\\.)?"
+    + NEW_VERSION
+    + "(:[1-9][0-9]{0,6})?"
+)
 VERSIONS_PATTERN = (
     "^((?P<new>" + NEW_VERSION_PATTERN + ")"
     "|(" + UNNAMED_VERSION_PATTERN + ")"
@@ -645,17 +652,23 @@ def _is_coll_table_versions_name(value: str) -> bool:
 def reads_several_versions(reference: str) -> bool:
     """Whether a ``[collection/]table[@versions]`` input reference can hand
     its function more than one version of the table: ``NEW`` (every version
-    since the function's previous run; on its first run, every version; each
+    the function has not read yet; on its first run, every version; each
     version goes to one run, and a cancelled run's versions go to the next
-    one), ``<id>..NEW`` (the same, leaving out the versions older than
-    ``<id>``), a ``v..v`` range or a ``v,v`` list.
+    one), ``NEW:<n>`` (the oldest ``<n>`` of them; the rest wait for the next
+    run), ``<start>..NEW`` (the same, leaving out the versions older than
+    ``<start>``, a version id or ``INITIAL~<k>``), a ``v..v`` range or a
+    ``v,v`` list.
     Such an input fills a list slot (``TableFramesSpec``); a single slot
-    cannot hold more than one."""
+    cannot hold more than one, even when ``NEW:1`` reads one version."""
     match = VERSIONED_TABLE_REGEX.match(reference)
     versions = match.group("versions") if match else None
     if versions is None:
         return False
-    return versions == NEW_VERSION or ".." in versions or "," in versions
+    return (
+        re.fullmatch(NEW_VERSION_PATTERN, versions) is not None
+        or ".." in versions
+        or "," in versions
+    )
 
 
 def input_slot_modes(

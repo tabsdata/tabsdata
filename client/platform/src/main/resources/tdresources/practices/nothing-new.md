@@ -102,7 +102,10 @@ The version a subscriber reads matches how it writes:
   even when several commit between two runs. With no new version the input
   is `[]`, and `concat([])` is `None`. Its first run writes every version
   the table has; reading `@<id>..NEW` instead, with `<id>` a version of
-  `tdk table versions`, leaves out the versions older than that one.
+  `tdk table versions`, leaves out the versions older than that one, and
+  `@INITIAL~<k>..NEW` leaves out the table's first `<k>` versions. Reading
+  `@NEW:<n>` writes at most the oldest `<n>` new versions per run; the
+  rest wait for the next run, which only a trigger starts.
 - A destination replaced every run reads `@HEAD`.
 
 `None` for a slot leaves its destination table as it is; `None` in every

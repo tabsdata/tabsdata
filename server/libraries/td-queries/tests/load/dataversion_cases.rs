@@ -276,6 +276,7 @@ async fn load_data_version_fetch_since(db: TdPool) -> Result<(), TdError> {
         .fetch_since::<LoadDvDao>(Since {
             after: Some(&boundary),
             from: None,
+            limit: None,
         })
         .await?;
     record("data_version::fetch_since", t, rows.len());
@@ -414,6 +415,7 @@ pub(crate) async fn time_dv_queries(db: &TdPool) -> Result<Vec<(&'static str, f6
             .fetch_since::<LoadDvDao>(Since {
                 after: Some(&boundary),
                 from: None,
+                limit: None,
             })
             .await?
     );

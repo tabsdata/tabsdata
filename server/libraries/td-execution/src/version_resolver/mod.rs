@@ -16,8 +16,14 @@
 //! | `Single(Initial(k))`  | (k+1)-th oldest LTDV                                                        |
 //! | `Single(Fixed(id))`   | the LTDV identity row for `id` (active view)                                |
 //! | `Range` / `List`      | composed from the single-version cases                                      |
-//! | `New`                 | LTDVs after the last not-Canceled/Yanked run and its unpinned plan write    |
-//! | `New` from `id`       | `New`, minus the LTDVs older than `id`                                      |
+//! | `New`                 | LTDVs after where the last not-Canceled/Yanked run left the table           |
+//! | `New` from a version  | `New`, minus the LTDVs older than an id or `INITIAL~k`                      |
+//! | `New` with a batch    | the oldest `batch` LTDVs of `New`                                           |
+//!
+//! A run leaves a table after the newest LTDV it read through a `New`
+//! dependency of the function version it ran, the one in that dependency's
+//! last version slot. A run that read none that way leaves it after the
+//! newest LTDV it could see, its own plan's unpinned write excluded.
 //!
 //! ### Canceled/Yanked-produced LTDVs disappear
 //!
@@ -29,25 +35,29 @@
 //! plan's own unpinned write. `Head(0)` falls back to the previous live
 //! version, `Initial(k)` counts live versions only, and a `Fixed` id of such
 //! an LTDV, pinned or starting a `New`, resolves to
-//! `FixedTableDataVersionsNotFound`.
+//! `FixedTableDataVersionsNotFound`. A cancel reaches every unfinished run
+//! reading the cancelled run's outputs, so no live run read such an LTDV: a
+//! previous run's `New` read of one is `ConsumedVersionNotLive`.
 
 use td_database::access::{AccessMode, SeesProjectRows};
 
 use derive_builder::Builder;
 use itertools::Itertools;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU32;
+use std::ops::Deref;
 use std::slice;
 use td_database::domain::{Apiserver, DomainConnection};
 use td_error::DisplayVec;
 use td_error::{TdError, td_error};
-use td_objects::and;
+use td_objects::dxo::function::FunctionDB;
 use td_objects::dxo::logical::{
     ActiveLogicalTableDataVersionDB, LogicalFunctionRunDB, LogicalFunctionRunInputDB,
 };
 use td_objects::types::basic::{
-    AtTime, ExecutionId, FunctionId, LogicalTableDataVersionId, TableId,
+    AtTime, DependencyPos, ExecutionId, FunctionId, LogicalTableDataVersionId, TableId,
 };
-use td_objects::types::table_ref::{Version, Versions};
+use td_objects::types::table_ref::{NewFrom, Version, Versions};
 use td_queries::{DataVersion, Queries, Since, Without};
 
 #[td_error]
@@ -56,6 +66,8 @@ pub enum VersionResolverError {
     FixedTableDataVersionsNotFound(DisplayVec<LogicalTableDataVersionId>) = 0,
     #[error("In a range, the left version must be older than the right version.")]
     InvalidRange(Versions),
+    #[error("The previous run read the logical table data version {0}, which is no longer live.")]
+    ConsumedVersionNotLive(LogicalTableDataVersionId) = 5000,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -129,7 +141,7 @@ impl<'a> VersionResolver<'a> {
             }
             Versions::List(versions) => self.resolve_list(conn, versions).await?,
             Versions::Range(_, _) => self.resolve_range(conn).await?,
-            Versions::New { from } => self.resolve_new(conn, from.as_ref()).await?,
+            Versions::New { from, batch } => self.resolve_new(conn, from.as_ref(), *batch).await?,
         };
 
         Ok(resolved)
@@ -326,22 +338,34 @@ impl<'a> VersionResolver<'a> {
         Ok(found)
     }
 
-    /// `Versions::New`: all LTDVs after the newest active version at the
-    /// requesting function's previous not-Canceled/Yanked run, excluding that
-    /// run's own plan's write when it was not pinned as a dependency (so
-    /// versions read before-written go to the next run). Cutoff is the prior
-    /// LFR for `self.function_id` — LFRs partition on the function actually
-    /// running, while `executions` partitions on the plan's trigger function,
-    /// so only the LFR source surfaces a downstream consumer's prior runs.
-    /// With `from`, the LTDVs older than `from` are left out.
+    /// `Versions::New`: the LTDVs after where the requesting function's
+    /// previous not-Canceled/Yanked run left this table, oldest first. The
+    /// previous run is the prior LFR for `self.function_id`: LFRs partition on
+    /// the function actually running, while `executions` partitions on the
+    /// plan's trigger function, so only the LFR source surfaces a downstream
+    /// consumer's prior runs. With `from`, the LTDVs older than `from` are
+    /// left out; with `batch`, only the oldest `batch` are read.
     async fn resolve_new<S: SeesProjectRows, M: AccessMode>(
         &self,
         conn: &mut DomainConnection<Apiserver, S, M>,
-        from: Option<&LogicalTableDataVersionId>,
+        from: Option<&NewFrom>,
+        batch: Option<NonZeroU32>,
     ) -> Result<Vec<Option<ActiveLogicalTableDataVersionDB>>, TdError> {
         let from = match from {
-            Some(id) => Some(self.fetch_ftdv_for_fixed(conn, id).await?),
             None => None,
+            Some(NewFrom::Fixed(id)) => Some(self.fetch_ftdv_for_fixed(conn, id).await?),
+            Some(NewFrom::Initial(forward)) => {
+                let initial = self
+                    .timeline(conn)
+                    .fetch_optional::<ActiveLogicalTableDataVersionDB>(&Versions::Single(
+                        Version::Initial(*forward),
+                    ))
+                    .await?;
+                match initial {
+                    Some(initial) => Some(initial),
+                    None => return Ok(vec![]),
+                }
+            }
         };
 
         let looked_up;
@@ -356,14 +380,15 @@ impl<'a> VersionResolver<'a> {
             PreviousRun::Known(last) => last,
         };
 
-        let last_logical = match last_lfr {
-            Some(last) => self.newest_given(conn, last).await?,
+        let consumed = match last_lfr {
+            Some(last) => self.consumed_by(conn, last).await?,
             None => None,
         };
 
         let since = Since {
-            after: last_logical.as_ref(),
+            after: consumed.as_ref(),
             from: from.as_ref(),
+            limit: batch.map(|batch| u64::from(batch.get())),
         };
         Ok(self
             .timeline(conn)
@@ -372,6 +397,65 @@ impl<'a> VersionResolver<'a> {
             .into_iter()
             .map(Some)
             .collect())
+    }
+
+    async fn consumed_by<S: SeesProjectRows, M: AccessMode>(
+        &self,
+        conn: &mut DomainConnection<Apiserver, S, M>,
+        last: &LogicalFunctionRunDB,
+    ) -> Result<Option<ActiveLogicalTableDataVersionDB>, TdError> {
+        let inputs: Vec<LogicalFunctionRunInputDB> = conn.fetch_all(&last.id).await?;
+        if let Some(read) = self.newest_read_through_new(conn, last, &inputs).await? {
+            return Ok(Some(read));
+        }
+        self.newest_given(conn, last, &inputs).await
+    }
+
+    async fn newest_read_through_new<S: SeesProjectRows, M: AccessMode>(
+        &self,
+        conn: &mut DomainConnection<Apiserver, S, M>,
+        last: &LogicalFunctionRunDB,
+        inputs: &[LogicalFunctionRunInputDB],
+    ) -> Result<Option<ActiveLogicalTableDataVersionDB>, TdError> {
+        let function: FunctionDB = conn.timeline().fetch_one(&last.function_version_id).await?;
+        let new_positions: HashSet<DependencyPos> = conn
+            .dependencies()
+            .active_for_function_at(
+                &last.function_id,
+                &AtTime::from(function.interval.valid_from),
+            )
+            .await?
+            .into_iter()
+            .filter(|dependency| dependency.table_id == *self.table_id)
+            .filter(|dependency| matches!(dependency.table_versions.deref(), Versions::New { .. }))
+            .map(|dependency| dependency.dep_pos)
+            .collect();
+        let last_slots: Vec<LogicalTableDataVersionId> = inputs
+            .iter()
+            .filter_map(|input| {
+                let pos = input.requirement_dependency_pos?;
+                let id = input.requirement_logical_table_data_version_id.as_ref()?;
+                new_positions
+                    .contains(&pos)
+                    .then_some((pos, (*input.requirement_version_pos, id)))
+            })
+            .into_grouping_map()
+            .max_by_key(|_, (slot, _)| *slot)
+            .into_values()
+            .map(|(_, id)| id.clone())
+            .collect();
+        let live = self.fetch_fixed(conn, &last_slots).await?;
+        let read: Vec<&ActiveLogicalTableDataVersionDB> = last_slots
+            .into_iter()
+            .map(|id| {
+                live.get(&id)
+                    .ok_or(VersionResolverError::ConsumedVersionNotLive(id))
+            })
+            .try_collect()?;
+        Ok(read
+            .into_iter()
+            .max_by(|a, b| (&a.triggered_on, &a.id).cmp(&(&b.triggered_on, &b.id)))
+            .cloned())
     }
 
     fn timeline<'c, S: SeesProjectRows, M: AccessMode>(
@@ -393,6 +477,7 @@ impl<'a> VersionResolver<'a> {
         &self,
         conn: &mut DomainConnection<Apiserver, S, M>,
         last: &LogicalFunctionRunDB,
+        inputs: &[LogicalFunctionRunInputDB],
     ) -> Result<Option<ActiveLogicalTableDataVersionDB>, TdError> {
         let mut recent: Vec<ActiveLogicalTableDataVersionDB> = conn
             .timeline()
@@ -402,16 +487,11 @@ impl<'a> VersionResolver<'a> {
         let Some(newest) = recent.pop() else {
             return Ok(None);
         };
-        if newest.execution_id != last.execution_id {
-            return Ok(Some(newest));
-        }
-        let pinned = conn
-            .fetch_all::<LogicalFunctionRunInputDB>(and!(&last.id, &newest.id))
-            .await?;
-        if pinned
-            .iter()
-            .any(|input| input.requirement_dependency_pos.is_some())
-        {
+        let pinned = inputs.iter().any(|input| {
+            input.requirement_dependency_pos.is_some()
+                && input.requirement_logical_table_data_version_id.as_ref() == Some(&newest.id)
+        });
+        if newest.execution_id != last.execution_id || pinned {
             return Ok(Some(newest));
         }
         Ok(recent.pop())

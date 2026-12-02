@@ -10,6 +10,7 @@ use td_objects::dxo::collection::CollectionDB;
 use td_objects::dxo::function::{FunctionDB, FunctionRegister};
 use td_objects::parse::parse_versions;
 use td_objects::types::basic::{AtTime, TriggeredOn};
+use td_objects::types::composed::TableDependencyDto;
 
 use td_objects::dxo::logical::{LogicalFunctionRunInputInsertDB, LogicalFunctionRunInsertDB};
 
@@ -129,7 +130,10 @@ async fn test_resolve_logical_new_no_prior_execution(db: TdPool) -> Result<(), T
     let found = VersionResolver::builder()
         .function_id(&FunctionId::default())
         .table_id(&table_id)
-        .versions(&Versions::New { from: None })
+        .versions(&Versions::New {
+            from: None,
+            batch: None,
+        })
         .triggered_on(&AtTime::now())
         .build()?
         .resolve(&mut conn)
@@ -177,7 +181,10 @@ async fn test_resolve_logical_new_downstream_consumer(db: TdPool) -> Result<(), 
     let found = VersionResolver::builder()
         .function_id(&consumer.base.function_id)
         .table_id(&table_id)
-        .versions(&Versions::New { from: None })
+        .versions(&Versions::New {
+            from: None,
+            batch: None,
+        })
         .triggered_on(&AtTime::now())
         .build()?
         .resolve(&mut conn)
@@ -273,7 +280,8 @@ async fn test_resolve_logical_partition_isolation(db: TdPool) -> Result<(), TdEr
         Versions::Single(of_b()),
         Versions::List(vec![Version::Fixed(ftdvs_a[0].id.clone()), of_b()]),
         Versions::New {
-            from: Some(ltdvs_b[0].id.clone()),
+            from: Some(NewFrom::Fixed(ltdvs_b[0].id.clone())),
+            batch: None,
         },
     ] {
         let err = VersionResolver::builder()
@@ -544,7 +552,10 @@ async fn new_after_second_run(
     let found = VersionResolver::builder()
         .function_id(&consumer.base.function_id)
         .table_id(&table_id)
-        .versions(&Versions::New { from: None })
+        .versions(&Versions::New {
+            from: None,
+            batch: None,
+        })
         .triggered_on(&AtTime::now())
         .build()?
         .resolve(&mut conn)
@@ -591,7 +602,8 @@ async fn new_from(
         .function_id(&consumer.base.function_id)
         .table_id(&table_id)
         .versions(&Versions::New {
-            from: Some(ltdvs[from].id.clone()),
+            from: Some(NewFrom::Fixed(ltdvs[from].id.clone())),
+            batch: None,
         })
         .triggered_on(&AtTime::now())
         .build()?
@@ -633,18 +645,8 @@ async fn test_resolve_logical_new_from_canceled_is_not_found(db: TdPool) -> Resu
     let (collection, function, table_id, _ltdvs) = seed_ftdv_timeline(&db, 2).await;
     let canceled = seed_canceled_ltdv(&db, &collection, &function, table_id).await;
     append_ltdv(&db, &collection, &function, table_id).await;
-
-    let mut conn =
-        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
-    let err = VersionResolver::builder()
-        .function_id(&FunctionId::default())
-        .table_id(&table_id)
-        .versions(&Versions::New {
-            from: Some(canceled.id.clone()),
-        })
-        .triggered_on(&AtTime::now())
-        .build()?
-        .resolve(&mut conn)
+    let versions = format!("{}..NEW", canceled.id);
+    let err = resolve_versions(&db, &FunctionId::default(), &table_id, &versions, None)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -768,12 +770,17 @@ fn expected_slots(
                 _ => (from_pos.max(0)..=to_pos.min(len - 1)).map(at).collect(),
             }
         }
-        Versions::New { from } => {
+        Versions::New { from, batch } => {
             let start = match from {
                 None => 0,
-                Some(id) => fixed(id)?,
+                Some(NewFrom::Initial(forward)) => *forward,
+                Some(NewFrom::Fixed(id)) => fixed(id)?,
             };
-            (start.max(0)..len).map(at).collect()
+            let unread = (start.max(0)..len).map(at);
+            match batch {
+                Some(batch) => unread.take(batch.get() as usize).collect(),
+                None => unread.collect(),
+            }
         }
     })
 }
@@ -809,6 +816,12 @@ async fn test_resolve_logical_matrix(db: TdPool) -> Result<(), TdError> {
         "INITIAL~2,INITIAL^,INITIAL~3",
         "HEAD,HEAD~2,INITIAL,INITIAL~2",
         "NEW",
+        "NEW:1",
+        "NEW:2",
+        "INITIAL^..NEW",
+        "INITIAL^..NEW:1",
+        "INITIAL~2..NEW",
+        "INITIAL~3..NEW",
     ]
     .map(String::from)
     .into();
@@ -819,6 +832,7 @@ async fn test_resolve_logical_matrix(db: TdPool) -> Result<(), TdError> {
             format!("INITIAL..{id}"),
             format!("HEAD,{id}"),
             format!("{id}..NEW"),
+            format!("{id}..NEW:1"),
         ]);
     }
     let mut mismatches = Vec::new();
@@ -861,5 +875,294 @@ async fn test_resolve_logical_matrix(db: TdPool) -> Result<(), TdError> {
         }
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+    Ok(())
+}
+
+async fn consumer_reading(
+    db: &TdPool,
+    collection: &CollectionDB,
+    reads: &[&str],
+) -> Result<FunctionDB, TdError> {
+    let dependencies = reads
+        .iter()
+        .map(|versions| TableDependencyDto::try_from(format!("t0@{versions}").as_str()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let register = FunctionRegister {
+        dependencies: Some(dependencies),
+        ..FunctionRegister::transformer("c0", &["c0_out"])
+    };
+    db.scoped(collection.project_id)
+        .seed()
+        .function(collection, &register)
+        .await
+}
+
+async fn seed_run_read(
+    db: &TdPool,
+    collection: &CollectionDB,
+    consumer: &FunctionDB,
+    at: &LogicalTableDataVersionInsertDB,
+    read: &[(i32, &LogicalTableDataVersionInsertDB)],
+) -> Result<(), TdError> {
+    let lfr = LogicalFunctionRunInsertDB {
+        id: LogicalFunctionRunId::new(),
+        collection_id: collection.collection_id,
+        execution_id: at.execution_id.clone(),
+        transaction_id: at.transaction_id.clone(),
+        function_id: consumer.function_id,
+        function_version_id: consumer.id.clone(),
+        trigger: Trigger::Dependency,
+        triggered_on: at.triggered_on,
+        triggered_by_id: UserId::admin(),
+        status: LogicalFunctionRunStatus::Committed,
+        group_id: collection.group_id,
+    };
+    db.scoped(collection.project_id)
+        .insert::<LogicalFunctionRunInsertDB>(&lfr)
+        .await?;
+    let mut slots: HashMap<i32, i32> = HashMap::new();
+    for (input_idx, (pos, ltdv)) in read.iter().enumerate() {
+        let slot = slots.entry(*pos).or_default();
+        let input = LogicalFunctionRunInputInsertDB {
+            id: LogicalFunctionRunInputId::default(),
+            collection_id: collection.collection_id,
+            execution_id: lfr.execution_id.clone(),
+            transaction_id: lfr.transaction_id.clone(),
+            logical_function_run_id: lfr.id.clone(),
+            requirement_logical_table_data_version_id: Some(ltdv.id.clone()),
+            requirement_input_idx: Some(InputIdx::try_from(input_idx as i32)?),
+            requirement_dependency_pos: Some(DependencyPos::try_from(*pos)?),
+            requirement_version_pos: VersionPos::try_from(*slot)?,
+            requirement_table_version_id: None,
+            gate: GateType::FunctionDone,
+        };
+        *slot += 1;
+        db.scoped(collection.project_id).insert(&input).await?;
+    }
+    Ok(())
+}
+
+async fn resolve_versions(
+    db: &TdPool,
+    function_id: &FunctionId,
+    table_id: &TableId,
+    versions: &str,
+    before_execution: Option<&ExecutionId>,
+) -> Result<Vec<Option<ActiveLogicalTableDataVersionDB>>, TdError> {
+    let mut conn =
+        DomainConnection::<Apiserver, InProject, RO>::asserted(db.begin().await.unwrap());
+    VersionResolver::builder()
+        .function_id(function_id)
+        .table_id(table_id)
+        .versions(&parse_versions(versions)?)
+        .triggered_on(&AtTime::now())
+        .before_execution(before_execution)
+        .build()?
+        .resolve(&mut conn)
+        .await
+}
+
+async fn new_for_consumer(
+    db: &TdPool,
+    reads: &[&str],
+    previous_read: Option<&[(i32, usize)]>,
+    versions: &str,
+) -> Result<Vec<usize>, TdError> {
+    let (collection, _publisher, table_id, ltdvs) = seed_ftdv_timeline(db, 5).await;
+    let consumer = consumer_reading(db, &collection, reads).await?;
+    if let Some(previous_read) = previous_read {
+        let read: Vec<_> = previous_read
+            .iter()
+            .map(|(pos, at)| (*pos, &ltdvs[*at]))
+            .collect();
+        seed_run_read(db, &collection, &consumer, &ltdvs[4], &read).await?;
+    }
+    let found = resolve_versions(db, &consumer.function_id, &table_id, versions, None).await?;
+    Ok(positions(&found, &ltdvs).into_iter().flatten().collect())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_batch_first_run(db: TdPool) -> Result<(), TdError> {
+    assert_eq!(
+        new_for_consumer(&db, &["NEW:2"], None, "NEW:2").await?,
+        vec![0, 1]
+    );
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_batch_continues_after_read(db: TdPool) -> Result<(), TdError> {
+    assert_eq!(
+        new_for_consumer(&db, &["NEW:2"], Some(&[(0, 0), (0, 1)]), "NEW:2").await?,
+        vec![2, 3],
+        "the versions a batch left are next, not skipped"
+    );
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_batch_takes_what_is_left(db: TdPool) -> Result<(), TdError> {
+    assert_eq!(
+        new_for_consumer(&db, &["NEW:2"], Some(&[(0, 2), (0, 3)]), "NEW:2").await?,
+        vec![4]
+    );
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_without_batch_after_batch(db: TdPool) -> Result<(), TdError> {
+    assert_eq!(
+        new_for_consumer(&db, &["NEW:2"], Some(&[(0, 0), (0, 1)]), "NEW").await?,
+        vec![2, 3, 4]
+    );
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_after_full_read(db: TdPool) -> Result<(), TdError> {
+    let read: Vec<(i32, usize)> = (0..5).map(|at| (0, at)).collect();
+    assert_eq!(
+        new_for_consumer(&db, &["NEW"], Some(&read), "NEW").await?,
+        Vec::<usize>::new()
+    );
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_batch_ignores_other_reads(db: TdPool) -> Result<(), TdError> {
+    assert_eq!(
+        new_for_consumer(
+            &db,
+            &["HEAD", "NEW:2"],
+            Some(&[(0, 4), (1, 0), (1, 1)]),
+            "NEW:2"
+        )
+        .await?,
+        vec![2, 3]
+    );
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_after_head_read(db: TdPool) -> Result<(), TdError> {
+    assert_eq!(
+        new_for_consumer(&db, &["HEAD"], Some(&[(0, 4)]), "NEW:2").await?,
+        Vec::<usize>::new(),
+        "a run without a NEW read of the table consumed every version it saw"
+    );
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_reads_share_one_cursor(db: TdPool) -> Result<(), TdError> {
+    let read: Vec<(i32, usize)> = [(0, 0), (0, 1)]
+        .into_iter()
+        .chain((0..5).map(|at| (1, at)))
+        .collect();
+    assert_eq!(
+        new_for_consumer(&db, &["NEW:2", "NEW"], Some(&read), "NEW:2").await?,
+        Vec::<usize>::new()
+    );
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_reads_ending_on_one_version(db: TdPool) -> Result<(), TdError> {
+    assert_eq!(
+        new_for_consumer(&db, &["NEW:1", "NEW:3"], Some(&[(0, 0), (1, 0)]), "NEW:1").await?,
+        vec![1]
+    );
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_batch_skips_the_excluded_write(
+    db: TdPool,
+) -> Result<(), TdError> {
+    let (_collection, _publisher, table_id, ltdvs) = seed_ftdv_timeline(&db, 4).await;
+    let found = resolve_versions(
+        &db,
+        &FunctionId::default(),
+        &table_id,
+        "NEW:2",
+        Some(&ltdvs[1].execution_id),
+    )
+    .await?;
+    assert_eq!(positions(&found, &ltdvs), vec![Some(0), Some(2)]);
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_after_read_version_canceled_fails(
+    db: TdPool,
+) -> Result<(), TdError> {
+    let (collection, function, table_id, _) = seed_ftdv_timeline(&db, 2).await;
+    let canceled = seed_canceled_ltdv(&db, &collection, &function, table_id).await;
+    let mut after = Vec::new();
+    for _ in 0..2 {
+        after.push(append_ltdv(&db, &collection, &function, table_id).await);
+    }
+    let consumer = consumer_reading(&db, &collection, &["NEW:1"]).await?;
+    seed_run_read(&db, &collection, &consumer, &after[1], &[(0, &canceled)]).await?;
+    let err = resolve_versions(&db, &consumer.function_id, &table_id, "NEW:1", None)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err.domain_err::<VersionResolverError>(),
+        VersionResolverError::ConsumedVersionNotLive(_)
+    ));
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_from_initial(db: TdPool) -> Result<(), TdError> {
+    let (_collection, _publisher, table_id, ltdvs) = seed_ftdv_timeline(&db, 5).await;
+    for (versions, expected) in [
+        ("INITIAL..NEW", vec![0, 1, 2, 3, 4]),
+        ("INITIAL~2..NEW", vec![2, 3, 4]),
+        ("INITIAL^^..NEW:1", vec![2]),
+        ("INITIAL~4..NEW:3", vec![4]),
+        ("INITIAL~5..NEW", vec![]),
+    ] {
+        let found =
+            resolve_versions(&db, &FunctionId::default(), &table_id, versions, None).await?;
+        let got: Vec<usize> = positions(&found, &ltdvs).into_iter().flatten().collect();
+        assert_eq!(got, expected, "{versions}");
+    }
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_from_initial_skips_canceled(db: TdPool) -> Result<(), TdError> {
+    let (collection, function, table_id, _) = seed_ftdv_timeline(&db, 1).await;
+    seed_canceled_ltdv(&db, &collection, &function, table_id).await;
+    let mut after = Vec::new();
+    for _ in 0..2 {
+        after.push(append_ltdv(&db, &collection, &function, table_id).await);
+    }
+    let found = resolve_versions(
+        &db,
+        &FunctionId::default(),
+        &table_id,
+        "INITIAL~2..NEW",
+        None,
+    )
+    .await?;
+    assert_eq!(positions(&found, &after), vec![Some(1)]);
+    Ok(())
+}
+
+#[td_test::test(db)]
+async fn test_resolve_logical_new_from_initial_after_read(db: TdPool) -> Result<(), TdError> {
+    assert_eq!(
+        new_for_consumer(
+            &db,
+            &["INITIAL~1..NEW:2"],
+            Some(&[(0, 1), (0, 2)]),
+            "INITIAL~1..NEW:2"
+        )
+        .await?,
+        vec![3, 4]
+    );
     Ok(())
 }
