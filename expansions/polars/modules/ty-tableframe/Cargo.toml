@@ -79,11 +79,12 @@ polars-expr = { workspace = true }
 pyo3 = { workspace = true, features = ["abi3-py312", "anyhow", "macros", "multiple-pymethods", "num-bigint", "num-complex", "num-rational", "rust_decimal", "serde", "smallvec"] }
 pyo3-polars = { workspace = true, features = ["derive", "dtype-full"] }
 pyo3-stub-gen = { workspace = true }
+rand = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 sha2 = { workspace = true }
 tracing = { workspace = true }
-uuid7 = { workspace = true }
+uuid7 = { workspace = true, features = ["rand010"] }
 once_cell = { workspace = true }
 
 

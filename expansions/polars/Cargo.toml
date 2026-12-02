@@ -184,6 +184,7 @@ features = ["v7"]
 
 [workspace.dependencies.uuid7]
 version = "1.8.0"
+features = ["rand010"]
 
 [build-dependencies]
 

@@ -5,10 +5,13 @@
 use data_encoding::BASE32HEX_NOPAD;
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
+use rand::SeedableRng;
+use rand::rngs::{StdRng, SysRng};
 use serde::Deserialize;
 use td_common::logging;
 use td_common::logging::LoggingOptions;
 use tracing::{Level, debug};
+use uuid7::V7Generator;
 
 /// Arguments passed to the `_identifier_generator` Polars expression.
 ///
@@ -69,19 +72,27 @@ pub fn _identifier_generator_impl(
         ));
     }
 
-    let series = &batch[0];
-    let rows = series.len();
+    let rows = batch[0].len();
 
-    let column: Vec<String> = (0..rows).map(|_| id()).collect();
+    let mut column = StringChunkedBuilder::new(kwargs.temp_column.into(), rows);
+    if rows > 0 {
+        let rng = StdRng::try_from_rng(&mut SysRng).map_err(|error| {
+            PolarsError::ComputeError(
+                format!("Failed to seed the identifier generator: {error}").into(),
+            )
+        })?;
+        let mut generator = V7Generator::with_rand010(rng);
+        let mut buffer = [0u8; ID_LENGTH];
+        for _ in 0..rows {
+            BASE32HEX_NOPAD.encode_mut(generator.generate().as_bytes(), &mut buffer);
+            column.append_value(std::str::from_utf8(&buffer).expect("base32hex is ASCII"));
+        }
+    }
 
-    Ok(Series::new(kwargs.temp_column.into(), column))
+    Ok(column.finish().into_series())
 }
 
-#[inline]
-pub fn id() -> String {
-    let u = uuid7::uuid7();
-    BASE32HEX_NOPAD.encode(u.as_bytes())
-}
+const ID_LENGTH: usize = 26;
 
 #[cfg(test)]
 mod tests {
@@ -98,6 +109,39 @@ mod tests {
             let ids = _identifier_generator_impl(&[through_plugin(&series)], kwargs).unwrap();
             assert_eq!(ids.len(), series.len(), "{}", series.name());
             assert_eq!(ids.dtype(), &DataType::String, "{}", series.name());
+        }
+    }
+
+    #[test]
+    fn test_identifier_generator_unique_across_parallel_batches() {
+        use std::collections::HashSet;
+
+        let batches = 8;
+        let rows = 50_000;
+        let ids: Vec<Series> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..batches)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let input = Series::new("input".into(), vec![0u32; rows]);
+                        let kwargs = IdentifierGeneratorKwargs {
+                            temp_column: "id".to_string(),
+                            _index: None,
+                        };
+                        _identifier_generator_impl(&[input], kwargs).unwrap()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|handle| handle.join().unwrap()).collect()
+        });
+
+        let mut seen = HashSet::with_capacity(batches * rows);
+        for batch in &ids {
+            assert_eq!(batch.len(), rows);
+            for id in batch.str().unwrap().iter().map(Option::unwrap) {
+                assert_eq!(id.len(), ID_LENGTH);
+                assert!(BASE32HEX_NOPAD.decode(id.as_bytes()).is_ok());
+                assert!(seen.insert(id.to_string()), "duplicate id {id}");
+            }
         }
     }
 }
