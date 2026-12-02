@@ -439,6 +439,25 @@ def test_at_trx_takes_a_transaction_id(tmp_path, argv):
     assert client.connection.mock_calls == []
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["table", "data", "--coll", "s", "--name", "t"],
+        ["table", "schema", "--coll", "s", "--name", "t"],
+        ["table", "download", "--coll", "s", "--name", "t", "--file", "t.parquet"],
+    ],
+)
+def test_reading_data_takes_a_version_id(tmp_path, argv):
+    client = _client()
+    result = _invoke([*argv, "--version", "HEAD^", "--machine"], client, tmp_path)
+    assert result.exit_code == 2, result.output
+    error = json.loads(result.stdout)["error"]
+    assert error["message"] == "'--version HEAD^' is not an id."
+    assert error["hint"] == "'tdk table versions' lists data version ids."
+    assert client.mock_calls == []
+    assert client.connection.mock_calls == []
+
+
 def _empty_page() -> MagicMock:
     response = MagicMock()
     response.json.return_value = {"data": {"data": []}}

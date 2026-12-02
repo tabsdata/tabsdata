@@ -25,6 +25,7 @@ from tabsdatak.cli.cli_utils import (
     MACHINE_SAMPLE_LEN,
     ROW_FORMATS,
     VIEW_OPTIONS,
+    IdType,
     MutuallyExclusiveOption,
     alias_hint,
     ancestry,
@@ -66,6 +67,8 @@ if TYPE_CHECKING:
 
 
 _TABLE_STATUS_LABELS = {"A": "Active", "F": "Frozen", "D": "Deleted"}
+
+DATA_VERSION_ID = IdType("'tdk table versions' lists data version ids.")
 
 TABLE_DATA_MAX_WIDTH = 128
 TABLE_DATA_PLACEHOLDER = "null"
@@ -306,7 +309,7 @@ def delete(ctx: click.Context, name: str, coll: str, confirm: str):
         "ID of a dataversion of the table. If provided, the table values at that "
         "dataversion will be shown."
     ),
-    type=str,
+    type=DATA_VERSION_ID,
     cls=MutuallyExclusiveOption,
     mutually_exclusive=["at", "at-trx"],
 )
@@ -560,7 +563,7 @@ def list_tables(
         "ID of a dataversion of the table. If provided, the table values at that "
         "dataversion will be shown."
     ),
-    type=str,
+    type=DATA_VERSION_ID,
     cls=MutuallyExclusiveOption,
     mutually_exclusive=["at", "at-trx"],
 )
@@ -791,7 +794,7 @@ def _read_failure_hint(ctx, coll, name, version, at, at_trx, found) -> str:
         "ID of a dataversion of the table. If provided, the table values at that "
         "dataversion will be shown."
     ),
-    type=str,
+    type=DATA_VERSION_ID,
     cls=MutuallyExclusiveOption,
     mutually_exclusive=["at", "at-trx"],
 )

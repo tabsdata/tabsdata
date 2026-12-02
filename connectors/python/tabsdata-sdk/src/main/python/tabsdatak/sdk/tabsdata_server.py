@@ -3121,17 +3121,16 @@ class Table:
     ) -> int | None:
         """
         Download a table for a given version as a parquet file, streaming it
-            to disk. The version can be a fixed version or a relative one
-            (HEAD, HEAD^, and HEAD~## syntax).
+            to disk. The version is a data version, given by its id or as a
+            DataVersion (from list_dataversions).
 
         Args:
             destination_file (str): The path to the destination file.
             commit (str, optional): The commit ID of the table to be downloaded.
             time (str, optional): If provided, the table version that was
                 published last before that time will be downloaded.
-            version (str, optional): The version of the table to be downloaded. The
-                version can be a fixed version or a relative one (HEAD, HEAD^,
-                and HEAD~## syntax). Defaults to "HEAD".
+            version (str, optional): The id of the data version of the table to
+                be downloaded. Defaults to the newest committed version.
             raise_for_status (bool, optional): Whether to raise an exception if the
                 request was not successful. Defaults to True.
             max_bytes (int, optional): Stop the download and raise
@@ -3255,8 +3254,9 @@ class Table:
         extra_cols: str = None,
     ) -> List[dict] | None:
         """
-        Get the schema of a table for a given version. The version can be a
-            fixed version or a relative one (HEAD, HEAD^, and HEAD~## syntax).
+        Get the schema of a table for a given version. The version is a data
+            version, given by its id or as a DataVersion (from
+            list_dataversions).
 
         Args:
             extra_cols (str, optional): Which non-user columns to include on top
@@ -3427,8 +3427,9 @@ class Table:
     ) -> pl.DataFrame | None:
         """
         Get a sample of a table for a given version as a parquet file, or None
-            when the table holds no data at that version. The version can be a
-            fixed version or a relative one (HEAD, HEAD^, and HEAD~## syntax).
+            when the table holds no data at that version. The version is a data
+            version, given by its id or as a DataVersion (from
+            list_dataversions).
 
         Args:
             offset (int, optional): The offset of the sample.
@@ -6212,8 +6213,9 @@ class TabsdataServer:
         max_bytes: int | None = None,
     ) -> int | None:
         """
-        Download a table for a given version as a parquet file. The version can
-            be a fixed version or a relative one (HEAD, HEAD^, and HEAD~## syntax).
+        Download a table for a given version as a parquet file. The version is
+            a data version, given by its id or as a DataVersion (from
+            list_dataversions).
 
         Args:
             collection_name (str): The name of the collection.
@@ -6253,8 +6255,9 @@ class TabsdataServer:
         extra_cols: str = None,
     ) -> List[dict] | None:
         """
-        Get the schema of a table for a given version. The version can be a
-            fixed version or a relative one (HEAD, HEAD^, and HEAD~## syntax).
+        Get the schema of a table for a given version. The version is a data
+            version, given by its id or as a DataVersion (from
+            list_dataversions).
 
         Args:
             collection_name (str): The name of the collection.
@@ -6385,8 +6388,9 @@ class TabsdataServer:
     ) -> pl.DataFrame | None:
         """
         Get a sample of a table for a given version as a parquet file, or None
-            when the table holds no data at that version. The version can be a
-            fixed version or a relative one (HEAD, HEAD^, and HEAD~## syntax).
+            when the table holds no data at that version. The version is a data
+            version, given by its id or as a DataVersion (from
+            list_dataversions).
 
         Args:
             collection_name (str): The name of the collection.

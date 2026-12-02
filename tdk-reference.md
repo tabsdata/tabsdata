@@ -374,8 +374,10 @@ table diff     --name NAME  [--proj PROJECT] [--coll COLLECTION] --from V [--to 
 table diff     --name NAME  [--proj PROJECT] [--coll COLLECTION] --against [COLLECTION/]TABLE [--version V] [-o]
 ```
 
-`--version` takes a data version id or `HEAD`, `HEAD^`, `HEAD~N`, counted back
-over the committed versions.
+The `--version` of `stats`, `profile` and `diff`, and the `--from` and `--to`
+of `diff`, take a data version id or `HEAD`, `HEAD^`, `HEAD~N`, counted back
+over the committed versions. The `--version` of `data`, `schema` and
+`download` takes a data version id.
 
 - `list` lists the tables of `--coll`, else of the pinned collection, else the
   current tables of every collection in the project, with a Collection column
@@ -453,14 +455,14 @@ span every project you can view (the pinned project does not narrow them);
 every option is a filter, `--proj` included.
 
 `--plan`, `--trx`, `--fnrun`, `--worker` and `--attempt`, as the key of a
-command or as a listing's filter, and the `--at-trx` of `table`,
-take an id: the 26-character form or the
-logical one (`ep20260930-1` for a plan, `tx…` a transaction, `fr…` a function
-run, `pfr…` an attempt, `wkr…` a worker). Anything else, a plan name or a list
-index, is a usage error (exit 2) before any request, `'--plan daily' is not an
+command or as a listing's filter, the `--at-trx` of `table` and the
+`--version` of `table data|schema|download`, take an id: the 26-character
+form or the logical one (`ep20260930-1` for a plan, `tx…` a transaction, `fr…`
+a function run, `pfr…` an attempt, `wkr…` a worker, `dv…` a data version).
+Anything else, a plan name or a list index, is a usage error (exit 2) before any request, `'--plan daily' is not an
 id.`, with a hint naming where the id comes from (`tdk plan list`, `tdk trx
 list`, `tdk fnrun list`, `tdk worker list`; for `--attempt`, a replay's
-`new_function_run_id`).
+`new_function_run_id`; for `--version`, `tdk table versions`).
 
 ### `tdk plan`
 

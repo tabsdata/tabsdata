@@ -1663,9 +1663,11 @@ def test_no_committed_data_names_the_point_asked_for(tmp_path):
     client.list_dataversions.return_value = []
     argv = ["table", "data", "-c", "coll-a", "--name", "tbl-a", "--machine"]
 
-    result = _invoke([*argv, "--version", "dv1"], client=client, tmp_path=tmp_path)
+    result = _invoke(
+        [*argv, "--version", "dv20261201-1"], client=client, tmp_path=tmp_path
+    )
     assert (
-        "has no committed data at version dv1."
+        "has no committed data at version dv20261201-1."
         in json.loads(result.stdout)["error"]["message"]
     )
 
@@ -1682,10 +1684,19 @@ def test_table_data_warns_when_the_version_is_not_committed(tmp_path, rows, serv
     client.sample_table.return_value = rows
     client.list_dataversions.return_value = [MagicMock(status="Failed")]
 
-    argv = ["table", "data", "-c", "coll-a", "--name", "tbl-a", "--version", "dv-6"]
+    argv = [
+        "table",
+        "data",
+        "-c",
+        "coll-a",
+        "--name",
+        "tbl-a",
+        "--version",
+        "dv20261201-6",
+    ]
     result = _invoke([*argv, "-o", "jsonb"], client=client, tmp_path=tmp_path)
     assert result.exit_code == (0 if rows is not None else 5), result.output
-    assert f"Warning: version dv-6 failed; {served}" in result.stderr
+    assert f"Warning: version dv20261201-6 failed; {served}" in result.stderr
     if rows is not None:
         assert json.loads(result.stdout) == {
             "columns": [{"name": "a", "type": "i64"}],
@@ -1700,7 +1711,16 @@ def test_table_data_does_not_warn_for_a_committed_version(tmp_path):
     client.sample_table.return_value = pl.DataFrame({"a": [1]})
     client.list_dataversions.return_value = [MagicMock(status="Committed")]
 
-    argv = ["table", "data", "-c", "coll-a", "--name", "tbl-a", "--version", "dv-6"]
+    argv = [
+        "table",
+        "data",
+        "-c",
+        "coll-a",
+        "--name",
+        "tbl-a",
+        "--version",
+        "dv20261201-6",
+    ]
     result = _invoke(argv, client=client, tmp_path=tmp_path)
     assert result.exit_code == 0, result.output
     assert "Warning" not in result.stderr
