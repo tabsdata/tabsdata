@@ -29,7 +29,7 @@ from testi_tabsdatak.conn.redshift.backend import RedshiftDomain, dest_conn, sto
 
 from tabsdatak.conn.dev import DataGenSrcConn
 
-pytestmark = pytest.mark.redshift
+pytestmark = [pytest.mark.redshift, pytest.mark.xdist_group("redshift_seq")]
 
 # The functions these tests register live in `functions/`, checked in as a user
 # project would have them; that directory is the project_root they are bundled

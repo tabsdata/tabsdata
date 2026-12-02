@@ -17,7 +17,7 @@ from tabsdatax.itest.fixture.backends.redshiftserverless import (
 )
 from testi_tabsdatak.conn.redshift import cases
 
-pytestmark = pytest.mark.redshift
+pytestmark = [pytest.mark.redshift, pytest.mark.xdist_group("redshift_seq")]
 
 
 @redshiftserverless_domain("redshiftserverless")
