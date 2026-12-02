@@ -13,10 +13,10 @@
           {
             "Data": {
               "info": {
-                "column_count": 4,
+                "column_count": 2,
                 "data_bytes": "<masked>",
                 "row_count": 3,
-                "schema_hash": "sha256:ded3f5c77fc0657f7da49daa2e88041a5b926687cb2e437d2b6815adb73a1c4f"
+                "schema_hash": "sha256:c4f1b13b1432f27244bd87ea0afa23be0b59a13931c52a7fdbb0790aa6a9a695"
               },
               "table": "concat_all"
             }
@@ -24,10 +24,10 @@
           {
             "Data": {
               "info": {
-                "column_count": 4,
+                "column_count": 2,
                 "data_bytes": "<masked>",
                 "row_count": 2,
-                "schema_hash": "sha256:ded3f5c77fc0657f7da49daa2e88041a5b926687cb2e437d2b6815adb73a1c4f"
+                "schema_hash": "sha256:c4f1b13b1432f27244bd87ea0afa23be0b59a13931c52a7fdbb0790aa6a9a695"
               },
               "table": "first_only"
             }
@@ -123,19 +123,19 @@
     "output": [
       {
         "info": {
-          "column_count": 4,
+          "column_count": 2,
           "data_bytes": "<masked>",
           "row_count": 3,
-          "schema_hash": "sha256:ded3f5c77fc0657f7da49daa2e88041a5b926687cb2e437d2b6815adb73a1c4f"
+          "schema_hash": "sha256:c4f1b13b1432f27244bd87ea0afa23be0b59a13931c52a7fdbb0790aa6a9a695"
         },
         "table": "concat_all"
       },
       {
         "info": {
-          "column_count": 4,
+          "column_count": 2,
           "data_bytes": "<masked>",
           "row_count": 2,
-          "schema_hash": "sha256:ded3f5c77fc0657f7da49daa2e88041a5b926687cb2e437d2b6815adb73a1c4f"
+          "schema_hash": "sha256:c4f1b13b1432f27244bd87ea0afa23be0b59a13931c52a7fdbb0790aa6a9a695"
         },
         "table": "first_only"
       },

@@ -13,10 +13,10 @@
           {
             "Data": {
               "info": {
-                "column_count": 5,
+                "column_count": 4,
                 "data_bytes": "<masked>",
                 "row_count": 3,
-                "schema_hash": "sha256:0664f6e7b30b57f9dbab60298ed7bb6bfded87bbc79cf1e9b710e94ee78be2e8"
+                "schema_hash": "sha256:c5222b36149b6eac7c6a7fd8f3f0d2027091240fc0999f7a1f075281c72d8ecb"
               },
               "table": "enriched"
             }
@@ -85,10 +85,10 @@
     "output": [
       {
         "info": {
-          "column_count": 5,
+          "column_count": 4,
           "data_bytes": "<masked>",
           "row_count": 3,
-          "schema_hash": "sha256:0664f6e7b30b57f9dbab60298ed7bb6bfded87bbc79cf1e9b710e94ee78be2e8"
+          "schema_hash": "sha256:c5222b36149b6eac7c6a7fd8f3f0d2027091240fc0999f7a1f075281c72d8ecb"
         },
         "table": "enriched"
       },

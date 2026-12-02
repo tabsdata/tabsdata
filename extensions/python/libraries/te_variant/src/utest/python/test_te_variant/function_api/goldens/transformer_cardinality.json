@@ -13,10 +13,10 @@
           {
             "Data": {
               "info": {
-                "column_count": 3,
+                "column_count": 2,
                 "data_bytes": "<masked>",
                 "row_count": 5,
-                "schema_hash": "sha256:df378b7de96d155a921f5f52a85189fd7b3094b48f0cb0e57978feb02ccb0725"
+                "schema_hash": "sha256:c4f1b13b1432f27244bd87ea0afa23be0b59a13931c52a7fdbb0790aa6a9a695"
               },
               "table": "merged"
             }
@@ -76,10 +76,10 @@
     "output": [
       {
         "info": {
-          "column_count": 3,
+          "column_count": 2,
           "data_bytes": "<masked>",
           "row_count": 5,
-          "schema_hash": "sha256:df378b7de96d155a921f5f52a85189fd7b3094b48f0cb0e57978feb02ccb0725"
+          "schema_hash": "sha256:c4f1b13b1432f27244bd87ea0afa23be0b59a13931c52a7fdbb0790aa6a9a695"
         },
         "table": "merged"
       }

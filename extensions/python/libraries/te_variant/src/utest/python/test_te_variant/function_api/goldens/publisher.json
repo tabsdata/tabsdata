@@ -13,10 +13,10 @@
           {
             "Data": {
               "info": {
-                "column_count": 6,
+                "column_count": 4,
                 "data_bytes": "<masked>",
                 "row_count": 3,
-                "schema_hash": "sha256:338fd209243bdee0c26b54e79c61bb8c0ae3509d09a1f84de272c379c7cc8cf7"
+                "schema_hash": "sha256:a74be43d3dab3a66ee108b43bc95a6edcbbd5aeac0a6d716ea9b52f548423496"
               },
               "table": "orders_a"
             }
@@ -24,10 +24,10 @@
           {
             "Data": {
               "info": {
-                "column_count": 5,
+                "column_count": 3,
                 "data_bytes": "<masked>",
                 "row_count": 2,
-                "schema_hash": "sha256:a1966104f0a929f3be1c573c4475b7ab73058f3895082ace3b6830dd245b4a60"
+                "schema_hash": "sha256:2859a6f232f7f57fe8de785f517660092146eefe4490ed93a22e7cc121cad291"
               },
               "table": "orders_b"
             }
@@ -143,19 +143,19 @@
     "output": [
       {
         "info": {
-          "column_count": 6,
+          "column_count": 4,
           "data_bytes": "<masked>",
           "row_count": 3,
-          "schema_hash": "sha256:338fd209243bdee0c26b54e79c61bb8c0ae3509d09a1f84de272c379c7cc8cf7"
+          "schema_hash": "sha256:a74be43d3dab3a66ee108b43bc95a6edcbbd5aeac0a6d716ea9b52f548423496"
         },
         "table": "orders_a"
       },
       {
         "info": {
-          "column_count": 5,
+          "column_count": 3,
           "data_bytes": "<masked>",
           "row_count": 2,
-          "schema_hash": "sha256:a1966104f0a929f3be1c573c4475b7ab73058f3895082ace3b6830dd245b4a60"
+          "schema_hash": "sha256:2859a6f232f7f57fe8de785f517660092146eefe4490ed93a22e7cc121cad291"
         },
         "table": "orders_b"
       },
