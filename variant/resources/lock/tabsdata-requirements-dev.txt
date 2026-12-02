@@ -58,7 +58,7 @@ ghp-import==2.1.0
 gita==0.16.8.2
 gitdb==4.0.12
 gitpython==3.2.1
-google-api-core==2.44.0
+google-api-core==2.45.0
 google-auth==2.62.2
 google-cloud-core==2.8.0
 google-cloud-storage==3.17.1
@@ -96,7 +96,7 @@ linkify-it-py==2.2.0
 loguru==0.8.0
 markdown==3.11.4
 markdown-it-py==4.3.0
-markdown2==2.5.5
+markdown2==2.5.6
 markupsafe==3.0.4
 matplotlib==3.11.2
 maturin==1.16.0

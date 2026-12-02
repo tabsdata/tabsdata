@@ -13,7 +13,7 @@ anyio==4.16.0
 archspec==0.2.7
 asn1crypto==1.5.1
 attrs==26.1.0
-authlib==1.9.10
+authlib==1.9.11
 avro==1.12.2
 azure-common==1.1.28
 azure-core==1.41.0
@@ -32,7 +32,7 @@ boto3-stubs==1.43.123
 botocore==1.43.127
 botocore-stubs==1.43.126
 build==1.6.1
-cachetools==8.0.4
+cachetools==8.0.5
 certifi==2026.11.20
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
 charset-normalizer==3.5.3
@@ -56,7 +56,7 @@ fastparquet==2026.9.0
 filelock==3.32.7
 frozenlist==1.8.0
 fsspec==2026.9.0
-google-api-core==2.44.0
+google-api-core==2.45.0
 google-auth==2.62.2
 google-cloud-bigquery==3.47.0
 google-cloud-compute==1.56.0
