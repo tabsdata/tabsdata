@@ -63,7 +63,7 @@ codegen-units = 1
 debug = 0
 incremental = false
 lto = "fat"
-opt-level = "z"
+opt-level = 3
 panic = "abort"
 strip = "debuginfo"
 
