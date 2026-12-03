@@ -2,12 +2,12 @@
 // Copyright 2025 Tabsdata Inc.
 //
 
-use data_encoding::BASE32HEX_NOPAD;
 use polars::prelude::*;
 use pyo3_polars::derive::polars_expr;
 use rand::SeedableRng;
 use rand::rngs::{StdRng, SysRng};
 use serde::Deserialize;
+use std::time::{SystemTime, UNIX_EPOCH};
 use td_common::logging;
 use td_common::logging::LoggingOptions;
 use tracing::{Level, debug};
@@ -81,10 +81,14 @@ pub fn _identifier_generator_impl(
                 format!("Failed to seed the identifier generator: {error}").into(),
             )
         })?;
+        let timestamp = unix_ts_ms()?;
         let mut generator = V7Generator::with_rand010(rng);
         let mut buffer = [0u8; ID_LENGTH];
         for _ in 0..rows {
-            BASE32HEX_NOPAD.encode_mut(generator.generate().as_bytes(), &mut buffer);
+            encode_id(
+                generator.generate_or_reset_with_ts(timestamp).as_bytes(),
+                &mut buffer,
+            );
             column.append_value(std::str::from_utf8(&buffer).expect("base32hex is ASCII"));
         }
     }
@@ -92,12 +96,55 @@ pub fn _identifier_generator_impl(
     Ok(column.finish().into_series())
 }
 
+fn unix_ts_ms() -> PolarsResult<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .map_err(|error| {
+            PolarsError::ComputeError(
+                format!("Failed to read the clock for the identifier generator: {error}").into(),
+            )
+        })
+}
+
+#[inline]
+fn encode_id(bytes: &[u8; 16], out: &mut [u8; ID_LENGTH]) {
+    let value = u128::from_be_bytes(*bytes);
+    for (index, slot) in out.iter_mut().take(ID_LENGTH - 1).enumerate() {
+        *slot = BASE32HEX_ALPHABET[((value >> (123 - 5 * index)) & 0x1f) as usize];
+    }
+    out[ID_LENGTH - 1] = BASE32HEX_ALPHABET[((value & 0x07) << 2) as usize];
+}
+
 const ID_LENGTH: usize = 26;
+
+const BASE32HEX_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHIJKLMNOPQRSTUV";
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tableframe::expressions::dtypes::{every_dtype_series, through_plugin};
+    use data_encoding::BASE32HEX_NOPAD;
+    use rand::RngExt;
+
+    #[test]
+    fn test_encode_id_matches_base32hex_nopad() {
+        let mut inputs = vec![[0u8; 16], [0xff; 16]];
+        for bit in 0..128 {
+            inputs.push((1u128 << bit).to_be_bytes());
+            inputs.push((!(1u128 << bit)).to_be_bytes());
+        }
+        let mut rng = StdRng::try_from_rng(&mut SysRng).unwrap();
+        inputs.extend((0..100_000).map(|_| rng.random::<[u8; 16]>()));
+
+        let mut expected = [0u8; ID_LENGTH];
+        let mut actual = [0u8; ID_LENGTH];
+        for bytes in inputs {
+            BASE32HEX_NOPAD.encode_mut(&bytes, &mut expected);
+            encode_id(&bytes, &mut actual);
+            assert_eq!(actual, expected, "{bytes:?}");
+        }
+    }
 
     #[test]
     fn test_identifier_generator_of_every_dtype() {
@@ -131,7 +178,10 @@ mod tests {
                     })
                 })
                 .collect();
-            handles.into_iter().map(|handle| handle.join().unwrap()).collect()
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
         });
 
         let mut seen = HashSet::with_capacity(batches * rows);
