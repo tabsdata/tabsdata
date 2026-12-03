@@ -3,4 +3,3 @@
 #
 
 docker==7.2.0
-pymysql[rsa]==1.2.3

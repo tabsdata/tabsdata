@@ -2,5 +2,6 @@
 # Copyright 2026 Tabsdata Inc.
 #
 
+oracledb==26.1.0
 polars==2.1.0
 sqlalchemy==2.0.55
