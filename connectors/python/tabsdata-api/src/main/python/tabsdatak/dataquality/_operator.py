@@ -400,7 +400,9 @@ class Trends(_api.JsonSerde):
     :categories: dq-operator
 
     Each run rewrites the whole table: the previous version is read back,
-    merged with the new summary and re-tiered. Every run counts towards its
+    merged with the new summary and re-tiered. A run that wrote no summary
+    (its function returned `None` for the table) adds nothing, and the trend
+    table gets no new version. Every run counts towards its
     week and month bucket from its first execution, so the three tiers cover
     overlapping spans of the same history. Run rows are dropped after `days`,
     week rows after `weeks` and month rows after `months`, each tier expiring

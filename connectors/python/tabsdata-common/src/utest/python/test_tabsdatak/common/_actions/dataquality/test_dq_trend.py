@@ -32,11 +32,14 @@ from tabsdatak.common._actions.dataquality.trend import (
     cleanup_trend_tfr_mod,
     dq_trend_tfr,
 )
+from tabsdatak.tableframe import TableFrame
 from tabsdatak.tableframe._core.hooks import tableframe_of
 from tabsdatak.tableframe._engine.constant.column.names import (
     TD_TIMESTAMP_SYSTEM_COLUMN_NAME,
     TD_TRANSACTION_SYSTEM_COLUMN_NAME,
 )
+from tabsdatak.tableframe._engine.model.frame import DataVersion
+from tabsdatak.tableframe._engine.taxonomy.frame import CreationMode
 
 pytestmark = pytest.mark.dq
 
@@ -88,6 +91,33 @@ def summary(at: datetime, txn: str, rows: list[dict] | None = None):
     columns[TD_TIMESTAMP_SYSTEM_COLUMN_NAME] = [at] * len(rows)
     columns[TD_TRANSACTION_SYSTEM_COLUMN_NAME] = [txn] * len(rows)
     return tableframe_of(pl.LazyFrame(columns, schema_overrides=SUMMARY_DTYPES))
+
+
+def read_summary(at: datetime, txn: str, logical: str, created: str, rows=None):
+    """A summary table version as the runner hands it: read from `logical`,
+    holding the data of `created` -- `logical` itself, or an earlier version
+    when the run that made `logical` wrote no summary. The server stamps the
+    version read's transaction and time on every row."""
+    rows = rows if rows is not None else [classifier("@td.dq.a_ok")]
+    columns = {key: [row[key] for row in rows] for key in rows[0]}
+    version = (
+        DataVersion
+        .builder()
+        .with_execution(f"exec-{txn}")
+        .with_transaction(txn)
+        .with_version(f"physical-{created}")
+        .with_logical(logical)
+        .with_created(created)
+        .with_timestamp(at)
+        .build()
+    )
+    lf = pl.LazyFrame(
+        columns,
+        schema_overrides={
+            k: t for k, t in SUMMARY_DTYPES.items() if k in columns
+        },
+    )
+    return TableFrame._build(lf, CreationMode.MUT, idx=0, version=version)
 
 
 def roll(summary_tf, prev=None, days=DAYS, weeks=WEEKS, months=MONTHS):
@@ -475,6 +505,35 @@ def test_an_idle_parent_re_feeding_its_last_summary_changes_nothing():
 
     replayed = roll(summary(MONDAY, "txn-1"), idle)
     assert sum(counts(replayed, Grain.MONTH)) == 2
+
+
+def test_a_summary_version_without_data_of_its_own_adds_no_run():
+    # The function returned None: its run wrote a summary version that holds
+    # the previous one's data, under the new transaction and time. Counting it
+    # would count the previous run twice; the trend writes no new version.
+    first = roll(read_summary(MONDAY, "txn-1", "v1", "v1"))
+    again = read_summary(MONDAY + timedelta(seconds=7), "txn-2", "v2", "v1")
+    assert roll(again, stored(first)) is None
+
+
+def test_runs_around_one_that_wrote_no_summary_are_counted_once_each():
+    trend = None
+    for at, txn, logical, created in [
+        (MONDAY, "txn-1", "v1", "v1"),
+        (MONDAY + timedelta(seconds=7), "txn-2", "v2", "v1"),
+        (MONDAY + timedelta(seconds=14), "txn-3", "v3", "v3"),
+    ]:
+        rolled = roll(read_summary(at, txn, logical, created), trend)
+        trend = stored(rolled) if rolled is not None else trend
+    run = grain(trend, Grain.RUN)
+    assert run[TrendColumns.TXN.value].to_list() == ["txn-1", "txn-3"]
+    assert run[TrendColumns.BUCKET.value].to_list() == [
+        MONDAY,
+        MONDAY + timedelta(seconds=14),
+    ]
+    assert counts(trend, Grain.WEEK) == [2]
+    assert counts(trend, Grain.MONTH, TrendColumns.PASSED) == [6]
+    assert ledger_txns(trend) == ["txn-1", "txn-3"]
 
 
 def test_the_mark_is_the_newest_instant_folded_so_far():

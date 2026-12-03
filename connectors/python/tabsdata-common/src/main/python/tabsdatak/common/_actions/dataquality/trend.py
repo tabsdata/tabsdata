@@ -248,6 +248,15 @@ def roll_trend(
     )
 
 
+def _counted_before(summary: TableFrame) -> bool:
+    """Whether the summary version read holds an earlier version's data: its run
+    wrote no summary (the function returned ``None``), so the rows are those the
+    trend already counted, stamped with this run's transaction and time. A frame
+    not read from a table says nothing, and is taken as new."""
+    context = summary.context
+    return context.version_created not in (None, context.version_logical)
+
+
 def dq_trend_tfr(
     summary: TableFrameSpec,
     prev: TableFrameSpec,
@@ -255,7 +264,9 @@ def dq_trend_tfr(
     weeks: int,
     months: int,
 ) -> TableFrameSpec:
-    if summary is None:
+    """The next trend table, or ``None`` (no new version) when there is no
+    summary or the one read holds no data of its own."""
+    if summary is None or _counted_before(summary):
         return None
     points = points_from_summary(summary)
     now = points.max_for(TrendColumns.BUCKET.value)
