@@ -2,7 +2,7 @@
 # Copyright 2026 Tabsdata Inc.
 #
 
-polars==2.1.0
+polars[rt64]==2.1.0
 pyarrow==26.0.0
 pydantic==2.14.2
 pywin32==312; platform_system == "Windows"

@@ -68,7 +68,7 @@ ta-tableframe = { workspace = true }
 # External dependencies
 
 chrono = { workspace = true }
-polars = { workspace = true, features = ["default", "fmt", "dtype-full", "timezones"] }
+polars = { workspace = true, features = ["default", "fmt", "dtype-full", "timezones", "bigidx"] }
 polars-plan = { workspace = true, features = ["python"] }
 polars-mem-engine = { workspace = true, features = ["python"] }
 polars-expr = { workspace = true }

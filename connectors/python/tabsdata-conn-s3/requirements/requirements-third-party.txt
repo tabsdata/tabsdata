@@ -2,4 +2,4 @@
 # Copyright 2026 Tabsdata Inc.
 #
 
-polars==2.1.0
+polars[rt64]==2.1.0

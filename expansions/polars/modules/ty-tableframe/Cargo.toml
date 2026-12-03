@@ -72,7 +72,7 @@ dashmap = { workspace = true }
 data-encoding = { workspace = true }
 grok = { workspace = true }
 indexmap = { workspace = true }
-polars = { workspace = true, features = ["default", "fmt", "dtype-full", "timezones"] }
+polars = { workspace = true, features = ["default", "fmt", "dtype-full", "timezones", "bigidx"] }
 polars-plan = { workspace = true, features = ["python"] }
 polars-mem-engine = { workspace = true, features = ["python"] }
 polars-expr = { workspace = true }

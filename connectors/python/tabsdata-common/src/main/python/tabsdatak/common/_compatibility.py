@@ -75,10 +75,9 @@ def check_sticky_version_package(package: str, tabsdata_package_requires) -> Non
         return
     package_required_version = None
     for tabsdata_package_require in tabsdata_package_requires:
-        if tabsdata_package_require.startswith(f"{package}=="):
-            package_required_version = (
-                tabsdata_package_require.split("==")[1].split(";")[0].strip()
-            )
+        name, pinned, rest = tabsdata_package_require.partition("==")
+        if pinned and name.split("[")[0].strip() == package:
+            package_required_version = rest.split(";")[0].strip()
             break
     if package_required_version is None:
         return

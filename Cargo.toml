@@ -561,7 +561,7 @@ version = "0.2.17"
 
 [workspace.dependencies.polars]
 version = "0.55.2"
-features = ["lazy", "polars-lazy", "async", "csv", "json", "parquet", "cloud", "aws", "azure", "gcp", "sql", "dtype-full", "timezones"]
+features = ["lazy", "polars-lazy", "async", "csv", "json", "parquet", "cloud", "aws", "azure", "gcp", "sql", "dtype-full", "timezones", "bigidx"]
 
 [workspace.dependencies.polars-io]
 version = "0.55.2"

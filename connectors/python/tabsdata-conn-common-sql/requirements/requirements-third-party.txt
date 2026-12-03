@@ -4,7 +4,7 @@
 
 orjson==3.13.0
 pandas==3.1.0
-polars==2.1.0
+polars[rt64]==2.1.0
 pyarrow==26.0.0
 pydantic==2.14.2
 sqlalchemy==2.0.55

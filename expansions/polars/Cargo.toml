@@ -121,7 +121,7 @@ version = "1.21.4"
 
 [workspace.dependencies.polars]
 version = "0.55.2"
-features = ["default", "fmt", "dtype-full", "timezones"]
+features = ["default", "fmt", "dtype-full", "timezones", "bigidx"]
 
 [workspace.dependencies.polars-plan]
 version = "0.55.2"

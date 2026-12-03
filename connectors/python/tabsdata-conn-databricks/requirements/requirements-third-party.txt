@@ -5,7 +5,7 @@
 databricks-sdk==0.158.0
 databricks-sql-connector==4.8.0
 databricks-sqlalchemy==2.0.10
-polars==2.1.0
+polars[rt64]==2.1.0
 pyarrow==26.0.0
 requests==2.34.2
 tenacity==9.2.1

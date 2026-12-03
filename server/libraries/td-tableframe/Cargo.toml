@@ -71,7 +71,7 @@ ta-tableframe = { workspace = true }
 
 # External dependencies
 
-polars = { workspace = true, features = ["lazy"] }
+polars = { workspace = true, features = ["lazy", "bigidx"] }
 
 [dev-dependencies]
 td-tableframe = { workspace = true, features = ["td-test"] }

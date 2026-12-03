@@ -74,6 +74,18 @@ def test_check_sticky_version_package_raises_on_mismatch(monkeypatch):
     assert "0.9.0" in msg
 
 
+def test_check_sticky_version_package_reads_pins_with_extras(monkeypatch):
+    monkeypatch.setattr(
+        "tabsdatak.common._compatibility.version",
+        lambda _pkg: "0.9.0",
+    )
+    with pytest.raises(PackageVersionError) as ei:
+        check_sticky_version_package(
+            "polars", ["polars-runtime-64==0.9.0", "polars[rt64]==1.2.3"]
+        )
+    assert "1.2.3" in str(ei.value)
+
+
 def test_check_sticky_version_package_silent_on_match(monkeypatch):
     monkeypatch.setattr(
         "tabsdatak.common._compatibility.version",
