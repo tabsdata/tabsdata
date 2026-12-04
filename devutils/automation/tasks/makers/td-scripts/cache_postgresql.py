@@ -75,9 +75,15 @@ HOMEBREW_PGVECTOR = "https://ghcr.io/v2/homebrew/core/pgvector"
 HOMEBREW_HEADERS = {"Authorization": "Bearer QQ=="}
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
 PGDG_PGVECTOR_BUILD = "1.pgdg22.04+2"
-PGDG_PGVECTOR_DOWNLOAD = (
-    "https://apt.postgresql.org/pub/repos/apt/pool/main/p/pgvector"
+PGDG_PGVECTOR_PACKAGE = (
+    "/pub/repos/apt/pool/main/p/pgvector"
     "/postgresql-{major}-pgvector_{version}-{build}_{arch}.deb"
+)
+# PGDG's pool keeps only the current build of a package; a build it has replaced
+# lives on in its archive, under the same path.
+PGDG_PGVECTOR_DOWNLOADS = (
+    "https://apt.postgresql.org" + PGDG_PGVECTOR_PACKAGE,
+    "https://apt-archive.postgresql.org" + PGDG_PGVECTOR_PACKAGE,
 )
 WINDOWS_PGVECTOR_DOWNLOAD = (
     "https://github.com/andreiramani/pgvector_pgsql_windows/releases/download"
@@ -323,6 +329,10 @@ def open_url(url: str, accept: str | None = None, headers: dict | None = None):
     )
 
 
+def is_not_found(error: Exception) -> bool:
+    return isinstance(error, urllib.error.HTTPError) and error.code == 404
+
+
 def resolve_version(report: Report) -> str:
     override = os.getenv("TD_POSTGRESQL_VERSION")
     if override:
@@ -401,7 +411,9 @@ def download(
     what: str = f"PostgreSQL {PINNED_VERSION}",
     headers: dict | None = None,
     sha256: str | None = None,
+    fallbacks: tuple[str, ...] = (),
 ) -> None:
+    pending = list(fallbacks)
     temporary = destination.with_suffix(destination.suffix + ".partial")
     if temporary.exists():
         temporary.unlink()
@@ -460,7 +472,10 @@ def download(
                 )
                 if temporary.exists():
                     temporary.unlink()
-                if attempt < DOWNLOAD_ATTEMPTS:
+                if pending and is_not_found(error):
+                    report.warn(f"{what} is not at {url}; trying {pending[0]}")
+                    url = pending.pop(0)
+                elif attempt < DOWNLOAD_ATTEMPTS:
                     time.sleep(DOWNLOAD_BACKOFF_SECONDS * attempt)
 
     report.warn(
@@ -694,13 +709,16 @@ def pgvector_archive(version: str, major: str, target: str, report: Report) -> P
         url = WINDOWS_PGVECTOR_DOWNLOAD.format(version=version, major=major)
         download(url, path, report, what=what)
     elif target.endswith("linux-gnu"):
-        url = PGDG_PGVECTOR_DOWNLOAD.format(
-            major=major,
-            version=version,
-            build=urllib.parse.quote(PGDG_PGVECTOR_BUILD),
-            arch=debian_architecture(target),
+        urls = tuple(
+            template.format(
+                major=major,
+                version=version,
+                build=urllib.parse.quote(PGDG_PGVECTOR_BUILD),
+                arch=debian_architecture(target),
+            )
+            for template in PGDG_PGVECTOR_DOWNLOADS
         )
-        download(url, path, report, what=what)
+        download(urls[0], path, report, what=what, fallbacks=urls[1:])
     elif target.endswith("apple-darwin"):
         with open_url(
             f"{HOMEBREW_PGVECTOR}/manifests/{version}",
