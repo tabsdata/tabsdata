@@ -69,12 +69,12 @@ RELEASE_DOWNLOAD = (
 
 GITHUB_HOSTS = frozenset({"api.github.com", "github.com"})
 
-PGVECTOR_VERSION = "0.8.6"
+PGVECTOR_VERSION = "0.8.7"
 PGVECTOR_MARKER = ".td-pgvector"
 HOMEBREW_PGVECTOR = "https://ghcr.io/v2/homebrew/core/pgvector"
 HOMEBREW_HEADERS = {"Authorization": "Bearer QQ=="}
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
-PGDG_PGVECTOR_BUILD = "1.pgdg22.04+2"
+PGDG_PGVECTOR_BUILD = "2.pgdg22.04+1"
 PGDG_PGVECTOR_PACKAGE = (
     "/pub/repos/apt/pool/main/p/pgvector"
     "/postgresql-{major}-pgvector_{version}-{build}_{arch}.deb"
@@ -87,7 +87,7 @@ PGDG_PGVECTOR_DOWNLOADS = (
 )
 WINDOWS_PGVECTOR_DOWNLOAD = (
     "https://github.com/andreiramani/pgvector_pgsql_windows/releases/download"
-    "/{version}_{major}/vector.v{version}-pg{major}.zip"
+    "/{version}/vector.v{version}-pg{major}.zip"
 )
 PGVECTOR_LIBRARY = re.compile(r"\.(dll|dylib|so)$")
 PGVECTOR_EXTENSION = re.compile(r"\.(control|sql)$")
