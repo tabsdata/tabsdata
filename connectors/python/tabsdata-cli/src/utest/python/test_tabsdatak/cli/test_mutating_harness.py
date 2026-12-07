@@ -634,7 +634,6 @@ def test_fn_register_maps_flags_to_register_function(tmp_path):
         local_packages=None,
         reuse_tables=True,
         enabled=True,
-        requirements=None,
         confine_to=None,
         base_path="bp",
     )
@@ -671,7 +670,6 @@ def test_fn_update_maps_flags_to_update_function(tmp_path):
         local_packages=None,
         reuse_tables=False,
         enabled=True,
-        requirements=None,
         confine_to=None,
         base_path=None,
         reset_state=True,
@@ -1173,7 +1171,6 @@ def test_fn_patch_emits_the_patch_record(tmp_path):
     assert "Patch registered successfully\nPatch id: PV1\nPatches:  fv1\n" in (
         human.stdout
     )
-
 
 
 def test_an_ack_keeps_the_key_fields_unless_asked_for_more():

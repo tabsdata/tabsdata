@@ -907,8 +907,7 @@
    "paths": {
     "--dir-to-bundle": "read",
     "--local-pkg": "read",
-    "--path": "read",
-    "--requirements": "read"
+    "--path": "read"
    }
   },
   "parameters": [
@@ -1046,7 +1045,6 @@
     "--dir-to-bundle": "read",
     "--local-pkg": "read",
     "--path": "read",
-    "--requirements": "read",
     "--source": "read"
    }
   },
@@ -1110,8 +1108,7 @@
    "paths": {
     "--dir-to-bundle": "read",
     "--local-pkg": "read",
-    "--path": "read",
-    "--requirements": "read"
+    "--path": "read"
    }
   },
   "parameters": [
@@ -1243,8 +1240,7 @@
    "paths": {
     "--dir-to-bundle": "read",
     "--local-pkg": "read",
-    "--path": "read",
-    "--requirements": "read"
+    "--path": "read"
    }
   },
   "parameters": [

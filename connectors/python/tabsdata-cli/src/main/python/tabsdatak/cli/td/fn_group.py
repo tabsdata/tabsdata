@@ -94,15 +94,18 @@ def _environment_options(command):
             "that tree and have no module that tree also has."
         ),
     )(command)
-    return click.option(
-        "--requirements",
-        type=click.Path(),
-        help=(
-            "Path to a requirements.yaml to embed in the bundle verbatim, "
-            "instead of the snapshot of this machine's Python environment. "
-            "Use it when the runtime environment differs from this one."
-        ),
-    )(command)
+    return _unused_option("--requirements")(command)
+
+
+def _unused_option(name: str, **attrs):
+    def warn(ctx: click.Context, param, value):
+        if value:
+            click.echo(
+                f"Warning: '{name}' is deprecated and not used; it will be removed.",
+                err=True,
+            )
+
+    return click.option(name, hidden=True, expose_value=False, callback=warn, **attrs)
 
 
 _dir_to_bundle_option = click.option(
@@ -209,10 +212,10 @@ def _checked(
     ctx: click.Context,
     path: str,
     dir_to_bundle: str | None,
-    requirements: str | None,
     local_pkg: str | None,
     coll: str | None,
     name: str | None,
+    requirements: str | None = None,
 ) -> dict:
     from tabsdatak.cli._fn_check import check_function
 
@@ -739,7 +742,6 @@ def list_functions(ctx: click.Context, coll: str):
     paths={
         "--path": "read",
         "--dir-to-bundle": "read",
-        "--requirements": "read",
         "--local-pkg": "read",
     },
 )
@@ -772,7 +774,6 @@ def check(
     ctx: click.Context,
     path: str,
     dir_to_bundle: str,
-    requirements: str,
     local_pkg: str,
     coll: str,
     name: str,
@@ -789,7 +790,7 @@ def check(
         verify_login_or_prompt(ctx)
     try:
         local_pkg = _checked_local_pkg(local_pkg, path, dir_to_bundle)
-        result = _checked(ctx, path, dir_to_bundle, requirements, local_pkg, coll, name)
+        result = _checked(ctx, path, dir_to_bundle, local_pkg, coll, name)
     except Exception as e:
         raise command_failure(ctx, "check function", e)
     _render_check(ctx, result)
@@ -802,7 +803,6 @@ def check(
     paths={
         "--path": "read",
         "--dir-to-bundle": "read",
-        "--requirements": "read",
         "--local-pkg": "read",
     },
     lower={"--dry-run": "read"},
@@ -862,7 +862,6 @@ def register(
     description: str,
     path: str,
     dir_to_bundle: str,
-    requirements: str,
     local_pkg: str,
     reuse_tables: bool,
     enabled: bool,
@@ -892,9 +891,7 @@ def register(
         server: TabsdataServer = ctx.obj["tabsdataserver"]
         local_pkg = _checked_local_pkg(local_pkg, path, dir_to_bundle)
         if dry_run:
-            result = _checked(
-                ctx, path, dir_to_bundle, requirements, local_pkg, coll, None
-            )
+            result = _checked(ctx, path, dir_to_bundle, local_pkg, coll, None)
             function_name = (result["function"] or {}).get("name")
             existing = update and function_name and _exists(server, coll, function_name)
             _render_check(
@@ -928,7 +925,6 @@ def register(
             "local_packages": _sdk_local_packages(local_pkg),
             "reuse_tables": reuse_tables,
             "enabled": enabled,
-            "requirements": requirements,
             "base_path": base_path,
         }
         with bundle_confinement() as confine_to:
@@ -1151,7 +1147,6 @@ def _after(
     paths={
         "--path": "read",
         "--dir-to-bundle": "read",
-        "--requirements": "read",
         "--local-pkg": "read",
     },
     escalate={
@@ -1229,7 +1224,6 @@ def update(
     description: str,
     path: str,
     dir_to_bundle: str,
-    requirements: str,
     local_pkg: str,
     reuse_tables: bool,
     enabled: bool,
@@ -1253,9 +1247,7 @@ def update(
     try:
         local_pkg = _checked_local_pkg(local_pkg, path, dir_to_bundle)
         if dry_run:
-            result = _checked(
-                ctx, path, dir_to_bundle, requirements, local_pkg, coll, name
-            )
+            result = _checked(ctx, path, dir_to_bundle, local_pkg, coll, name)
             _render_check(ctx, result, action="update", collection=coll, name=name)
             return
         progress(ctx, f"Updating function '{name}' in collection '{coll}'")
@@ -1273,7 +1265,6 @@ def update(
                 local_packages=_sdk_local_packages(local_pkg),
                 reuse_tables=reuse_tables,
                 enabled=enabled,
-                requirements=requirements,
                 confine_to=confine_to,
                 base_path=base_path,
                 reset_state=reset_state,
@@ -1386,7 +1377,6 @@ def set_function_enabled(ctx: click.Context, name: str, coll: str, enabled: bool
     paths={
         "--path": "read",
         "--dir-to-bundle": "read",
-        "--requirements": "read",
         "--local-pkg": "read",
         "--source": "read",
     },
@@ -1421,16 +1411,7 @@ def set_function_enabled(ctx: click.Context, name: str, coll: str, enabled: bool
     ),
     type=click.Path(),
 )
-@click.option(
-    "--add-package",
-    "add_package",
-    multiple=True,
-    help=(
-        "Package requirement (e.g. 'requests==2.32.3') added to the kept "
-        "requirements, replacing any pin of the same package; repeatable. "
-        "Only with '--source', and not with '--requirements'."
-    ),
-)
+@_unused_option("--add-package", multiple=True)
 @_environment_options
 @_dry_run_option
 @ack_options
@@ -1444,8 +1425,6 @@ def patch(
     description: str,
     dir_to_bundle: str,
     source: str,
-    add_package: tuple[str, ...],
-    requirements: str,
     local_pkg: str,
     dry_run: bool,
 ):
@@ -1459,8 +1438,8 @@ def patch(
 
     With '--source', the patch is the bundle of '--fn-version' with only the
     module that defines the function replaced, so its sibling modules, its
-    requirements and its local packages carry over ('--requirements' and
-    '--local-pkg' replace them).
+    requirements and its local packages carry over ('--local-pkg' replaces
+    the latter).
 
     A patch is the only way to change the code a planned run executes:
     both 'tdk fnrun replay' and 'tdk plan recover' / 'tdk fnrun recover'
@@ -1472,21 +1451,15 @@ def patch(
         raise click.UsageError(
             "'--source' replaces '--path' and '--dir-to-bundle'; pass one or the other."
         )
-    if add_package and not source:
-        raise click.UsageError("'--add-package' applies only together with '--source'.")
-    if add_package and requirements:
-        raise click.UsageError(
-            "'--add-package' adds to the parent bundle's requirements, which "
-            "'--requirements' replaces; pass one or the other."
-        )
     if not source:
         path = _function_path(ctx, path)
     try:
-        with _patch_tree(ctx, fn_version, source, add_package) as tree:
+        with _patch_tree(ctx, fn_version, source) as tree:
+            requirements = None
             if tree is not None:
-                path, dir_to_bundle = tree.path, str(tree.project_root)
-                if requirements is None and tree.requirements is not None:
+                if tree.requirements is not None:
                     requirements = str(tree.requirements)
+                path, dir_to_bundle = tree.path, str(tree.project_root)
             local_pkg = _checked_local_pkg(local_pkg, path, dir_to_bundle)
             staged = _sdk_local_packages(local_pkg)
             if tree is not None and not local_pkg:
@@ -1495,7 +1468,7 @@ def patch(
                     local_pkg = staged[0]
             if dry_run:
                 result = _checked(
-                    ctx, path, dir_to_bundle, requirements, local_pkg, coll, name
+                    ctx, path, dir_to_bundle, local_pkg, coll, name, requirements
                 )
                 _render_check(
                     ctx,
@@ -1557,7 +1530,6 @@ def _patch_tree(
     ctx: click.Context,
     fn_version: str,
     source: str | None,
-    add_package: tuple[str, ...],
 ) -> Iterator:
     """The bundle of ``fn_version`` with ``source`` spliced in, or ``None``
     without ``source``. It is built under the machine run's ``confine_to``
@@ -1575,9 +1547,7 @@ def _patch_tree(
     ) as tmp:
         archive = Path(tmp) / "parent.tar.zst"
         server.download_function_bundle(fn_version, str(archive))
-        yield splice_function_source(
-            archive, new_source, Path(tmp) / "bundle", add_packages=add_package
-        )
+        yield splice_function_source(archive, new_source, Path(tmp) / "bundle")
 
 
 def _require_valid_source(path: str, source: str) -> None:

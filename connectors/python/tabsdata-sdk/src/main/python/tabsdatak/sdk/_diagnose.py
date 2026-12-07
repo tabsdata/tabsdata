@@ -90,8 +90,8 @@ _MATCHERS: tuple[tuple[Category, re.Pattern[str]], ...] = (
 
 HINTS: dict[Category, str] = {
     Category.MISSING_DEPENDENCY: (
-        "Add the package to the function's requirements, patch it with "
-        "'tdk fn patch' and replay the run."
+        "Add the package to the server's function environment with "
+        "'tdkserver venv update', then replay the run."
     ),
     Category.SCHEMA_MISMATCH: (
         "Compare the input schema with 'tdk table schema', patch the function "

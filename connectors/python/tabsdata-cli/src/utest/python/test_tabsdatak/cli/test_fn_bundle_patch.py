@@ -179,13 +179,14 @@ def test_patch_source_splices_into_the_parent_bundle(tmp_path):
     assert client.download_function_bundle.call_args.args[0] == "FV1"
     assert seen["module"] == _NEW
     assert seen["helpers"] is True
-    assert seen["requirements"]["publicPackages"] == ["polars==1.0", "x==1"]
+    assert seen["requirements"]["publicPackages"] == ["polars==1.0"]
+    assert "'--add-package' is deprecated and not used" in result.stderr
     assert seen["info"].func.__name__ == "clean"
     assert seen["info"].func.__module__ == "pkg.mod"
     assert not seen["root"].exists()
 
 
-def test_patch_source_keeps_an_explicit_requirements_file(tmp_path):
+def test_patch_source_ignores_an_explicit_requirements_file(tmp_path):
     client = _client()
     requirements = tmp_path / "req.yaml"
     requirements.write_text("pythonVersion: 3.12.1\npublicPackages: []\n")
@@ -198,7 +199,8 @@ def test_patch_source_keeps_an_explicit_requirements_file(tmp_path):
     ]
     result = _invoke(argv, tmp_path, client)
     assert result.exit_code == 0, result.output
-    assert client.patch_function.call_args.kwargs["requirements"] == str(requirements)
+    assert client.patch_function.call_args.kwargs["requirements"] != str(requirements)
+    assert "'--requirements' is deprecated and not used" in result.stderr
 
 
 def test_patch_source_rejects_source_without_the_function(tmp_path):
@@ -239,13 +241,6 @@ def test_patch_source_excludes_path_options(extra, tmp_path):
     assert client.download_function_bundle.call_count == 0
 
 
-def test_add_package_needs_source(tmp_path):
-    client = _client()
-    argv = [*_PATCH, "--path", "/x.py::f", "--add-package", "x==1", "--machine"]
-    result = _invoke(argv, tmp_path, client)
-    assert result.exit_code == ExitCode.USAGE, result.output
-
-
 def test_patch_source_is_bundled_confined_to_the_machine_directory(
     tmp_path, machine_settings
 ):
@@ -284,40 +279,6 @@ def test_patch_source_bundles_the_parent_local_packages_again(tmp_path):
         ("mypkg", ["setup.py"]),
         ("otherpkg", ["pyproject.toml"]),
     ]
-
-
-def test_add_package_replaces_the_pin_of_the_same_package(tmp_path):
-    client = _client()
-    seen = {}
-
-    def patch_function(coll, name, info, project_root, **kwargs):
-        seen["requirements"] = yaml.safe_load(Path(kwargs["requirements"]).read_text())
-        return {"id": "PV1"}
-
-    client.patch_function.side_effect = patch_function
-    argv = [*_PATCH, "--source", _source(tmp_path / "src")]
-    argv += [
-        "--add-package",
-        "Polars==1.5",
-        "--add-package",
-        "requests>=2",
-        "--machine",
-    ]
-    result = _invoke(argv, tmp_path, client)
-    assert result.exit_code == ExitCode.OK, result.output
-    assert seen["requirements"]["publicPackages"] == ["Polars==1.5", "requests>=2"]
-
-
-def test_add_package_and_requirements_exclude_each_other(tmp_path):
-    client = _client()
-    requirements = tmp_path / "req.yaml"
-    requirements.write_text("pythonVersion: 3.12.1\n")
-    argv = [*_PATCH, "--source", _source(tmp_path / "src"), "--add-package", "x==1"]
-    result = _invoke(
-        [*argv, "--requirements", str(requirements), "--machine"], tmp_path, client
-    )
-    assert result.exit_code == ExitCode.USAGE, result.output
-    assert client.download_function_bundle.call_count == 0
 
 
 def test_bundle_extract_refuses_a_non_empty_directory(tmp_path):

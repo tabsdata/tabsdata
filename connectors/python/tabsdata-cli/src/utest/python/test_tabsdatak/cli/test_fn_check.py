@@ -440,7 +440,7 @@ def _fn_argv(command: str) -> list[str]:
 
 
 @pytest.mark.parametrize("command", ["register", "update", "patch"])
-def test_requirements_and_local_packages_reach_the_sdk(command, tmp_path):
+def test_the_local_package_reaches_the_sdk_and_requirements_do_not(command, tmp_path):
     client = _client()
     package = tmp_path / "pkg"
     package.mkdir()
@@ -461,7 +461,8 @@ def test_requirements_and_local_packages_reach_the_sdk(command, tmp_path):
         result = _invoke(argv, tmp_path, client)
     assert result.exit_code == 0, result.output
     kwargs = getattr(client, f"{command}_function").call_args.kwargs
-    assert kwargs["requirements"] == "req.yaml"
+    assert not kwargs.get("requirements")
+    assert "'--requirements' is deprecated and not used" in result.stderr
     assert kwargs["local_packages"] == [str(package)]
 
 

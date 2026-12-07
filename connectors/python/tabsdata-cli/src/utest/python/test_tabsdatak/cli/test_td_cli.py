@@ -104,8 +104,8 @@ def test_subcommand_help_loads_without_error(subcommand):
 
 
 # ---------------------------------------------------------------------------
-# `tdk fn register` surface (--path / --dir-to-bundle / --requirements /
-# --local-pkg / --storage-path / --update / --dry-run).
+# `tdk fn register` surface (--path / --dir-to-bundle / --local-pkg /
+# --storage-path / --update / --dry-run).
 # ---------------------------------------------------------------------------
 
 
@@ -118,7 +118,7 @@ def test_fn_register_help_advertises_flags():
     assert "--dir-to-bundle" in out
     assert "--update" in out
     assert "--storage-path" in out
-    assert "--requirements" in out
+    assert "--requirements" not in out
     assert "--local-pkg" in out
     assert "--dry-run" in out
     assert "--base-path" not in out

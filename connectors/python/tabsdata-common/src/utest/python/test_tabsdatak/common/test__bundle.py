@@ -602,27 +602,10 @@ def test_splice_replaces_the_defining_module_and_keeps_its_siblings(tmp_path):
     assert spliced.requirements == tmp_path / "tree" / BUNDLE_REQUIREMENTS_FILENAME
 
 
-def test_splice_merges_added_packages_into_the_parent_requirements(tmp_path):
-    spliced = splice_function_source(
-        _parent_bundle(tmp_path),
-        "NEW = 1\n",
-        tmp_path / "tree",
-        add_packages=["Requests==2.0", "polars==1.0"],
-    )
-    manifest = yaml.safe_load(spliced.requirements.read_text())
-    assert manifest["pythonVersion"] == "3.12.1"
-    assert manifest["publicPackages"] == ["polars==1.0", "Requests==2.0"]
-
-
 def test_splice_without_parent_requirements(tmp_path):
     archive = _parent_bundle(tmp_path, requirements=False)
     plain = splice_function_source(archive, "x = 1\n", tmp_path / "a")
     assert plain.requirements is None
-    spliced = splice_function_source(
-        archive, "x = 1\n", tmp_path / "b", add_packages=["extra==1"]
-    )
-    packages = yaml.safe_load(spliced.requirements.read_text())["publicPackages"]
-    assert "extra==1" in packages
 
 
 def test_splice_replaces_a_package_init_module(tmp_path):

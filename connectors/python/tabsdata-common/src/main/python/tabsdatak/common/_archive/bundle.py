@@ -46,7 +46,6 @@ import inspect
 import json
 import logging
 import os
-import re
 import shutil
 import tarfile
 import tempfile
@@ -359,27 +358,6 @@ class SplicedBundle:
     local_packages: tuple[Path, ...] = ()
 
 
-def _package_name(requirement: str) -> str:
-    name = re.split(r"[\s\[<>=!~;@(]", requirement.strip(), maxsplit=1)[0]
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
-def _merged_pins(pinned: Iterable[str], packages: Iterable[str]) -> list[str]:
-    """`pinned` with each of `packages` added, replacing any requirement on
-    the same package (names compared as PEP 503 normalises them)."""
-    added = {_package_name(package): package for package in packages}
-    kept = [p for p in pinned if _package_name(p) not in added]
-    return sorted([*kept, *added.values()], key=str.casefold)
-
-
-def _merge_packages(requirements: Path, packages: Iterable[str]) -> None:
-    manifest = yaml.safe_load(requirements.read_text(encoding="utf-8")) or {}
-    manifest[_PUBLIC_PACKAGES_KEY] = _merged_pins(
-        manifest.get(_PUBLIC_PACKAGES_KEY) or [], packages
-    )
-    requirements.write_text(yaml.safe_dump(manifest, sort_keys=True), encoding="utf-8")
-
-
 def staged_local_packages(dest_dir: Path) -> tuple[Path, ...]:
     """The local packages of the bundle extracted at `dest_dir`, in the order
     they were given."""
@@ -397,14 +375,11 @@ def splice_function_source(
     archive: Path,
     new_source: str,
     dest_dir: Path,
-    *,
-    add_packages: Iterable[str] = (),
 ) -> SplicedBundle:
     """Extract `archive` into `dest_dir` and replace the module defining its
     function with `new_source`, keeping every sibling module and the
-    parent's `requirements.yaml`, with `add_packages` merged into its public
-    packages (replacing the pins of the same packages), and returning the
-    parent's staged local packages to bundle again.
+    parent's `requirements.yaml`, and returning the parent's staged local
+    packages to bundle again.
 
     Raises:
         CommonRuntimeException (COMMON_15): the bundle carries no manifest,
@@ -429,16 +404,7 @@ def splice_function_source(
     module_file = dest_dir / found
     module_file.write_text(new_source, encoding="utf-8")
     requirements = dest_dir / BUNDLE_REQUIREMENTS_FILENAME
-    packages = list(add_packages)
-    if requirements.is_file():
-        if packages:
-            _merge_packages(requirements, packages)
-    elif packages:
-        synthesised, python_version = PythonEnvironment.synthesise()
-        write_requirements(
-            dest_dir, _merged_pins(synthesised, packages), python_version
-        )
-    else:
+    if not requirements.is_file():
         requirements = None
     return SplicedBundle(
         path=f"{module_file}::{qualname}",
