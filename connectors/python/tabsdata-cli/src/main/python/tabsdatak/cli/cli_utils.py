@@ -28,6 +28,7 @@ import sys
 import weakref
 from contextlib import contextmanager
 from http import HTTPStatus
+from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, NamedTuple, Sequence
 
@@ -2293,7 +2294,9 @@ def _importable_dotted_name(parts: Sequence[str], file_path: str) -> str:
 
 
 def _dynamic_import_function_from_path(
-    path: str, bundle_root: str | None = None
+    path: str,
+    bundle_root: str | None = None,
+    local_pkg: str | None = None,
 ) -> Any:  # noqa: C901
     """Import the symbol named by ``path`` (``"/path/to/file.py::name"``).
 
@@ -2319,6 +2322,10 @@ def _dynamic_import_function_from_path(
       the synthetic package (installed-first, so no shadowing). A sibling
       whose name collides with an installed package stays reachable via
       the relative form only.
+    * absolute imports of a module in ``local_pkg`` work the
+      same way, and a sibling wins over the local package's module of the
+      same name, as it does at runtime, where the runner puts the local
+      package on ``sys.path`` after ``user_code/``.
 
     The stamped ``__module__`` (used to serialise ``func`` / user
     classes into ``function_def.json``) is the file's dotted path
@@ -2395,7 +2402,8 @@ def _dynamic_import_function_from_path(
     synthetic_names.append(module_name)
     try:
         try:
-            with _sibling_imports([folder_path, bundle_root]):
+            local_roots = [os.path.abspath(local_pkg)] if local_pkg else []
+            with _sibling_imports([folder_path, bundle_root, *local_roots]):
                 module_spec.loader.exec_module(module)
         except BaseException as e:
             raise ImportError(f"Failed to execute module {file_path}: {str(e)}") from e
@@ -2440,9 +2448,61 @@ def _dynamic_import_function_from_path(
             sys.modules.pop(name, None)
 
 
+def _module_names(folder: Path) -> set[str]:
+    names = set()
+    for entry in folder.iterdir():
+        if entry.is_file() and entry.suffix == ".py":
+            names.add(entry.stem)
+        elif entry.is_dir() and any(entry.rglob("*.py")):
+            names.add(entry.name)
+    return names
+
+
+def checked_local_pkg(
+    local_pkg: str, path: str | None, dir_to_bundle: str | None = None
+) -> str:
+    """``local_pkg``, the value of ``--local-pkg``, once it is known to be a
+    directory apart from the function's (the one that is bundled:
+    ``dir_to_bundle``, or the folder of the ``path`` file) and to hold no
+    module the function's directory also has. Raises a usage error
+    otherwise."""
+    package = Path(os.path.realpath(local_pkg))
+    if not package.is_dir():
+        raise click.UsageError(f"'--local-pkg' must be a directory: '{local_pkg}'.")
+    folder = Path(os.path.realpath(path.split("::", 1)[0])).parent if path else None
+    root = Path(os.path.realpath(dir_to_bundle)) if dir_to_bundle else folder
+    if root is None or not root.is_dir():
+        return local_pkg
+    if package.is_relative_to(root):
+        raise click.UsageError(
+            f"'--local-pkg' directory '{local_pkg}' is inside the function's "
+            f"directory '{root}', which is bundled whole. Move it outside that "
+            f"directory, or drop '--local-pkg'."
+        )
+    if root.is_relative_to(package):
+        raise click.UsageError(
+            f"'--local-pkg' directory '{local_pkg}' contains the function's "
+            f"directory '{root}'. Keep the shared modules in a directory of "
+            f"their own."
+        )
+    own = _module_names(root)
+    if folder is not None and folder.is_dir():
+        own |= _module_names(folder)
+    shadowed = sorted(_module_names(package) & own)
+    if shadowed:
+        raise click.UsageError(
+            f"'--local-pkg' directory '{local_pkg}' and the function's "
+            f"directory '{root}' both have a module named "
+            f"{', '.join(repr(name) for name in shadowed)}: an import would "
+            f"find only the function's. Rename or remove one of them."
+        )
+    return local_pkg
+
+
 def load_info_and_project_root(
     path: str,
     dir_to_bundle: str | None = None,
+    local_pkg: str | None = None,
 ) -> tuple[Any, str]:
     """Resolve ``--path`` and ``--dir-to-bundle`` flags into the
     ``(info, project_root)`` pair the v2 SDK ``register_function`` /
@@ -2454,7 +2514,9 @@ def load_info_and_project_root(
     """
     file_path = path.split("::", 1)[0]
     project_root = dir_to_bundle or os.path.dirname(os.path.abspath(file_path))
-    info = _dynamic_import_function_from_path(path, bundle_root=project_root)
+    info = _dynamic_import_function_from_path(
+        path, bundle_root=project_root, local_pkg=local_pkg
+    )
     return info, project_root
 
 

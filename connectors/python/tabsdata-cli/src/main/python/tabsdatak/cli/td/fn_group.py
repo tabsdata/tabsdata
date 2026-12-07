@@ -24,6 +24,7 @@ from tabsdatak.cli.cli_utils import (
     ack_options,
     ancestry,
     bundle_confinement,
+    checked_local_pkg,
     command_failure,
     deprecated_option,
     format_option,
@@ -84,15 +85,13 @@ def _environment_options(command):
     command = click.option(
         "--local-pkg",
         "local_pkg",
-        multiple=True,
         type=click.Path(),
         help=(
-            "Path to a local package directory to include in the bundle; "
-            "repeatable. Local packages are pip-installed into the function's "
-            "runtime environment, separately from the '--dir-to-bundle' source "
-            "tree. Import them absolutely ('import mypkg'). If a local package "
-            "shares a name with a module in that tree, the installed package "
-            "wins at runtime."
+            "Path to a directory of shared modules to include in the bundle, "
+            "besides the '--dir-to-bundle' source tree. Its modules are "
+            "imported by their own names ('import helpers' for its "
+            "'helpers.py'), not under the directory's. It must be outside "
+            "that tree and have no module that tree also has."
         ),
     )(command)
     return click.option(
@@ -192,8 +191,18 @@ def _exists(server: TabsdataServer, coll: str, name: str) -> bool:
     return True
 
 
-def _local_packages(local_pkg: tuple[str, ...]) -> list[str] | None:
-    return list(local_pkg) or None
+def _checked_local_pkg(
+    local_pkg: str | None, path: str | None, dir_to_bundle: str | None
+) -> str | None:
+    if not local_pkg:
+        return None
+    return checked_local_pkg(local_pkg, path, dir_to_bundle)
+
+
+# The SDK and the bundle take a list of local packages, kept for compatibility:
+# bundles registered when '--local-pkg' was repeatable hold several.
+def _sdk_local_packages(local_pkg: str | None) -> list[str] | None:
+    return [local_pkg] if local_pkg else None
 
 
 def _checked(
@@ -201,7 +210,7 @@ def _checked(
     path: str,
     dir_to_bundle: str | None,
     requirements: str | None,
-    local_pkg: tuple[str, ...],
+    local_pkg: str | None,
     coll: str | None,
     name: str | None,
 ) -> dict:
@@ -213,7 +222,7 @@ def _checked(
             path,
             dir_to_bundle,
             requirements=requirements,
-            local_packages=_local_packages(local_pkg),
+            local_pkg=local_pkg,
             confine_to=confine_to,
             server=server,
             collection=coll,
@@ -764,7 +773,7 @@ def check(
     path: str,
     dir_to_bundle: str,
     requirements: str,
-    local_pkg: tuple[str, ...],
+    local_pkg: str,
     coll: str,
     name: str,
 ):
@@ -779,6 +788,7 @@ def check(
     if coll:
         verify_login_or_prompt(ctx)
     try:
+        local_pkg = _checked_local_pkg(local_pkg, path, dir_to_bundle)
         result = _checked(ctx, path, dir_to_bundle, requirements, local_pkg, coll, name)
     except Exception as e:
         raise command_failure(ctx, "check function", e)
@@ -853,7 +863,7 @@ def register(
     path: str,
     dir_to_bundle: str,
     requirements: str,
-    local_pkg: tuple[str, ...],
+    local_pkg: str,
     reuse_tables: bool,
     enabled: bool,
     base_path: str = None,
@@ -880,6 +890,7 @@ def register(
     progress(ctx, "-" * 10)
     try:
         server: TabsdataServer = ctx.obj["tabsdataserver"]
+        local_pkg = _checked_local_pkg(local_pkg, path, dir_to_bundle)
         if dry_run:
             result = _checked(
                 ctx, path, dir_to_bundle, requirements, local_pkg, coll, None
@@ -894,7 +905,7 @@ def register(
                 name=function_name,
             )
             return
-        info, project_root = load_info_and_project_root(path, dir_to_bundle)
+        info, project_root = load_info_and_project_root(path, dir_to_bundle, local_pkg)
         _report_destination(ctx, info)
         function_name = getattr(info.func, "__name__", None) or info.__class__.__name__
         existing = update and _exists(server, coll, function_name)
@@ -914,7 +925,7 @@ def register(
             )
         common = {
             "description": description,
-            "local_packages": _local_packages(local_pkg),
+            "local_packages": _sdk_local_packages(local_pkg),
             "reuse_tables": reuse_tables,
             "enabled": enabled,
             "requirements": requirements,
@@ -1219,7 +1230,7 @@ def update(
     path: str,
     dir_to_bundle: str,
     requirements: str,
-    local_pkg: tuple[str, ...],
+    local_pkg: str,
     reuse_tables: bool,
     enabled: bool,
     base_path: str = None,
@@ -1240,6 +1251,7 @@ def update(
     patch its version with 'tdk fn patch'.
     """
     try:
+        local_pkg = _checked_local_pkg(local_pkg, path, dir_to_bundle)
         if dry_run:
             result = _checked(
                 ctx, path, dir_to_bundle, requirements, local_pkg, coll, name
@@ -1248,7 +1260,7 @@ def update(
             return
         progress(ctx, f"Updating function '{name}' in collection '{coll}'")
         progress(ctx, "-" * 10)
-        info, project_root = load_info_and_project_root(path, dir_to_bundle)
+        info, project_root = load_info_and_project_root(path, dir_to_bundle, local_pkg)
         _report_destination(ctx, info)
         server: TabsdataServer = ctx.obj["tabsdataserver"]
         with bundle_confinement() as confine_to:
@@ -1258,7 +1270,7 @@ def update(
                 info,
                 project_root,
                 description=description,
-                local_packages=_local_packages(local_pkg),
+                local_packages=_sdk_local_packages(local_pkg),
                 reuse_tables=reuse_tables,
                 enabled=enabled,
                 requirements=requirements,
@@ -1434,7 +1446,7 @@ def patch(
     source: str,
     add_package: tuple[str, ...],
     requirements: str,
-    local_pkg: tuple[str, ...],
+    local_pkg: str,
     dry_run: bool,
 ):
     """Register a code-only patch of a function version. With '--path' or
@@ -1475,8 +1487,12 @@ def patch(
                 path, dir_to_bundle = tree.path, str(tree.project_root)
                 if requirements is None and tree.requirements is not None:
                     requirements = str(tree.requirements)
-                if not local_pkg:
-                    local_pkg = tuple(str(p) for p in tree.local_packages)
+            local_pkg = _checked_local_pkg(local_pkg, path, dir_to_bundle)
+            staged = _sdk_local_packages(local_pkg)
+            if tree is not None and not local_pkg:
+                staged = [str(p) for p in tree.local_packages] or None
+                if staged and len(staged) == 1:
+                    local_pkg = staged[0]
             if dry_run:
                 result = _checked(
                     ctx, path, dir_to_bundle, requirements, local_pkg, coll, name
@@ -1498,7 +1514,9 @@ def patch(
                 f"(fn_version={fn_version})",
             )
             progress(ctx, "-" * 10)
-            info, project_root = load_info_and_project_root(path, dir_to_bundle)
+            info, project_root = load_info_and_project_root(
+                path, dir_to_bundle, local_pkg
+            )
             _report_destination(ctx, info)
             server: TabsdataServer = ctx.obj["tabsdataserver"]
             with bundle_confinement() as confine_to:
@@ -1509,7 +1527,7 @@ def patch(
                     project_root,
                     patch_of=fn_version,
                     description=description,
-                    local_packages=_local_packages(local_pkg),
+                    local_packages=staged,
                     requirements=requirements,
                     confine_to=confine_to,
                 )

@@ -311,6 +311,119 @@ def test_dynamic_import_resolves_absolute_sibling(tmp_path):
     assert "supporter" not in sys.modules
 
 
+def test_dynamic_import_resolves_a_local_package_module(tmp_path):
+    package = tmp_path / "common"
+    package.mkdir()
+    (package / "helpers.py").write_text(
+        "def help():\n    return 'LOCAL'\n", encoding="utf-8"
+    )
+    code = tmp_path / "code"
+    code.mkdir()
+    (code / "publisher.py").write_text(
+        "from helpers import help\n\ndef publish():\n    return help()\n",
+        encoding="utf-8",
+    )
+
+    fn = cli_utils._dynamic_import_function_from_path(
+        f"{code / 'publisher.py'}::publish", local_pkg=str(package)
+    )
+    assert fn() == "LOCAL"
+    assert "helpers" not in sys.modules
+
+
+def test_dynamic_import_sibling_wins_over_a_local_package(tmp_path):
+    package = tmp_path / "common"
+    package.mkdir()
+    (package / "helpers.py").write_text("VALUE = 'LOCAL'\n", encoding="utf-8")
+    code = tmp_path / "code"
+    code.mkdir()
+    (code / "helpers.py").write_text("VALUE = 'SIBLING'\n", encoding="utf-8")
+    (code / "publisher.py").write_text(
+        "from helpers import VALUE\n\ndef publish():\n    return VALUE\n",
+        encoding="utf-8",
+    )
+
+    info, _ = cli_utils.load_info_and_project_root(
+        f"{code / 'publisher.py'}::publish", local_pkg=str(package)
+    )
+    assert info() == "SIBLING"
+    assert "helpers" not in sys.modules
+
+
+def _function_dir(tmp_path):
+    code = tmp_path / "code"
+    code.mkdir()
+    (code / "helpers.py").write_text("", encoding="utf-8")
+    (code / "publisher.py").write_text("", encoding="utf-8")
+    return code
+
+
+def test_checked_local_pkg_accepts_a_directory_apart(tmp_path):
+    code = _function_dir(tmp_path)
+    package = tmp_path / "common"
+    package.mkdir()
+    (package / "shared.py").write_text("", encoding="utf-8")
+
+    path = f"{code / 'publisher.py'}::publish"
+    assert cli_utils.checked_local_pkg(str(package), path) == str(package)
+
+
+def test_checked_local_pkg_rejects_what_is_not_a_directory(tmp_path):
+    code = _function_dir(tmp_path)
+    with pytest.raises(click.UsageError, match="must be a directory"):
+        cli_utils.checked_local_pkg(
+            str(tmp_path / "missing"), f"{code / 'publisher.py'}::publish"
+        )
+
+
+@pytest.mark.parametrize("nested", ["common", "deep/down/common"])
+def test_checked_local_pkg_rejects_one_inside_the_function_directory(
+    tmp_path, nested
+):
+    code = _function_dir(tmp_path)
+    package = code.joinpath(*nested.split("/"))
+    package.mkdir(parents=True)
+    with pytest.raises(click.UsageError, match="is inside the function's directory"):
+        cli_utils.checked_local_pkg(
+            str(package), f"{code / 'publisher.py'}::publish"
+        )
+
+
+def test_checked_local_pkg_rejects_one_inside_the_dir_to_bundle(tmp_path):
+    code = _function_dir(tmp_path)
+    package = tmp_path / "common"
+    package.mkdir()
+    with pytest.raises(click.UsageError, match="is inside the function's directory"):
+        cli_utils.checked_local_pkg(
+            str(package), f"{code / 'publisher.py'}::publish", str(tmp_path)
+        )
+
+
+def test_checked_local_pkg_rejects_one_holding_the_function_directory(tmp_path):
+    code = _function_dir(tmp_path)
+    with pytest.raises(click.UsageError, match="contains the function's directory"):
+        cli_utils.checked_local_pkg(
+            str(tmp_path), f"{code / 'publisher.py'}::publish"
+        )
+
+
+def test_checked_local_pkg_rejects_a_shadowed_module(tmp_path):
+    code = _function_dir(tmp_path)
+    (code / "models").mkdir()
+    (code / "models" / "order.py").write_text("", encoding="utf-8")
+    package = tmp_path / "common"
+    (package / "models").mkdir(parents=True)
+    (package / "models" / "__init__.py").write_text("", encoding="utf-8")
+    (package / "helpers.py").write_text("", encoding="utf-8")
+    (package / "shared.py").write_text("", encoding="utf-8")
+
+    with pytest.raises(click.UsageError) as raised:
+        cli_utils.checked_local_pkg(
+            str(package), f"{code / 'publisher.py'}::publish"
+        )
+    assert "both have a module named 'helpers', 'models'" in raised.value.message
+
+
 def test_dynamic_import_resolves_chained_absolute_siblings(tmp_path):
     (tmp_path / "chain_tail.py").write_text("VALUE = 'B'\n", encoding="utf-8")
     (tmp_path / "chain_head.py").write_text(

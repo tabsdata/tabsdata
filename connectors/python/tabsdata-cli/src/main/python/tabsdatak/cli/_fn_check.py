@@ -204,19 +204,18 @@ def _build(
     info,
     project_root: str,
     requirements: str | None,
-    local_packages: list[str] | None,
+    local_pkg: str | None,
     confine_to: str | None,
 ) -> dict:
     # noinspection PyProtectedMember
     from tabsdatak.common._archive.bundle import build_bundle
 
-    packages = [Path(package) for package in local_packages or ()]
     with tempfile.TemporaryDirectory() as tmp:
         archive = build_bundle(
             info,
             Path(project_root),
             Path(tmp) / "bundle.tar.zst",
-            local_packages=packages or None,
+            local_packages=[Path(local_pkg)] if local_pkg else None,
             requirements_yaml=Path(requirements) if requirements else None,
             confine_to=Path(confine_to) if confine_to else None,
         )
@@ -328,7 +327,7 @@ def check_function(
     dir_to_bundle: str | None = None,
     *,
     requirements: str | None = None,
-    local_packages: list[str] | None = None,
+    local_pkg: str | None = None,
     confine_to: str | None = None,
     server: TabsdataServer | None = None,
     collection: str | None = None,
@@ -357,7 +356,7 @@ def check_function(
     if tree is None:
         return result
     try:
-        info, project_root = load_info_and_project_root(path, dir_to_bundle)
+        info, project_root = load_info_and_project_root(path, dir_to_bundle, local_pkg)
     except Exception as error:
         findings.append(_finding("error", "import_error", str(error)))
         return result
@@ -374,7 +373,7 @@ def check_function(
     result["function"] = describe(info)
     try:
         result["bundle"] = _build(
-            info, project_root, requirements, local_packages, confine_to
+            info, project_root, requirements, local_pkg, confine_to
         )
     except Exception as error:
         if _is_confinement(error):

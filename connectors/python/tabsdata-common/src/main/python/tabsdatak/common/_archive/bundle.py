@@ -13,13 +13,16 @@ Bundle layout (all paths relative to the bundle root):
 
     function_def.json        # info.to_json() — the manifest
     requirements.yaml        # env-builder manifest: python + packages + flags
-    local_packages/<n>/...   # optional local-package staging area
+    local_packages/<n>/<dir>/  # optional local packages; the runner adds
+                             # each <dir> to sys.path, after user_code,
+                             # so its modules import under their bare names
     user_code/...            # the user's project tree; the runner adds
                              # this subdir (not the bundle root) to
                              # sys.path, so `info.func`'s module path
                              # is resolved against this directory
 
-The runner only needs `function_def.json` + `user_code/` to execute.
+The runner only needs `function_def.json`, `user_code/` and
+`local_packages/` to execute.
 The rest is for `prepare-py-env`, the server-side bundle inspector,
 and future tooling.
 
@@ -69,6 +72,10 @@ log = logging.getLogger(__name__)
 
 # --- bundle layout constants ----------------------------------------------
 
+# A function has one local package, yet the bundle keeps the names and shapes
+# it had when it could hold several (the `local_packages/<n>/` folders and the
+# `localPackages` list of requirements.yaml), for compatibility: bundles
+# written before are read, and patched, as they are.
 BUNDLE_LOCAL_PACKAGES_DIRNAME = "local_packages"
 BUNDLE_MANIFEST_FILENAME = "function_def.json"
 BUNDLE_REQUIREMENTS_FILENAME = "requirements.yaml"
@@ -373,7 +380,9 @@ def _merge_packages(requirements: Path, packages: Iterable[str]) -> None:
     requirements.write_text(yaml.safe_dump(manifest, sort_keys=True), encoding="utf-8")
 
 
-def _staged_local_packages(dest_dir: Path) -> tuple[Path, ...]:
+def staged_local_packages(dest_dir: Path) -> tuple[Path, ...]:
+    """The local packages of the bundle extracted at `dest_dir`, in the order
+    they were given."""
     base = dest_dir / BUNDLE_LOCAL_PACKAGES_DIRNAME
     if not base.is_dir():
         return ()
@@ -435,7 +444,7 @@ def splice_function_source(
         path=f"{module_file}::{qualname}",
         project_root=dest_dir / BUNDLE_USER_CODE_DIRNAME,
         requirements=requirements,
-        local_packages=_staged_local_packages(dest_dir),
+        local_packages=staged_local_packages(dest_dir),
     )
 
 

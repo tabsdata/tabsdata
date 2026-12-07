@@ -20,6 +20,7 @@ from tabsdatak._info import (
 from tabsdatak.common._archive.bundle import (
     BUNDLE_MANIFEST_FILENAME,
     BUNDLE_USER_CODE_DIRNAME,
+    staged_local_packages,
 )
 from tabsdatak.error import ErrorCode, TabsdataException
 
@@ -108,9 +109,14 @@ class FunctionBundle:
         manifest = self.manifest
         if not manifest.is_file():
             raise FunctionDefinitionError(manifest, f"{manifest} does not exist")
-        user_code = str((self.folder / BUNDLE_USER_CODE_DIRNAME).resolve())
-        if user_code not in sys.path:
-            sys.path.insert(0, user_code)
+        roots = [
+            self.folder / BUNDLE_USER_CODE_DIRNAME,
+            *staged_local_packages(self.folder),
+        ]
+        for root in reversed(roots):
+            entry = str(root.resolve())
+            if entry not in sys.path:
+                sys.path.insert(0, entry)
         try:
             document = json.loads(manifest.read_text(encoding=ENCODING))
         except (OSError, json.JSONDecodeError) as error:

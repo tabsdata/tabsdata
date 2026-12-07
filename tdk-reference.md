@@ -244,16 +244,20 @@ user list               [-o]
 
 ```
 fn register --path FILE::FUNCTION [--proj PROJECT] [--coll COLLECTION] [--description D] [--dir-to-bundle DIR]
-                        [--requirements FILE] [--local-pkg DIR]... [--reuse-tables]
+                        [--requirements FILE] [--local-pkg DIR] [--reuse-tables]
                         [--enabled|--disabled] [--update] [--storage-path PATH] [--dry-run]
                         #   name is taken from the decorated function in the bundle
+                        #   --local-pkg: a directory of shared modules, bundled apart from
+                        #   --dir-to-bundle and imported by their own names (`import helpers`
+                        #   for its helpers.py); it must be outside that tree and have no
+                        #   module the tree also has
 fn update   --name NAME [--proj PROJECT] [--coll COLLECTION] [--description D] [--path PATH]
-                        [--dir-to-bundle DIR] [--requirements FILE] [--local-pkg DIR]... [--reuse-tables]
+                        [--dir-to-bundle DIR] [--requirements FILE] [--local-pkg DIR] [--reuse-tables]
                         [--enabled|--disabled] [--storage-path PATH] [--reset-state] [--reset-stage]
                         [--dry-run]
                         #   --dry-run: `fn check --coll` on the same flags plus what would be done;
                         #   nothing is uploaded
-fn check    --path PATH [--dir-to-bundle DIR] [--requirements FILE] [--local-pkg DIR]...
+fn check    --path PATH [--dir-to-bundle DIR] [--requirements FILE] [--local-pkg DIR]
                         [--proj PROJECT] [--coll COLLECTION] [--name NAME] [-o]
                         #   imports the function as register does, builds its bundle and flags
                         #   eval/exec/subprocess-style calls; with --coll, also checks the
@@ -278,9 +282,9 @@ fn enable   --name NAME [--proj PROJECT] [--coll COLLECTION]
 fn disable  --name NAME [--proj PROJECT] [--coll COLLECTION]
                         #   already in that state: reports it, changes nothing
 fn patch    --name NAME [--proj PROJECT] [--coll COLLECTION] --fn-version REF [--path PATH] [--description D]
-                        [--dir-to-bundle DIR] [--requirements FILE] [--local-pkg DIR]... [--dry-run]
+                        [--dir-to-bundle DIR] [--requirements FILE] [--local-pkg DIR] [--dry-run]
 fn patch    --name NAME [--proj PROJECT] [--coll COLLECTION] --fn-version REF --source FILE
-                        [--add-package PKG... | --requirements FILE] [--local-pkg DIR]...
+                        [--add-package PKG... | --requirements FILE] [--local-pkg DIR]
                         [--description D] [--dry-run]
                         #   --source replaces only the module defining the function in the bundle
                         #   of --fn-version, keeping its sibling modules, requirements.yaml and

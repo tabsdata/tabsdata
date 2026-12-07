@@ -17,6 +17,7 @@ from tabsdatak._info import (
     SubscriberInfo,
 )
 from tabsdatak.common._archive.bundle import (
+    BUNDLE_LOCAL_PACKAGES_DIRNAME,
     BUNDLE_MANIFEST_FILENAME,
     BUNDLE_USER_CODE_DIRNAME,
 )
@@ -91,3 +92,24 @@ def test_the_user_code_is_importable_before_the_definition_is_read(
     with pytest.raises(UnexpectedKindError):
         FunctionBundle(tmp_path).load(SUBSCRIBERS)
     assert str((tmp_path / BUNDLE_USER_CODE_DIRNAME).resolve()) in sys.path
+
+
+def test_the_local_packages_are_importable_after_the_user_code(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        sys,
+        "path",
+        list(sys.path),
+    )
+    packages = tmp_path / BUNDLE_LOCAL_PACKAGES_DIRNAME
+    first = packages / "0" / "common"
+    second = packages / "1" / "shared"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    write_definition(tmp_path, json.dumps({"kind": KIND_PUBLISHER_DEF}))
+    with pytest.raises(UnexpectedKindError):
+        FunctionBundle(tmp_path).load(SUBSCRIBERS)
+    user_code = str((tmp_path / BUNDLE_USER_CODE_DIRNAME).resolve())
+    assert sys.path[:3] == [user_code, str(first.resolve()), str(second.resolve())]

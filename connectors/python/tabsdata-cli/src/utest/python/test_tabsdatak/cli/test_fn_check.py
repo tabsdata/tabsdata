@@ -442,16 +442,17 @@ def _fn_argv(command: str) -> list[str]:
 @pytest.mark.parametrize("command", ["register", "update", "patch"])
 def test_requirements_and_local_packages_reach_the_sdk(command, tmp_path):
     client = _client()
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (tmp_path / "code").mkdir()
     argv = [
         *_fn_argv(command),
         "--path",
-        "/x.py::f",
+        f"{tmp_path / 'code' / 'x.py'}::f",
         "--requirements",
         "req.yaml",
         "--local-pkg",
-        "pkg1",
-        "--local-pkg",
-        "pkg2",
+        str(package),
     ]
     with patch(
         "tabsdatak.cli.td.fn_group.load_info_and_project_root",
@@ -461,14 +462,35 @@ def test_requirements_and_local_packages_reach_the_sdk(command, tmp_path):
     assert result.exit_code == 0, result.output
     kwargs = getattr(client, f"{command}_function").call_args.kwargs
     assert kwargs["requirements"] == "req.yaml"
-    assert kwargs["local_packages"] == ["pkg1", "pkg2"]
+    assert kwargs["local_packages"] == [str(package)]
+
+
+def test_a_local_package_is_one_directory_apart_from_the_function(tmp_path):
+    path = _write(tmp_path / "code", _TRANSFORMER)
+    inside = tmp_path / "code" / "pkg"
+    inside.mkdir()
+    apart = tmp_path / "pkg"
+    apart.mkdir()
+    base = ["fn", "check", "--path", f"{path}::clean"]
+
+    nested = _invoke([*base, "--local-pkg", str(inside)], tmp_path)
+    assert nested.exit_code == 2, nested.output
+    assert "is inside the function's directory" in nested.output
+
+    assert _invoke([*base, "--local-pkg", str(apart)], tmp_path).exit_code == 0
+
+    (apart / "fn.py").write_text("", encoding="utf-8")
+    (tmp_path / "code" / "fn.py").write_text("", encoding="utf-8")
+    shadowing = _invoke([*base, "--local-pkg", str(apart)], tmp_path)
+    assert shadowing.exit_code == 2, shadowing.output
+    assert "both have a module named 'fn'" in shadowing.output
 
 
 def test_local_packages_outside_the_confinement_are_not_bundled(
     tmp_path, machine_settings
 ):
     workspace = tmp_path / "ws"
-    path = _write(workspace, _TRANSFORMER)
+    path = _write(workspace / "code", _TRANSFORMER)
     (workspace / "pkg").mkdir()
     outside = tmp_path / "pkg"
     outside.mkdir()
@@ -476,10 +498,7 @@ def test_local_packages_outside_the_confinement_are_not_bundled(
     base = ["fn", "check", "--path", f"{path}::clean", "--machine"]
     inside = _invoke([*base, "--local-pkg", str(workspace / "pkg")], tmp_path)
     assert inside.exit_code == ExitCode.OK, inside.output
-    refused = _invoke(
-        [*base, "--local-pkg", str(workspace / "pkg"), "--local-pkg", str(outside)],
-        tmp_path,
-    )
+    refused = _invoke([*base, "--local-pkg", str(outside)], tmp_path)
     assert refused.exit_code == ExitCode.USAGE, refused.output
     assert _document(refused)["error"]["type"] == "path_not_allowed"
 
