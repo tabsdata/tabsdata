@@ -805,6 +805,10 @@ def check(
         "--dir-to-bundle": "read",
         "--local-pkg": "read",
     },
+    escalate={
+        "--reset-state": {"effect": "destructive"},
+        "--reset-stage": {"effect": "destructive"},
+    },
     lower={"--dry-run": "read"},
 )
 @fn.command()
@@ -853,6 +857,24 @@ def check(
         "When omitted, the collection's base_path is used."
     ),
 )
+@click.option(
+    "--reset-state",
+    is_flag=True,
+    help=(
+        "With '--update', when the function exists: regenerate its state table id "
+        "instead of carrying it forward, so publishers re-read their initial "
+        "configuration values from scratch."
+    ),
+)
+@click.option(
+    "--reset-stage",
+    is_flag=True,
+    help=(
+        "With '--update', when the function exists: regenerate its stage id (a "
+        "fresh stage/checkpoint dir), discarding accumulated stage state. The "
+        "stage's storage prefix is unchanged."
+    ),
+)
 @_dry_run_option
 @ack_options
 @click.pass_context
@@ -867,6 +889,8 @@ def register(
     enabled: bool,
     base_path: str = None,
     update: bool = False,
+    reset_state: bool = False,
+    reset_stage: bool = False,
     dry_run: bool = False,
 ):
     """Register a function. Runs the code of the '--path' file on this
@@ -880,11 +904,17 @@ def register(
 
     With ``--update``, behaves idempotently: if the function already
     exists in the collection it is updated; otherwise it is registered.
+    ``--reset-state`` and ``--reset-stage`` apply to that update, as in
+    'tdk fn update', and to nothing when the function is registered.
 
     With ``--dry-run``, checks the function as 'tdk fn check --coll' does and
     reports what would be registered, uploading nothing.
     """
     description = description or ""
+    if (reset_state or reset_stage) and not update:
+        raise click.UsageError(
+            "'--reset-state' and '--reset-stage' apply only together with '--update'."
+        )
     progress(ctx, "Registering a function")
     progress(ctx, "-" * 10)
     try:
@@ -935,6 +965,8 @@ def register(
                     info,
                     project_root,
                     confine_to=confine_to,
+                    reset_state=reset_state,
+                    reset_stage=reset_stage,
                     **common,
                 )
             else:

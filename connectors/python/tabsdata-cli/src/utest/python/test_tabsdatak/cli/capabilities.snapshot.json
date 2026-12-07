@@ -1099,7 +1099,14 @@
    "credential": "any",
    "domain": "development",
    "effect": "write",
-   "escalate": {},
+   "escalate": {
+    "--reset-stage": {
+     "effect": "destructive"
+    },
+    "--reset-state": {
+     "effect": "destructive"
+    }
+   },
    "fs": "read",
    "interactive": false,
    "lower": {
@@ -1122,6 +1129,8 @@
    "--profile",
    "--proj",
    "--requirements",
+   "--reset-stage",
+   "--reset-state",
    "--reuse-tables",
    "--storage-path",
    "--update",

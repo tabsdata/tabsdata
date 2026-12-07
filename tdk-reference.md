@@ -245,8 +245,10 @@ user list               [-o]
 ```
 fn register --path FILE::FUNCTION [--proj PROJECT] [--coll COLLECTION] [--description D] [--dir-to-bundle DIR]
                         [--local-pkg DIR] [--reuse-tables] [--enabled|--disabled] [--update]
-                        [--storage-path PATH] [--dry-run]
+                        [--storage-path PATH] [--reset-state] [--reset-stage] [--dry-run]
                         #   name is taken from the decorated function in the bundle
+                        #   --reset-state, --reset-stage: only with --update, for the update
+                        #   of a function that exists, as in `fn update`
                         #   --local-pkg: a directory of shared modules, bundled apart from
                         #   --dir-to-bundle and imported by their own names (`import helpers`
                         #   for its helpers.py); it must be outside that tree and have no

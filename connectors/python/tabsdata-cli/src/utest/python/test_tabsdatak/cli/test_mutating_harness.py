@@ -794,6 +794,65 @@ def test_fn_register_update_existing_updates_instead_of_registering(tmp_path):
     assert client.register_function.call_count == 0
 
 
+def test_fn_register_update_resets_what_it_is_asked_to(tmp_path):
+    client = _client()
+    argv = ["fn", "register", "-c", "coll1", "--path", "/x.py::f", "--update"]
+    result = _invoke_fn(argv, client=client, tmp_path=tmp_path)
+    assert result.exit_code == 0, result.output
+    kwargs = client.update_function.call_args.kwargs
+    assert (kwargs["reset_state"], kwargs["reset_stage"]) == (False, False)
+
+    for flag, expected in (
+        ("--reset-state", (True, False)),
+        ("--reset-stage", (False, True)),
+    ):
+        result = _invoke_fn([*argv, flag], client=client, tmp_path=tmp_path)
+        assert result.exit_code == 0, result.output
+        kwargs = client.update_function.call_args.kwargs
+        assert (kwargs["reset_state"], kwargs["reset_stage"]) == expected
+    assert client.register_function.call_count == 0
+
+
+def test_fn_register_resets_nothing_when_it_registers(tmp_path):
+    from tabsdatak.sdk._apiserver import APIServerError
+
+    client = _client()
+    client.get_function.side_effect = APIServerError({"error": "not found"})
+    result = _invoke_fn(
+        [
+            "fn",
+            "register",
+            "-c",
+            "coll1",
+            "--path",
+            "/x.py::f",
+            "--update",
+            "--reset-state",
+            "--reset-stage",
+        ],
+        client=client,
+        tmp_path=tmp_path,
+    )
+    assert result.exit_code == 0, result.output
+    assert client.update_function.call_count == 0
+    kwargs = client.register_function.call_args.kwargs
+    assert "reset_state" not in kwargs and "reset_stage" not in kwargs
+
+
+@pytest.mark.parametrize("flag", ["--reset-state", "--reset-stage"])
+def test_fn_register_resets_only_with_update(tmp_path, flag):
+    client = _client()
+    result = _invoke_fn(
+        ["fn", "register", "-c", "coll1", "--path", "/x.py::f", flag],
+        client=client,
+        tmp_path=tmp_path,
+    )
+    assert result.exit_code != 0
+    assert "apply only together with '--update'" in result.output
+    assert client.register_function.call_count == 0
+    assert client.update_function.call_count == 0
+
+
 def test_fn_register_update_missing_falls_through_to_register(tmp_path):
     # --update but the function does not exist (get_function raises) -> the
     # command falls through to the normal register flow.
