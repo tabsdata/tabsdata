@@ -51,13 +51,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check the trunk of tabsdata-ci
-        uses: tabsdata/tabsdata-ci/.github/actions/check@main
+        uses: tabsdata/tabsdata-ci/.github/actions/check@b2.5
 
   portability:
     name: Portability
     needs:
       - trunk-job
-    uses: tabsdata/tabsdata-ci/.github/workflows/portability.yml@main
+    uses: tabsdata/tabsdata-ci/.github/workflows/portability.yml@b2.5
     secrets:
       TOKEN_GITHUB_AOINOKIMI: ${{ secrets.TOKEN_GITHUB_AOINOKIMI }}
     with:
