@@ -4,7 +4,7 @@
 
 //! Process-global rustls cryptographic provider installation.
 
-use rustls::crypto::{CryptoProvider, aws_lc_rs, ring};
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use tracing::debug;
 
 pub const SSL_KEY_PEM_FILE: &str = "key.pem";
@@ -19,12 +19,10 @@ pub const SSL_CERT_PEM_FILE: &str = "cert.pem";
 /// available, not to be the one that installed it. This makes the call idempotent and safe to
 /// invoke from multiple entry points, including concurrently.
 pub fn install_crypto_provider() -> bool {
-    if CryptoProvider::get_default().is_none() {
-        if aws_lc_rs::default_provider().install_default().is_ok() {
-            debug!("Successfully installed the aws-lc-rs tls cryptographic provider.");
-        } else if ring::default_provider().install_default().is_ok() {
-            debug!("Successfully installed the ring tls cryptographic provider.");
-        }
+    if CryptoProvider::get_default().is_none()
+        && aws_lc_rs::default_provider().install_default().is_ok()
+    {
+        debug!("Successfully installed the aws-lc-rs tls cryptographic provider.");
     }
     CryptoProvider::get_default().is_some()
 }
